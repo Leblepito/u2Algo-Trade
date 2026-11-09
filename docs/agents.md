@@ -108,8 +108,10 @@ Besides `symbol, dir, open_t, close_t, entry, sl, tp1, tp2, r, why, legs, src, n
 | `bias_1d` | the recipe's 1d bias at the fill bar: 1 / −1; 0 = undefined, or the recipe has no `filters.bias_1d` |
 | `hour_utc` | UTC hour of `open_t` |
 
-Runs written before these fields existed (the epoch-0 baseline copies in `docs/reports/baseline-runs/`) are refused
-by `losses` with a "re-run" message.
+Runs written before these fields existed are refused by `losses` with a "re-run" message. The three epoch-0 champion
+runs `docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__{3m,5m,15m}.json` were re-run with the engine that writes
+these fields (same hash; splits, funnel, per-symbol numbers and every trade's other fields unchanged), so `losses`
+accepts every champion (`tests/test_champions.py`). The nine other baseline copies (not champions) predate the fields.
 
 ### Loss facts (`python -m u2algo losses RUN.json`)
 
