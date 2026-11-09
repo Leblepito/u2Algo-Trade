@@ -1,0 +1,21 @@
+u2Algo Trade
+Copyright (c) 2026 Leblepito
+
+The project's own code is licensed under the MIT License (see LICENSE).
+This repository also contains or references the following third-party work,
+which remains under its own licence:
+
+1. Kronos
+   - Source: https://github.com/shiyu-coder/Kronos (shiyu-coder)
+   - Licence: MIT
+   - Location: git submodule `external/Kronos`
+
+2. Smart Money Concepts (SMC) [LuxAlgo]
+   - Source: TradingView script "Smart Money Concepts (SMC) [LuxAlgo]" by LuxAlgo
+   - Licence: Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+     International (CC BY-NC-SA 4.0) — https://creativecommons.org/licenses/by-nc-sa/4.0/
+   - Location: `u2algo/smc/` is a Python port derived from that script
+     (vendored from efloud-bot `engine/smc_v2/luxalgo.py`).
+   - NON-COMMERCIAL USE ONLY. The MIT licence of this repository does not
+     apply to `u2algo/smc/`; that directory is distributed under
+     CC BY-NC-SA 4.0.

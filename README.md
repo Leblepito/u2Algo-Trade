@@ -1,0 +1,30 @@
+# u2Algo Trade
+
+Recipe-driven research loop and deterministic backtest engine for SMC/ICT trade setups on
+Binance USD-M perpetuals (entry timeframes 3m / 5m / 15m). Design:
+`docs/superpowers/specs/2026-11-09-u2algo-trade-design.md`; implementation plan:
+`docs/superpowers/plans/2026-11-09-plan-a-foundation.md`.
+
+## Setup
+
+```sh
+python -m venv .venv
+.venv/Scripts/python -m pip install -e .[dev]     # Windows; use .venv/bin/python elsewhere
+.venv/Scripts/python -m pytest -q                 # unit tests (no network); `-m slow` for network/full-data tests
+```
+
+## Layout
+
+- `u2algo/timeframes.py` — timeframe constants (`TF_MS`).
+- `u2algo/data/klines.py` — Binance USD-M public klines (no credentials) with a monthly parquet cache at
+  `data/cache/{SYMBOL}/{interval}/{YYYY-MM}.parquet` (override the root with `U2ALGO_CACHE`). Only complete past
+  months are cached; the current month is re-fetched on every call.
+- `u2algo/data/legacy_csv.py` — reader for the legacy efloud-bot CSV kline cache (parity checks only).
+- `u2algo/smc/` — LuxAlgo Smart Money Concepts port (CC BY-NC-SA 4.0, non-commercial; see `NOTICE`).
+- `external/Kronos` — Kronos foundation model (git submodule, MIT).
+
+## Licence
+
+MIT for the project's own code (`LICENSE`). Third-party components keep their own licences — see `NOTICE`.
+In particular `u2algo/smc/` is derived from "Smart Money Concepts (SMC) [LuxAlgo]" and is CC BY-NC-SA 4.0
+(non-commercial use only).

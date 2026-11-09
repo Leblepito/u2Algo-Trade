@@ -1,0 +1,138 @@
+import json
+from pathlib import Path
+import pandas as pd
+import pytest
+from u2algo.data import klines as K
+
+DAY = 86_400_000
+T0 = 1_672_531_200_000          # 2023-01-01 00:00 UTC
+
+
+def _rows(start, n, step):
+    # Binance kline row: [open_t, o, h, l, c, v, close_t, ...]
+    return [[start + k * step, "1", "2", "0.5", "1.5", "10", start + (k + 1) * step - 1] for k in range(n)]
+
+
+def test_month_keys():
+    assert K.month_keys(T0, T0 + 40 * DAY) == ["2023-01", "2023-02"]
+
+
+def test_load_fetches_pages_and_caches(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        start = int(url.split("startTime=")[1].split("&")[0])
+        end = int(url.split("endTime=")[1].split("&")[0])
+        n = min(1500, (end + 1 - start) // DAY)
+        return _rows(start, n, DAY)
+
+    monkeypatch.setattr(K, "_http_get_json", fake_get)
+    monkeypatch.setattr(K, "_now_ms", lambda: T0 + 400 * DAY)
+    df = K.load("BTCUSDT", "1d", T0, T0 + 59 * DAY, cache_root=tmp_path)
+    assert list(df.columns) == ["open", "high", "low", "close", "volume"]
+    assert df.index.name == "t" and df.index[0] == T0 and len(df) == 59
+    assert (tmp_path / "BTCUSDT" / "1d" / "2023-01.parquet").exists()
+    n_calls = len(calls)
+    df2 = K.load("BTCUSDT", "1d", T0, T0 + 59 * DAY, cache_root=tmp_path, fetch=False)
+    assert len(calls) == n_calls and df2.equals(df)
+
+
+def test_load_drops_unclosed_bars(tmp_path, monkeypatch):
+    monkeypatch.setattr(K, "_http_get_json", lambda url: _rows(T0, 3, DAY))
+    monkeypatch.setattr(K, "_now_ms", lambda: T0 + 2 * DAY + 5)      # 3rd bar still open
+    df = K.load("BTCUSDT", "1d", T0, T0 + 3 * DAY, cache_root=tmp_path)
+    assert len(df) == 2
+    assert not (tmp_path / "BTCUSDT" / "1d" / "2023-01.parquet").exists()   # current month never cached
+
+
+# --- additional coverage (not in the plan text) -------------------------------------------------
+
+def _month_frame(start, n, step):
+    # Same layout the background downloader writes: index 't' int64, float OHLCV.
+    import numpy as np
+    idx = pd.Index(np.arange(n, dtype=np.int64) * step + start, name="t")
+    return pd.DataFrame({k: np.full(n, v) for k, v in
+                         (("open", 1.0), ("high", 2.0), ("low", 0.5), ("close", 1.5), ("volume", 10.0))}, index=idx)
+
+
+def test_load_reads_existing_month_file_without_fetching(tmp_path, monkeypatch):
+    p = tmp_path / "ETHUSDT" / "1d" / "2023-01.parquet"
+    p.parent.mkdir(parents=True)
+    _month_frame(T0, 31, DAY).to_parquet(p)
+
+    def boom(url):
+        raise AssertionError("must not fetch a cached month")
+
+    monkeypatch.setattr(K, "_http_get_json", boom)
+    monkeypatch.setattr(K, "_now_ms", lambda: T0 + 400 * DAY)
+    df = K.load("ETHUSDT", "1d", T0 + 5 * DAY, T0 + 10 * DAY, cache_root=tmp_path, fetch=True)
+    assert list(df.index) == [T0 + k * DAY for k in range(5, 10)]
+    assert df.index.dtype == "int64" and all(df[c].dtype == "float64" for c in df.columns)
+
+
+def test_load_without_fetch_skips_missing_months(tmp_path, monkeypatch):
+    monkeypatch.setattr(K, "_http_get_json", lambda url: pytest.fail("no fetch allowed"))
+    df = K.load("BTCUSDT", "1d", T0, T0 + 59 * DAY, cache_root=tmp_path, fetch=False)
+    assert df.empty and df.index.name == "t" and list(df.columns) == ["open", "high", "low", "close", "volume"]
+
+
+def test_load_pages_within_a_month(tmp_path, monkeypatch):
+    step = 900_000                                   # 15m: January = 2976 bars -> 2 pages of <= 1500
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        start = int(url.split("startTime=")[1].split("&")[0])
+        end = int(url.split("endTime=")[1].split("&")[0])
+        return _rows(start, min(1500, (end + 1 - start) // step), step)
+
+    monkeypatch.setattr(K, "_http_get_json", fake_get)
+    monkeypatch.setattr(K, "_now_ms", lambda: T0 + 400 * DAY)
+    df = K.load("BTCUSDT", "15m", T0, T0 + 31 * DAY, cache_root=tmp_path)
+    assert len(calls) == 2 and f"startTime={T0 + 1500 * step}&" in calls[1]
+    assert len(df) == 2976 and df.index.is_unique and df.index.is_monotonic_increasing
+
+
+def test_http_get_json_retries_on_429_and_5xx_then_succeeds(monkeypatch):
+    import io
+    import urllib.error
+    sleeps, codes = [], [429, 503]
+
+    def fake_urlopen(url, timeout):
+        if codes:
+            raise urllib.error.HTTPError(url, codes.pop(0), "err", None, None)
+        return io.BytesIO(b"[[1, 2]]")
+
+    monkeypatch.setattr(K.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(K.time, "sleep", sleeps.append)
+    assert K._http_get_json("http://x") == [[1, 2]]
+    assert sleeps == [1, 2]
+
+
+def test_http_get_json_gives_up_after_five_retries(monkeypatch):
+    import urllib.error
+    sleeps = []
+
+    def fake_urlopen(url, timeout):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(K.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(K.time, "sleep", sleeps.append)
+    with pytest.raises(urllib.error.URLError):
+        K._http_get_json("http://x")
+    assert sleeps == [1, 2, 4, 8, 16]
+
+
+def test_http_get_json_does_not_retry_client_errors(monkeypatch):
+    import urllib.error
+    sleeps = []
+
+    def fake_urlopen(url, timeout):
+        raise urllib.error.HTTPError(url, 400, "bad request", None, None)
+
+    monkeypatch.setattr(K.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(K.time, "sleep", sleeps.append)
+    with pytest.raises(urllib.error.HTTPError):
+        K._http_get_json("http://x")
+    assert sleeps == []
