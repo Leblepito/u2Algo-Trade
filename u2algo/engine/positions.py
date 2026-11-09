@@ -35,6 +35,8 @@ class Position:
     tp1_hit: bool = field(init=False)
     r: Optional[float] = field(init=False)
     why: str = field(init=False)
+    mae_r: float = field(init=False)
+    mfe_r: float = field(init=False)
 
     def __post_init__(self) -> None:
         self.risk = abs(self.entry - self.sl)
@@ -42,6 +44,18 @@ class Position:
         self.tp1_hit = False
         self.r = None
         self.why = ""
+        self.mae_r = 0.0                 # excursions in R from the fill price (0 at the fill)
+        self.mfe_r = 0.0
+
+
+def excursion(pos: Position, high: float, low: float, fill_bar: bool) -> None:
+    """Widen ``pos.mae_r`` / ``pos.mfe_r`` (worst / best excursion in R from the fill) by one closed bar of the open
+    position. The fill bar counts only on the adverse side: its favourable extreme may precede the fill (the same
+    assumption that keeps ``step`` from filling a TP on the fill bar). Bookkeeping only; ``step`` never reads it."""
+    a, b = ((x - pos.entry) * pos.dir / pos.risk for x in (low, high))
+    pos.mae_r = min(pos.mae_r, a, b)
+    if not fill_bar:
+        pos.mfe_r = max(pos.mfe_r, a, b)
 
 
 def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle,
@@ -100,6 +114,11 @@ class Trade:
     why: str
     legs: list
     src: str
+    mae_r: float                     # worst excursion in R from fill to close (<= 0; ``excursion``)
+    mfe_r: float                     # best excursion in R after the fill bar up to the close (>= 0)
+    bars_held: int                   # entry-TF bars from the fill bar to the closing bar (0 = closed on the fill bar)
+    bias_1d: int                     # 1d bias at the fill bar: 1 / -1, 0 = undefined or no bias filter in the recipe
+    hour_utc: int                    # UTC hour of open_t
 
     def to_dict(self) -> dict:
         """JSON-ready dict: ``tp2`` NaN → None, legs as [weight, kind] lists."""

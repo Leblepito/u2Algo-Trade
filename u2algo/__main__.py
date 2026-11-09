@@ -1,4 +1,4 @@
-"""u2Algo Trade CLI: ``python -m u2algo {backtest,diff,gate,fetch} ...``
+"""u2Algo Trade CLI: ``python -m u2algo {backtest,validate,batch,finish-iteration,new-epoch,losses,diff,gate,fetch} ...``
 
 - ``backtest --recipe PATH --tf {3m,5m,15m} [--symbols CSV] [--costs fills|flat] [--fill-rule through|touch]
   [--out PATH] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--open-holdout --reason TEXT]``: one worker subprocess per
@@ -7,6 +7,19 @@
   ``--open-holdout``, which also appends the opening to ``research/ledger/holdout.jsonl`` and writes to its own file
   (default ``...__<tf>__holdout.json``; the ``__holdout.json`` suffix is reserved for such runs, so an opened run
   never overwrites the masked one).
+- ``validate PATH...``: load each recipe (``name`` must equal the file stem); prints ``ok <path> <name> <hash>`` per
+  valid file, every error on stderr, exit 1 when one is invalid.
+- ``batch --recipes CSV --tfs CSV [--out-dir research/runs]``: each (recipe, TF), recipes in order, through the
+  backtest's worker stage with the gate model (costs ``fills``, fill rule ``through``), all ``SYMBOLS``, the default
+  window, holdout masked; one summary line per run; run JSONs ``<out-dir>/<recipe>__<hash>__<tf>.json`` and the batch
+  JSON ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes, tfs, costs, fill_rule, symbols, start,
+  end, runs: [{recipe (path), name, hash, tf, run (path)}], failures: [{recipe, name, hash, tf, failed_symbols}]}``.
+  Invalid recipes: exit 2 before any run; a failed run is listed under ``failures`` (exit 1, the others still run).
+- ``finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json --rationale RATIONALE.md``:
+  gate, ledger, champions, report ``docs/reports/research/e{E}-i{I}.md``, state (``u2algo.research.iterate``); exit 2
+  without writing anything when (E, I) is not the iteration after ``research/state.json`` or an input is invalid.
+- ``new-epoch``: ``research/state.json`` → ``{"epoch": E + 1, "iteration": 0}``.
+- ``losses RUN.json``: loss facts of the run's search trades as JSON (``u2algo.research.losses``).
 - ``diff A.yaml B.yaml``: differing recipe fields.
 - ``gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]``: prints
   ``{"promote": bool, "reasons": [...]}``.
@@ -32,7 +45,7 @@ from u2algo.engine.costs import cost_r
 from u2algo.engine.metrics import run_result
 from u2algo.engine.positions import FILL_RULES
 from u2algo.recipe import diff_recipes, load_recipe, recipe_hash
-from u2algo.research import gate, ledger
+from u2algo.research import gate, iterate, ledger, losses
 from u2algo.research.bootstrap import lower_bound
 from u2algo.research.splits import assign, recipe_uses_kronos
 from u2algo.timeframes import TF_MS
@@ -65,6 +78,10 @@ def _r(x) -> str:
     return "n/a" if x is None or x != x else f"{x:+.4f}"
 
 
+def _pct(x) -> str:
+    return "n/a" if x is None or x != x else f"{100 * x:.0f}%"
+
+
 def _write_json(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -88,6 +105,25 @@ def _record_holdout_opening(recipe, cfg: RunConfig, symbols: list, results: dict
     return rec
 
 
+def _run_symbols(recipe_path, tf: str, symbols: list, fill_rule: str, start: int, end: int
+                 ) -> tuple[Optional[dict], list]:
+    """The backtest's worker stage: one ``u2algo.engine.worker`` subprocess per symbol (at most 4 at a time; feature
+    cache ``U2ALGO_FEATURES``, default ``data/features``) → ({symbol: SymbolResult}, []), or (None, failed symbols) after
+    printing each failed worker's stderr tail."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.setdefault(features.ENV, str(features.DEFAULT_ROOT))
+    with tempfile.TemporaryDirectory(prefix="u2algo-run-") as tmp:
+        outs = {s: Path(tmp) / f"{s}.json" for s in symbols}
+        done = worker.run_workers({s: worker.worker_cmd(recipe_path, tf, s, fill_rule, start, end, outs[s])
+                                   for s in symbols}, env)
+        failed = [s for s in symbols if done[s].returncode != 0]
+        for s in failed:
+            print(f"worker {s} failed (exit {done[s].returncode}):\n{done[s].stderr[-4000:]}", file=sys.stderr)
+        if failed:
+            return None, failed
+        return {s: worker.read_output(outs[s]) for s in symbols}, []
+
+
 def cmd_backtest(args: argparse.Namespace) -> int:
     p = args.parser
     if args.open_holdout and not args.reason:
@@ -104,21 +140,12 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     if out.name.endswith(HOLDOUT_SUFFIX) != args.open_holdout:
         p.error(f"--out {out.as_posix()}: names ending in {HOLDOUT_SUFFIX!r} are reserved for --open-holdout runs "
                 f"(an opened run must use it, a masked run must not)")
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    env.setdefault(features.ENV, str(features.DEFAULT_ROOT))
     t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="u2algo-run-") as tmp:
-        outs = {s: Path(tmp) / f"{s}.json" for s in args.symbols}
-        done = worker.run_workers({s: worker.worker_cmd(args.recipe, args.tf, s, args.fill_rule, args.start, args.end,
-                                                        outs[s]) for s in args.symbols}, env)
-        failed = [s for s in args.symbols if done[s].returncode != 0]
-        for s in failed:
-            print(f"worker {s} failed (exit {done[s].returncode}):\n{done[s].stderr[-4000:]}", file=sys.stderr)
-        if failed:
-            print(f"backtest aborted: {len(failed)} worker(s) failed ({', '.join(failed)}); no run written",
-                  file=sys.stderr)
-            return 1
-        results = {s: worker.read_output(outs[s]) for s in args.symbols}
+    results, failed = _run_symbols(args.recipe, args.tf, args.symbols, args.fill_rule, args.start, args.end)
+    if failed:
+        print(f"backtest aborted: {len(failed)} worker(s) failed ({', '.join(failed)}); no run written",
+              file=sys.stderr)
+        return 1
     res = run_result(recipe, cfg, results, open_holdout=args.open_holdout)
     if args.open_holdout:            # logged before any holdout number is written or shown
         rec = _record_holdout_opening(recipe, cfg, args.symbols, results, res, out, args.reason)
@@ -130,6 +157,97 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     if args.open_holdout:
         print(f"  holdout opening #{rec['opening']} logged to {HOLDOUT_LEDGER.as_posix()}: bootstrap lower bound "
               f"(q {rec['q']:.4f}) {_r(rec['boot_lb'])}")
+    return 0
+
+
+def _load_named(path: Path):
+    """The recipe at ``path``; ``ValueError`` also when its ``name`` is not the file stem (generated recipes are named
+    ``e{E}-i{I}-{agent}-{k}.yaml`` with ``name`` = stem, and run files, the ledger and champions refer to that name)."""
+    recipe = load_recipe(path)
+    if recipe.name != path.stem:
+        raise ValueError(f"{path}: name {recipe.name!r} must equal the file stem {path.stem!r}")
+    return recipe
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    errors = 0
+    for raw in args.paths:
+        try:
+            recipe = _load_named(Path(raw))
+        except (OSError, ValueError) as e:
+            print(f"INVALID {e}", file=sys.stderr)
+            errors += 1
+            continue
+        print(f"ok {Path(raw).as_posix()} {recipe.name} {recipe_hash(recipe)}")
+    if errors:
+        print(f"{errors} of {len(args.paths)} recipe(s) invalid", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    """Every (recipe, TF) through the backtest's worker stage with the gate model (fills / through), over all symbols
+    and the default window; one summary line per run; the batch JSON lists the run paths."""
+    p = args.parser
+    bad = [tf for tf in args.tfs if tf not in ENTRY_TFS]
+    if bad:
+        p.error(f"--tfs: unknown entry TF(s) {bad}; expected from {list(ENTRY_TFS)}")
+    recipes, errors = [], []
+    for raw in args.recipes:
+        try:
+            recipes.append((Path(raw), _load_named(Path(raw))))
+        except (OSError, ValueError) as e:
+            errors.append(str(e))
+    if errors:
+        p.error("invalid recipe(s), nothing run:\n" + "\n".join(errors))
+    cfg_of = {tf: RunConfig(entry_tf=tf, costs=gate.GATE_COSTS, fill_rule=gate.GATE_FILL_RULE) for tf in args.tfs}
+    start, end, symbols = _date_ms(DEFAULT_START), _date_ms(DEFAULT_END), list(SYMBOLS)
+    out_dir = Path(args.out_dir)
+    runs, failures = [], []
+    for path, recipe in recipes:                       # sequential over recipes; per-symbol workers inside
+        h = recipe_hash(recipe)
+        for tf in args.tfs:
+            cfg, t0 = cfg_of[tf], time.monotonic()
+            results, failed = _run_symbols(path, tf, symbols, cfg.fill_rule, start, end)
+            if failed:
+                failures.append({"recipe": path.as_posix(), "name": recipe.name, "hash": h, "tf": tf,
+                                 "failed_symbols": failed})
+                print(f"{recipe.name} {h} {tf}: FAILED ({len(failed)} worker(s): {', '.join(failed)}); no run written")
+                continue
+            res = run_result(recipe, cfg, results)
+            out = out_dir / f"{recipe.name}__{h}__{tf}.json"
+            _write_json(out, res)
+            s, v = res["splits"]["search"], res["splits"]["validation"]
+            print(f"{recipe.name} {h} {tf}: search n {s['n']} win {_pct(s['win_rate'])} net avg R {_r(s['net_avg_r'])} "
+                  f"| validation n {v['n']} net avg R {_r(v['net_avg_r'])} | {time.monotonic() - t0:.0f} s "
+                  f"-> {out.as_posix()}", flush=True)
+            runs.append({"recipe": path.as_posix(), "name": recipe.name, "hash": h, "tf": tf, "run": out.as_posix()})
+    batch = out_dir / f"batch-{recipes[0][1].name}-{len(recipes) * len(args.tfs)}.json"
+    _write_json(batch, {"recipes": [p_.as_posix() for p_, _ in recipes], "tfs": args.tfs, "costs": gate.GATE_COSTS,
+                        "fill_rule": gate.GATE_FILL_RULE, "symbols": symbols, "start": DEFAULT_START,
+                        "end": DEFAULT_END, "runs": runs, "failures": failures})
+    print(f"batch: {len(runs)} run(s) written, {len(failures)} failed -> {batch.as_posix()}")
+    return 1 if failures else 0
+
+
+def cmd_finish_iteration(args: argparse.Namespace) -> int:
+    try:
+        out = iterate.finish(args.epoch, args.iteration, Path(args.batch), Path(args.verdicts), Path(args.rationale))
+    except iterate.Refused as e:
+        args.parser.error(str(e))
+    for r in out["rows"]:
+        print(f"{r['recipe'].name} {r['tf']}: auditor {r['verdict'] or '-'} promote {r['promote']}"
+              + (" (new champion)" if r["selected"] else ""))
+    print(f"report {out['report'].as_posix()}; champions after e{args.epoch}-i{args.iteration}:")
+    print("\n".join(iterate.champion_table(out["champions"], out["old"])))
+    return 0
+
+
+def cmd_new_epoch(args: argparse.Namespace) -> int:
+    try:
+        st = iterate.new_epoch()
+    except iterate.Refused as e:
+        args.parser.error(str(e))
+    print(f"new epoch: {iterate.STATE.as_posix()} = {json.dumps(st)}")
     return 0
 
 
@@ -170,6 +288,16 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_losses(args: argparse.Namespace) -> int:
+    run = _read_run(args.parser, "RUN", args.run)
+    try:
+        out = losses.facts(run)
+    except (KeyError, TypeError, ValueError) as e:
+        args.parser.error(f"RUN {args.run}: {e}")
+    print(json.dumps(ledger.json_safe(out), indent=1, allow_nan=False))
+    return 0
+
+
 def cmd_fetch(args: argparse.Namespace) -> int:
     bad = [iv for iv in args.intervals if iv not in TF_MS]
     if bad:
@@ -201,6 +329,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--reason")
     b.set_defaults(func=cmd_backtest, parser=b)
 
+    v = sub.add_parser("validate", help="load recipes; exit 1 listing every error when one is invalid")
+    v.add_argument("paths", nargs="+", metavar="PATH")
+    v.set_defaults(func=cmd_validate, parser=v)
+
     d = sub.add_parser("diff", help="differing fields of two recipes")
     d.add_argument("a")
     d.add_argument("b")
@@ -211,6 +343,27 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--champion")
     g.add_argument("--auditor", choices=gate.AUDITOR_VERDICTS, default="OK")
     g.set_defaults(func=cmd_gate, parser=g)
+
+    ba = sub.add_parser("batch", help="backtest several recipes on several entry TFs (gate model) + a batch JSON")
+    ba.add_argument("--recipes", type=_csv, required=True, metavar="CSV")
+    ba.add_argument("--tfs", type=_csv, required=True, metavar="CSV")
+    ba.add_argument("--out-dir", default=RUNS_DIR.as_posix())
+    ba.set_defaults(func=cmd_batch, parser=ba)
+
+    fi = sub.add_parser("finish-iteration", help="gate a batch, append the ledger, update champions, write the report")
+    fi.add_argument("--epoch", type=int, required=True)
+    fi.add_argument("--iteration", type=int, required=True)
+    fi.add_argument("--batch", required=True, metavar="BATCH.json")
+    fi.add_argument("--verdicts", required=True, metavar="VERDICTS.json")
+    fi.add_argument("--rationale", required=True, metavar="RATIONALE.md")
+    fi.set_defaults(func=cmd_finish_iteration, parser=fi)
+
+    ne = sub.add_parser("new-epoch", help="start the next epoch (research/state.json: epoch + 1, iteration 0)")
+    ne.set_defaults(func=cmd_new_epoch, parser=ne)
+
+    lo = sub.add_parser("losses", help="loss facts of a run's search trades as JSON")
+    lo.add_argument("run", metavar="RUN.json")
+    lo.set_defaults(func=cmd_losses, parser=lo)
 
     f = sub.add_parser("fetch", help="download klines into the monthly cache")
     f.add_argument("--symbols", type=_csv, required=True)

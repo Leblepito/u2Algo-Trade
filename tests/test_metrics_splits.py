@@ -14,7 +14,8 @@ S0, V0, H0, H1 = 1672531200000, 1751328000000, 1777593600000, 1794096000000
 
 
 def _t(open_t, r=1.0, symbol="SOLUSDT", legs=((1.0, "taker"),)):
-    return Trade(symbol, 1, open_t, open_t + 900_000, 100.0, 99.0, 102.0, math.nan, r, "SL", list(legs), "choch_ob")
+    return Trade(symbol, 1, open_t, open_t + 900_000, 100.0, 99.0, 102.0, math.nan, r, "SL", list(legs), "choch_ob",
+                 mae_r=-1.0, mfe_r=0.0, bars_held=1, bias_1d=0, hour_utc=(open_t // 3_600_000) % 24)
 
 
 def test_split_constants_are_the_plan_values():

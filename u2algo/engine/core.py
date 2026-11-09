@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from u2algo.engine import chart
-from u2algo.engine.positions import FILL_RULES, Position, Trade, legs, reached, step
+from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excursion, legs, reached, step
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d
@@ -189,11 +189,13 @@ class _Run:
             by_reg.setdefault(s.reg_i, []).append(s)
         trades: list[Trade] = []
         pos: Optional[Position] = None
-        src = ""
+        src, open_i = "", 0
 
         def done(p: Position, i: int) -> None:
+            bias = 0 if self.bias is None else int(self.bias[open_i])
             trades.append(Trade(symbol, p.dir, p.open_t, int(ch.t[i]), float(p.entry), float(p.sl), float(p.tp1),
-                                float(p.tp2), float(p.r), p.why, legs(p, lc), src))
+                                float(p.tp2), float(p.r), p.why, legs(p, lc), src, float(p.mae_r), float(p.mfe_r),
+                                i - open_i, bias, (p.open_t // HOUR_MS) % 24))
 
         for i in range(len(ch.t)):
             ti, hi, lo, cl = int(ch.t[i]), ch.h[i], ch.l[i], ch.c[i]
@@ -203,13 +205,15 @@ class _Run:
             if self.pending:
                 self.advance_pending(i)
             if pos is not None and pos.r is None:
+                excursion(pos, hi, lo, False)
                 if step(pos, hi, lo, cl, ti, False, lc, self.rule):
                     done(pos, i)
                 f["SKIPPED"] += len(fired)
                 continue
             for cd in fired:
                 if pos is None or pos.r is not None:
-                    pos, src = Position(cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2, ti), cd.src
+                    pos, src, open_i = Position(cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2, ti), cd.src, i
+                    excursion(pos, hi, lo, True)
                     if step(pos, hi, lo, cl, ti, True, lc, self.rule):
                         done(pos, i)
                 else:

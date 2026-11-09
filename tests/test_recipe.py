@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 import pytest
 import yaml
@@ -97,3 +100,79 @@ def test_diff_recipes():
     assert diff_recipes(w, w) == []
     p = load_recipe(ROOT / "recipes" / "pin_fvg_touch.yaml")
     assert ("filters.bias_1d", {"len": 25}, None) in diff_recipes(w, p)
+
+
+# ---- Plan B Task 2: top-level `meta` (free-form, ignored by the hash and the diff) ----------------------------------
+
+PINNED_HASHES = {"wick_4h": "2f7ff8bf04e4", "sweep_1h": "3232a3fd1675", "pin_fvg_touch": "4576b9ac17f4",
+                 "pin_fvg_ce": "afa1e4be0f4b"}
+
+
+def _with_meta(name):
+    raw = _raw(name)
+    raw["meta"] = {"hypothesis": "H-x", "base": name, "agent": "s1-structure"}
+    return raw
+
+
+@pytest.mark.parametrize("name", RECIPES)
+def test_ported_hashes_are_pinned_and_meta_changes_neither_hash_nor_diff(tmp_path, name):
+    r = load_recipe(ROOT / "recipes" / f"{name}.yaml")
+    assert recipe_hash(r) == PINNED_HASHES[name]
+    assert r.meta == {}
+    m = _load(tmp_path, _with_meta(name))
+    assert m.meta == {"hypothesis": "H-x", "base": name, "agent": "s1-structure"}
+    assert recipe_hash(m) == PINNED_HASHES[name]
+    assert diff_recipes(r, m) == []
+
+
+def test_meta_is_free_form_but_must_be_a_mapping(tmp_path):
+    raw = _raw("sweep_1h")
+    raw["meta"] = {"hypothesis": "H-e1-i2-5m-1", "merges": ["a", "b"], "note": {"any": [1, 2]}}
+    assert _load(tmp_path, raw).meta["merges"] == ["a", "b"]
+    for bad in (5, "H-x", [1], None):
+        raw["meta"] = bad
+        with pytest.raises(ValueError, match="meta"):
+            _load(tmp_path, raw)
+
+
+def test_meta_does_not_relax_the_other_keys(tmp_path):
+    raw = _with_meta("wick_4h")
+    raw["notes"] = "free text"                                     # only `meta` is free-form
+    with pytest.raises(ValueError, match="notes"):
+        _load(tmp_path, raw)
+
+
+def _validate(*paths, cwd=ROOT):
+    return subprocess.run([sys.executable, "-m", "u2algo", "validate", *map(str, paths)], cwd=cwd,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"}, capture_output=True, text=True,
+                          encoding="utf-8", timeout=300)
+
+
+def test_validate_cli_accepts_recipes_with_meta_and_lists_every_error(tmp_path):
+    good = tmp_path / "e1-i1-s1-structure-1.yaml"
+    raw = _with_meta("wick_4h")
+    raw["name"] = good.stem
+    good.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    p = _validate(good, *(ROOT / "recipes" / f"{n}.yaml" for n in RECIPES))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert good.stem in p.stdout and PINNED_HASHES["wick_4h"] in p.stdout
+
+    bad_meta = tmp_path / "bad_meta.yaml"
+    raw = _with_meta("wick_4h")
+    raw.update(name="bad_meta", meta=5)
+    bad_meta.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    bad_key = tmp_path / "bad_key.yaml"
+    raw = _raw("sweep_1h")
+    raw.update(name="bad_key", foo=1)
+    bad_key.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    p = _validate(good, bad_meta, bad_key, tmp_path / "missing.yaml")
+    assert p.returncode == 1 and "Traceback" not in p.stderr
+    for word in ("bad_meta.yaml", "meta", "bad_key.yaml", "foo", "missing.yaml"):
+        assert word in p.stderr, (word, p.stderr)
+
+
+def test_validate_cli_requires_name_equal_to_file_stem(tmp_path):
+    path = tmp_path / "e1-i1-c2-fvg-ob-1.yaml"
+    path.write_text(yaml.safe_dump(_with_meta("wick_4h"), sort_keys=False), encoding="utf-8")   # name: wick_4h
+    p = _validate(path)
+    assert p.returncode == 1 and "name" in p.stderr and "e1-i1-c2-fvg-ob-1" in p.stderr

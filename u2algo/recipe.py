@@ -3,12 +3,16 @@
 A recipe composes parts — trigger / structure / entry / sl / tp / filters / lifecycle (``u2algo.parts``); the entry TF
 is supplied at run time (``u2algo.engine.core.RunConfig``). ``load_recipe`` rejects unknown, missing and mistyped keys,
 invalid enum values and part combinations the engine cannot run, listing every problem in one ``ValueError``.
+
+The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
+``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
+``diff_recipes``, so hash and diff reflect logic only.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -94,6 +98,7 @@ class Recipe:
     tp: TakeProfit
     filters: Filters
     lifecycle: Lifecycle
+    meta: dict = field(default_factory=dict, compare=False)      # free-form, not logic: hash and diff skip it
 
 
 class _Bad(Exception):
@@ -233,15 +238,18 @@ def _consistency(r: Recipe) -> list:
 def parse_recipe(raw: Any) -> Recipe:
     """Recipe from the YAML mapping; ``ValueError`` listing every problem."""
     errors: list = []
-    if not _keys(raw, "", {"name", "filters", *_SECTIONS}, {"name", "filters", *_SECTIONS}, errors):
+    if not _keys(raw, "", {"name", "filters", "meta", *_SECTIONS}, {"name", "filters", *_SECTIONS}, errors):
         raise ValueError("invalid recipe:\n  - " + "\n  - ".join(errors))
+    meta = raw.get("meta", {})
+    if not isinstance(meta, dict):
+        errors.append(f"meta: expected a mapping, got {meta!r}")
     parts = {k: _section(raw[k], k, cls, errors) for k, cls in _SECTIONS.items() if k in raw}
     filters = _filters(raw["filters"], errors) if "filters" in raw else None
     name = raw.get("name")
     if "name" in raw and (not isinstance(name, str) or not name):
         errors.append(f"name: expected a non-empty string, got {name!r}")
     if not errors:
-        r = Recipe(name=name, filters=filters, **parts)
+        r = Recipe(name=name, filters=filters, **parts, meta=dict(meta))
         errors = _consistency(r)
         if not errors:
             return r
@@ -261,22 +269,23 @@ def load_recipe(path: Path) -> Recipe:
 
 
 def recipe_hash(r: Recipe) -> str:
-    """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name``, so a renamed
-    copy hashes the same)."""
+    """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
+    a renamed or annotated copy hashes the same)."""
     d = asdict(r)
-    del d["name"]
+    del d["name"], d["meta"]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
-    """Differing fields as (dotted path, a value, b value), sorted by path; a sub-block present on one side only
-    (``filters.bias_1d``) is one entry with its plain dict / None."""
+    """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
+    present on one side only (``filters.bias_1d``) is one entry with its plain dict / None."""
     out: list = []
 
     def walk(x: Any, y: Any, path: str) -> None:
         if is_dataclass(x) and is_dataclass(y) and type(x) is type(y):
             for f in fields(x):
-                walk(getattr(x, f.name), getattr(y, f.name), f"{path}.{f.name}" if path else f.name)
+                if path or f.name != "meta":
+                    walk(getattr(x, f.name), getattr(y, f.name), f"{path}.{f.name}" if path else f.name)
         elif x != y:
             out.append((path, asdict(x) if is_dataclass(x) else x, asdict(y) if is_dataclass(y) else y))
 

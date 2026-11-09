@@ -70,10 +70,74 @@ section's setup ideas the current recipe schema expresses and which need a part 
   validation belongs to the gate. Every agent's `## Rules` carries both bullets; `tests/test_agents.py` checks them.
 - Numbers only from tool output (run JSON, `losses`, `gate`, `diff`, ledger) or from a command the agent shows.
 
-## Dependencies on Plan B Task 2
+## Research CLI and the facts the agents read (Plan B Task 2)
 
-The agents use CLI commands that arrive with Plan B Task 2: `validate`, `losses`, `batch`, `finish-iteration`,
-`new-epoch`, and the trade fields `mae_r`, `mfe_r`, `bars_held`, `bias_1d`, `hour_utc`. Task 2 also makes
-`u2algo/recipe.py` accept the free-form top-level `meta` mapping (kept as `Recipe.meta`, ignored by `recipe_hash` and
-`diff_recipes`; the four ported hashes are pinned in `tests/test_recipe.py`). Without it `parse_recipe` rejects every
-generated recipe with `meta: unknown key`, so `validate` would fail every propose run.
+- `python -m u2algo validate PATH...`: prints `ok <path> <name> <hash>` per valid recipe; every error on stderr and
+  exit 1 when one is invalid. A recipe's `name` must equal its file stem. The top-level `meta` mapping is free-form
+  (kept as `Recipe.meta`, ignored by `recipe_hash` and `diff`, so the four ported hashes are unchanged —
+  pinned in `tests/test_recipe.py`); every other key stays strict.
+- `python -m u2algo batch --recipes CSV --tfs 3m,5m,15m [--out-dir research/runs]` (controller): each (recipe, TF)
+  through the backtest's per-symbol workers with the gate model (`fills`, `through`), all 10 coins, the default
+  window, holdout masked. Run JSONs `research/runs/<recipe>__<hash>__<tf>.json`; batch JSON
+  `research/runs/batch-<first recipe>-<number of runs>.json` = `{recipes, tfs, costs, fill_rule, symbols, start, end,
+  runs: [{recipe, name, hash, tf, run}], failures: [{recipe, name, hash, tf, failed_symbols}]}` (`recipe` / `run` are
+  paths; `VERDICTS.json` keys are the `run` paths).
+- `python -m u2algo finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json
+  --rationale RATIONALE.md` (controller): only the iteration after `research/state.json` (`{"epoch", "iteration"}` =
+  the last finished one; else exit 2, nothing written). Gates each run with `u2algo.research.gate.decide` against the
+  TF champion at the start of the iteration and its `VERDICTS.json` verdict (`{"<run path>": "OK"|"WARN"|"BLOCK"}`;
+  a run that passes the numeric gate without a verdict refuses the whole call); per TF the promoted run with the
+  highest search net avg R becomes champion. Writes one ledger record per run, `research/champions.json`,
+  `docs/reports/research/e{E}-i{I}.md` and the new state. `python -m u2algo new-epoch` → epoch + 1, iteration 0.
+- Ledger records (`research/ledger/iterations.jsonl`) from `finish-iteration`: `epoch, iteration, recipe, hash,
+  entry_tf, costs, fill_rule, splits` (search + pooled validation), `champion` (recipe name compared against, or
+  null), `auditor` (verdict, null = not audited because the numeric gate failed), `gate {promote, reasons}`,
+  `selected` (became champion), `run`, `recipe_path`, `meta` (the recipe's `meta`: hypothesis, base, agent, merges),
+  `rationale` (path of the iteration report, which holds the orchestrator's rationale text). The epoch-0 baseline
+  records have no `selected` / `recipe_path` / `meta`.
+
+### Trade facts in `search_trades`
+
+Besides `symbol, dir, open_t, close_t, entry, sl, tp1, tp2, r, why, legs, src, net_r`, each trade carries:
+
+| Field | Meaning |
+|---|---|
+| `mae_r` | worst excursion in R from the fill price, fill bar to closing bar (≤ 0) |
+| `mfe_r` | best excursion in R from the fill price, bars after the fill bar to the closing bar (≥ 0; the fill bar's favourable extreme may precede the fill, the same assumption that keeps the engine from filling a TP on the fill bar) |
+| `bars_held` | entry-TF bars from the fill bar to the closing bar (0 = closed on the fill bar) |
+| `bias_1d` | the recipe's 1d bias at the fill bar: 1 / −1; 0 = undefined, or the recipe has no `filters.bias_1d` |
+| `hour_utc` | UTC hour of `open_t` |
+
+Runs written before these fields existed (the epoch-0 baseline copies in `docs/reports/baseline-runs/`) are refused
+by `losses` with a "re-run" message.
+
+### Loss facts (`python -m u2algo losses RUN.json`)
+
+JSON over `search_trades` only (`u2algo/research/losses.py`); refuses holdout runs. Winner = gross `r` > 0.05 (the run
+JSON's `wins`), loser = every other trade; `loss_share` = losers in the group / all losers of the search split; null
+for undefined averages, medians and shares.
+
+| Key | Content |
+|---|---|
+| `run` | `recipe, hash, entry_tf, costs, fill_rule, uses_kronos` of the run |
+| `definitions` | the definitions above, as text |
+| `all` | group over every search trade |
+| `by_why` | group per exit reason present (`BE`, `MAX_HOLD`, `SL`, `TP1`, `TP2`) |
+| `by_dir` | `long`, `short` |
+| `by_hour_utc` | `00-08`, `08-16`, `16-24` (from `hour_utc`) |
+| `by_bias_1d` | `with` (bias = dir), `against` (bias = −dir), `none` (bias 0) |
+| `by_symbol` | per symbol |
+| `by_month` | per UTC `YYYY-MM` of `open_t` |
+| `by_risk_pct` | `<0.25`, `0.25-0.5`, `0.5-1`, `1-2`, `>=2` with risk % = \|entry − sl\| · 100 / entry (lower edge included) |
+| `reached_1r_then_lost` | `{losers, loss_share}` of losers with `mfe_r` ≥ 1.0 |
+| `never_worked` | `{losers, loss_share}` of losers with `mfe_r` < 0.3 |
+| `median_bars_held` | `{winners, losers}` |
+| `same_day_multi_symbol_losers` | `{groups, losers, loss_share}`: (UTC day of `open_t`, dir) groups whose losers sit on ≥ 2 symbols |
+| `funnel` | the run's funnel, copied |
+
+A group is `{n, winners, losers, loss_share, avg_r, avg_net_r, avg_cost_r, net_total_r}` (`avg_cost_r` = mean of
+`r − net_r`). Loss-analyst categories map to keys: reached 1R then lost → `reached_1r_then_lost`, BE / MAX_HOLD exits →
+`by_why`, winner vs loser holding → `median_bars_held`; never worked → `never_worked`; against the 1d bias →
+`by_bias_1d.against`; session clusters → `by_hour_utc`; calendar clusters → `by_month`; symbol concentration →
+`by_symbol`, same-day clusters → `same_day_multi_symbol_losers`; cost-heavy losers → `by_risk_pct` (`avg_cost_r`);
+targets never reached → `funnel` (`RR_LT_MIN`, `NO_TARGET`) and `reached_1r_then_lost`.

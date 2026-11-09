@@ -4,7 +4,8 @@ from u2algo.engine.positions import Trade
 
 
 def _trade(entry, sl, legs, dir=1, r=1.0):
-    return Trade("SOLUSDT", dir, 0, 1, entry, sl, entry + 2 * (entry - sl), float("nan"), r, "TP1", legs, "")
+    return Trade("SOLUSDT", dir, 0, 1, entry, sl, entry + 2 * (entry - sl), float("nan"), r, "TP1", legs, "",
+                 mae_r=0.0, mfe_r=0.0, bars_held=0, bias_1d=0, hour_utc=0)
 
 
 def test_fills_cost_tp1_then_be():
