@@ -68,7 +68,7 @@ Loss signatures you own: losses concentrated in ≤ 2 symbols, same-direction lo
   controller opens the holdout (spec §2.6). Never read `splits.holdout`, `per_symbol.*.holdout`, or any run JSON or
   report produced by a holdout opening (the controller keeps them in `research/holdout/`); a run JSON whose `splits`
   has a `holdout` key is one of them: stop and report it.
-- Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
+- Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/` (never `tests/golden/` or `tests/data/`: legacy characterization fixtures), `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
   in `research/runs/`, the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
   champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header

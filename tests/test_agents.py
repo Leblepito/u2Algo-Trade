@@ -125,6 +125,7 @@ def test_no_holdout_number_reaches_an_agent(agents):
         for needle in ALLOWED:
             assert needle in allow, f"{name}: allowlist lacks {needle!r}"
         assert "holdout" not in allow.replace("`per_symbol.*.validation`", ""), f"{name}: allowlist names a holdout"
+        assert "never `tests/golden/` or `tests/data/`" in allow, f"{name}: allowlist must exclude the golden fixtures"
         assert not re.search(r"per_symbol(?!\.\*\.(search|validation|holdout)\b)", body), f"{name}: bare per_symbol"
         for ref in re.findall(r"docs/reports/[^`\s,;)]*", body):        # iteration reports + epoch-0 runs, no glob
             assert re.fullmatch(r"docs/reports/research/e\{E\}-i\{I(-1)?\}\.md|docs/reports/baseline-runs/", ref), \

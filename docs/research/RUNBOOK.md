@@ -153,9 +153,18 @@ edits `VERDICTS.json` itself.
 
 Then start the next iteration at step 0.
 
-## Kronos recipes (operator decision pending)
+## Kronos recipes
 
-Operator sign-off pending (Plan B Task 4 review, 2026-11-10). `python -m u2algo batch` refuses every recipe with a
+**Controller decision (2026-11-10, operator-delegated via /goal):** epoch 1 runs WITHOUT Kronos recipes — the
+`KRONOS_HOLD` refusal stays. Reason: the only clean Kronos window (search 2025-09 → 2026-01, 4 months) lies inside the
+other recipes' validation split and is too short for search n ≥ 30. If epoch 1 ends without a positive result, epoch 2
+(spec §2.7) lifts the hold with: (1) a separate Kronos champion track per TF (`<tf>-kronos` keys; the §2.6 selection
+compares both tracks), (2) masked Kronos runs end at the holdout start (no holdout forecasts), lookback 256 /
+sample_count 1 unless a hypothesis argues otherwise, (3) Kronos run JSONs go to `research/runs-kronos/` with
+`search_trades` masked (agents see pooled numbers only, like validation). Those changes land as a reviewed code change
+before epoch 2.
+
+History (Plan B Task 4 review, 2026-11-10): `python -m u2algo batch` refuses every recipe with a
 `filters.kronos` block (exit 2, nothing runs), so no Kronos run reaches `research/runs/`, the judge workflow or
 `finish-iteration`. `python -m u2algo backtest` refuses such a recipe too when its run file would land under
 `research/runs/` (its default, or an explicit `--out` there), since agents read every run JSON there; an operator
@@ -253,7 +262,7 @@ The last line decides whether the holdout is opened:
 
   Skip S2 and S3: record the selection and the printed reason (S4), then S5 as not positive.
 
-Operator sign-off pending (Task 3 review, 2026-11-09): spec §2.6 says the selected champion's "holdout is opened". An
+Controller decision (2026-11-10, operator-delegated via /goal): ACCEPTED — the holdout stays shut in these cases. Original note (Task 3 review): spec §2.6 says the selected champion's "holdout is opened". An
 opening cannot be undone, so the runbook keeps the holdout shut in these cases until the operator rules otherwise.
 
 ### S2. Open the holdout
@@ -353,7 +362,7 @@ sys.exit(1 if bad else 0)
 EOF
 ```
 
-Operator sign-off pending (Task 3 review, 2026-11-09): spec §2.7(a) names a `/kronos` analysis with no cutoff. A summary
+Controller decision (2026-11-10, operator-delegated via /goal): ACCEPTED — the epoch `/kronos` read is cut at the holdout start. Original note (Task 3 review): spec §2.7(a) names a `/kronos` analysis with no cutoff. A summary
 of a latest-bars run cannot leave out the holdout window its context lies in, so the cutoff stands until the operator
 rules otherwise.
 

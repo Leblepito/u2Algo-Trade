@@ -239,10 +239,10 @@ def test_runbook_holds_kronos_recipes_for_the_operator():
     the open operator questions (run time, gate windows, validation trades); step 2 drops such recipes."""
     text = _runbook()
     path, title = KRONOS_HOLD.split(", ")
-    assert ROOT / path == RUNBOOK and f"## {title.strip(chr(39))} (operator decision pending)" in text
+    assert ROOT / path == RUNBOOK and f"## {title.strip(chr(39))}\n" in text
     section = text[text.index("## Kronos recipes"):text.index("## After iteration 10")]
     for needle in ("**Run time.**", "**Gate windows.**", "**Validation trades.**", "KRONOS_EARLY", "uses_kronos",
-                   "Operator sign-off pending"):
+                   "Controller decision", "epoch 1 runs WITHOUT Kronos recipes"):
         assert needle in section, needle
     step2 = text[text.index("### 2. Validate"):text.index("### 3. Batch")]
     assert "filters.kronos" in step2 and "Kronos recipes wait for the operator" in step2

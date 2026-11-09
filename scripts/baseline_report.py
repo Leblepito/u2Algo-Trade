@@ -4,7 +4,7 @@
 Inputs (written by the Task 5 commands): the 12 run JSONs ``research/runs/<recipe>__<hash>__<tf>.json`` of
 ``python -m u2algo backtest --recipe recipes/<recipe>.yaml --tf <tf>`` (default costs ``fills``, fill rule ``through``,
 10 coins, holdout masked), the CLI output of each run in ``research/runs/<recipe>__<tf>.log`` (wall time) and the parity
-result ``research/runs/parity_legacy.json`` of ``python -m scripts.parity_legacy --legacy --out ...``.
+result ``research/holdout/legacy-parity/parity_legacy.json`` of ``python -m scripts.parity_legacy --legacy --out ...``.
 
 Per entry TF the recipes go through ``gate.decide`` in ``ORDER`` (auditor "OK"), each against the TF's champion so far
 (none at first). Outputs:
@@ -39,7 +39,7 @@ LEDGER = Path("research/ledger/iterations.jsonl")
 CHAMPIONS = Path("research/champions.json")
 COPIES = Path("docs/reports/baseline-runs")
 REPORT = Path("docs/reports/2026-11-09-baseline.md")
-PARITY = RUNS / "parity_legacy.json"
+PARITY = Path("research/holdout/legacy-parity/parity_legacy.json")   # overlaps the holdout window: never under research/runs/
 TFS = ("3m", "5m", "15m")
 ORDER = ("wick_4h", "sweep_1h", "pin_fvg_ce", "pin_fvg_touch")
 INTERVALS = ("3m", "5m", "15m", "1h", "4h", "1d")
