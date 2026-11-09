@@ -1,6 +1,6 @@
 """The paper runner's sqlite store (default ``state/paper.sqlite``).
 
-- ``events(id TEXT PRIMARY KEY, symbol, kind, t, payload JSON)``: every event recorded, ``id`` =
+- ``events(id TEXT PRIMARY KEY, symbol, kind, t, payload JSON)``: every event recorded, ``id`` = ``event_id`` =
   ``f"{symbol}:{kind}:{t}:{dir}"``, ``payload`` = the whole event dict (``u2algo.runner.paper``).
 - ``positions(id TEXT PRIMARY KEY, symbol, dir, open_t, entry, sl, tp1, tp2, status, r, close_t)``: the virtual
   positions projected from the events (``id`` = ``f"{symbol}:{open_t}:{dir}"``; ``status`` ``open`` → ``tp1`` →
@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS positions (id TEXT PRIMARY KEY, symbol TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS marks (symbol TEXT PRIMARY KEY, t INTEGER NOT NULL);
 """
 POSITION_COLUMNS = ("id", "symbol", "dir", "open_t", "entry", "sl", "tp1", "tp2", "status", "r", "close_t")
+DEFAULT_PATH = Path("state/paper.sqlite")        # the runner's state, under its working directory
+
+
+def event_id(symbol: str, kind: str, t: int, dir: int) -> str:
+    return f"{symbol}:{kind}:{t}:{dir}"
 
 
 def position_id(symbol: str, open_t: int, dir: int) -> str:

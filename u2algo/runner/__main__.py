@@ -5,6 +5,9 @@ Wakes at start, then at each entry-TF close + 15 s (UTC-aligned); each wake is o
 current month fetched), with the state in ``state/paper.sqlite`` under the working directory and Telegram notifications
 when ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID`` are set (log-only otherwise; see ``.env.example``). ``--once``: one
 wake, then exit. Ctrl+C stops the loop. No exchange keys, no orders.
+
+``python -m u2algo.runner report {--daily,--drift} ...``: the paper reports (``u2algo.runner.report``). Running the
+runner continuously and switching champion: ``docs/runner.md``.
 """
 from __future__ import annotations
 
@@ -19,10 +22,10 @@ from u2algo.__main__ import SYMBOLS, _csv
 from u2algo.data import klines
 from u2algo.engine.core import ENTRY_TFS
 from u2algo.recipe import load_recipe
-from u2algo.runner import notify, paper
-from u2algo.runner.state import Store
+from u2algo.runner import notify, paper, report
+from u2algo.runner.state import DEFAULT_PATH, Store
 
-STATE = Path("state/paper.sqlite")
+STATE = DEFAULT_PATH
 log = logging.getLogger("u2algo.runner")
 
 
@@ -31,7 +34,8 @@ def now_ms() -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="python -m u2algo.runner", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="python -m u2algo.runner", description=__doc__.split("\n\n")[0],
+                                 epilog="python -m u2algo.runner report --help: the daily and drift reports")
     ap.add_argument("--recipe", required=True, help="the champion recipe YAML")
     ap.add_argument("--tf", required=True, choices=ENTRY_TFS, help="entry timeframe (wake cadence)")
     ap.add_argument("--symbols", type=_csv, default=list(SYMBOLS), metavar="CSV")
@@ -40,6 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["report"]:
+        return report.main(argv[1:])
     ap = build_parser()
     args = ap.parse_args(argv)
     try:

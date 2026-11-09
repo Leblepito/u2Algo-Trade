@@ -29,7 +29,7 @@ import pandas as pd
 
 from u2algo.engine.core import RunConfig, required_intervals, run_symbol
 from u2algo.recipe import Recipe
-from u2algo.runner.state import Store
+from u2algo.runner.state import Store, event_id
 from u2algo.timeframes import TF_MS
 
 log = logging.getLogger("u2algo.runner")
@@ -90,7 +90,7 @@ def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store
             raise RuntimeError(f"no closed {iv} bars in [{_utc(lo)}, {_utc(cut)}) UTC")
     mark = store.mark(symbol)
     start = cut - WINDOW_DAYS * DAY_MS
-    events = [{"id": f"{symbol}:{e['kind']}:{e['t']}:{e['dir']}", "symbol": symbol, **e}
+    events = [{"id": event_id(symbol, e["kind"], e["t"], e["dir"]), "symbol": symbol, **e}
               for e in run_symbol(recipe, cfg, data, symbol).events
               if e["t"] >= start and (mark is None or e["t"] > mark)]
     added = store.record(symbol, events, int(data[cfg.entry_tf].index[-1]))

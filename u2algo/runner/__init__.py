@@ -4,5 +4,8 @@ positions in ``state/paper.sqlite`` and notifies Telegram. No exchange keys, no 
 - ``paper``: one wake (``step``) and the wake schedule.
 - ``state``: the sqlite store (events, positions, per-symbol marks).
 - ``notify``: ``Telegram`` (``TELEGRAM_BOT_TOKEN`` / ``TELEGRAM_CHAT_ID``) or ``LogOnly``.
-- ``python -m u2algo.runner --recipe PATH --tf TF [--symbols CSV] [--once]``.
+- ``report``: the daily summary and the paper-vs-backtest drift report.
+- ``python -m u2algo.runner --recipe PATH --tf TF [--symbols CSV] [--once]``;
+  ``python -m u2algo.runner report {--daily,--drift} ...``. Operations (scheduling, switching champion):
+  ``docs/runner.md``.
 """
