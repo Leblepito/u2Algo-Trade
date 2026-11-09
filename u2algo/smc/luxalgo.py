@@ -34,6 +34,7 @@ Saf fonksiyonlar — I/O yok, log yok.
 """
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -239,6 +240,23 @@ class _Leg:
         return self.leg - self.prev
 
 
+def _leg_changes(h: np.ndarray, l: np.ndarray, size: int) -> np.ndarray:
+    """Vectorised equivalent of stepping ``_Leg(size)`` over every bar (u2algo performance): element t is the value
+    ``_Leg.step(t, h, l)`` returns. leg := 0 when h[t-size] > max(h[t-size+1..t]); else 1 when l[t-size] <
+    min(l[t-size+1..t]); else unchanged (initial 0)."""
+    n = len(h)
+    leg = np.full(n, np.nan)
+    if n > size:
+        from numpy.lib.stride_tricks import sliding_window_view
+        wmax = sliding_window_view(h, size).max(axis=1)[1:n - size + 1]     # max(h[t-size+1..t]) for t = size..n-1
+        wmin = sliding_window_view(l, size).min(axis=1)[1:n - size + 1]
+        hi = h[:n - size] > wmax
+        lo = l[:n - size] < wmin
+        leg[size:] = np.where(hi, 0.0, np.where(lo, 1.0, np.nan))
+    leg = pd.Series(leg).ffill().fillna(0.0).to_numpy()
+    return np.diff(np.r_[0.0, leg]).astype(int)
+
+
 # ═══════════════════════════════════════════════
 # Core
 # ═══════════════════════════════════════════════
@@ -291,18 +309,34 @@ def analyze(df: pd.DataFrame, cfg: Optional[LuxConfig] = None) -> LuxResult:
     hi_mit = c if cfg.ob_mitigation.upper() == "CLOSE" else h
     lo_mit = c if cfg.ob_mitigation.upper() == "CLOSE" else l
 
-    def _mitigate(pool: List[LuxOrderBlock], t: int) -> None:
-        for ob in pool:
-            if ob.mitigated_idx >= 0:
-                continue
-            if ob.bias == BEAR and hi_mit[t] > ob.bar_high:
-                ob.mitigated_idx = t
-            elif ob.bias == BULL and lo_mit[t] < ob.bar_low:
-                ob.mitigated_idx = t
+    # Performance (u2algo): unmitigated OBs / FVGs sit in price-keyed heaps; each bar pops exactly the items whose
+    # mitigation level was crossed (BEAR OB: hi_mit > bar_high → min-heap on bar_high; BULL OB: lo_mit < bar_low →
+    # max-heap on bar_low; BULL FVG: low < bot; BEAR FVG: high > top). The original loops set mitigated_idx = t for the
+    # same items on the same bar, so results are identical — pinned by tests/test_smc_perf_equivalence.py against the
+    # unmodified port (tests/reference/luxalgo_ref.py). Strict comparisons are kept (ties are not mitigated).
+    seq = [0]
+    ob_bear_h: list = []        # (bar_high, seq, ob)
+    ob_bull_h: list = []        # (-bar_low, seq, ob)
+    fvg_bull_h: list = []       # (-bot, seq, f)
+    fvg_bear_h: list = []       # (top, seq, f)
+
+    def _push(heap: list, key: float, item) -> None:
+        seq[0] += 1
+        heapq.heappush(heap, (key, seq[0], item))
+
+    def _mitigate_obs(t: int) -> None:
+        hm, lm = hi_mit[t], lo_mit[t]
+        while ob_bear_h and hm > ob_bear_h[0][0]:
+            heapq.heappop(ob_bear_h)[2].mitigated_idx = t
+        while ob_bull_h and lm < -ob_bull_h[0][0]:
+            heapq.heappop(ob_bull_h)[2].mitigated_idx = t
+
+    leg_ch = {id(leg_swing): _leg_changes(h, l, leg_swing.size), id(leg_int): _leg_changes(h, l, leg_int.size),
+              id(leg_eq): _leg_changes(h, l, leg_eq.size)}
 
     def _pivot_update(leg: _Leg, kind: str, t: int) -> None:
         nonlocal trail_top, trail_bot
-        ch = leg.step(t, h, l)
+        ch = int(leg_ch[id(leg)][t])
         if ch == 0:
             return
         s = leg.size
@@ -349,6 +383,10 @@ def analyze(df: pd.DataFrame, cfg: Optional[LuxConfig] = None) -> LuxResult:
         ob = LuxOrderBlock(float(parsed_high[k]), float(parsed_low[k]), k,
                            ts[k], bias, internal, t)
         (int_obs if internal else swing_obs).append(ob)
+        if bias == BEAR:
+            _push(ob_bear_h, ob.bar_high, ob)
+        else:
+            _push(ob_bull_h, -ob.bar_low, ob)
         return ob
 
     def _structure(internal: bool, t: int) -> None:
@@ -394,8 +432,7 @@ def analyze(df: pd.DataFrame, cfg: Optional[LuxConfig] = None) -> LuxResult:
                 swing_bias = -1
 
     for t in range(n):
-        _mitigate(int_obs, t)
-        _mitigate(swing_obs, t)
+        _mitigate_obs(t)
         _pivot_update(leg_swing, "swing", t)
         _pivot_update(leg_int, "internal", t)
         _pivot_update(leg_eq, "equal", t)
@@ -407,21 +444,20 @@ def analyze(df: pd.DataFrame, cfg: Optional[LuxConfig] = None) -> LuxResult:
         trail_bot = l[t] if math.isnan(trail_bot) else min(l[t], trail_bot)
 
         # FVG (chart timeframe; newTimeframe her bar True)
-        for f in fvgs:
-            if f.mitigated_idx >= 0:
-                continue
-            if f.bias == BULL and l[t] < f.bot:
-                f.mitigated_idx = t
-            elif f.bias == BEAR and h[t] > f.top:
-                f.mitigated_idx = t
+        while fvg_bull_h and l[t] < -fvg_bull_h[0][0]:
+            heapq.heappop(fvg_bull_h)[2].mitigated_idx = t
+        while fvg_bear_h and h[t] > fvg_bear_h[0][0]:
+            heapq.heappop(fvg_bear_h)[2].mitigated_idx = t
         if t >= 2:
             delta = (c[t - 1] - o[t - 1]) / (o[t - 1] * 100) if o[t - 1] else 0.0
             fvg_cum += abs(delta)
             thr = (fvg_cum / t * 2) if cfg.fvg_auto_threshold else 0.0
             if l[t] > h[t - 2] and c[t - 1] > h[t - 2] and delta > thr:
                 fvgs.append(LuxFVG(float(l[t]), float(h[t - 2]), t - 1, BULL))
+                _push(fvg_bull_h, -fvgs[-1].bot, fvgs[-1])
             if h[t] < l[t - 2] and c[t - 1] < l[t - 2] and -delta > thr:
                 fvgs.append(LuxFVG(float(l[t - 2]), float(h[t]), t - 1, BEAR))
+                _push(fvg_bear_h, fvgs[-1].top, fvgs[-1])
 
     def _b(x: int) -> str:
         return BULL if x == 1 else BEAR if x == -1 else "UNDEF"
