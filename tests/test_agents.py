@@ -112,6 +112,26 @@ def test_shared_rules(agents):
         assert "one hypothesis" in rules.lower() and "meta" in rules, name
 
 
+def test_no_holdout_number_reaches_an_agent(agents):
+    """Holdout results stay with the controller: the rules ban holdout keys and holdout-opening files, list what an agent
+    may read, and no Inputs line points at a run-JSON key or report that could carry holdout numbers."""
+    allowed = ("search_trades", "`splits.search`", "`splits.validation`", "`per_symbol.*.search`",
+               "`research/ledger/iterations.jsonl`", "`research/champions.json`", "`research/runs/`", "recipes",
+               "`docs/reports/research/e{E}-i{I}.md`", "`docs/reference/*.md`")
+    for name, (_, body) in agents.items():
+        rules = _section(body, "## Rules")
+        for needle in ("`splits.holdout`", "`per_symbol.*.holdout`", "holdout opening", "`research/holdout/`"):
+            assert needle in rules, f"{name}: rules lack {needle!r}"
+        allow = next((b for b in rules.split("\n- ") if b.lstrip("- ").startswith("Read only")), "")
+        assert allow, f"{name}: rules lack the 'Read only' allowlist"
+        for needle in allowed:
+            assert needle in allow, f"{name}: allowlist lacks {needle!r}"
+        assert "holdout" not in allow.replace("`per_symbol.*.validation`", ""), f"{name}: allowlist names a holdout"
+        assert not re.search(r"per_symbol(?!\.\*\.(search|validation|holdout)\b)", body), f"{name}: bare per_symbol"
+        for ref in re.findall(r"docs/reports/[^`\s,;)]*", body):        # iteration reports only, never a glob
+            assert re.fullmatch(r"docs/reports/research/e\{E\}-i\{I(-1)?\}\.md", ref), f"{name}: reads {ref}"
+
+
 def test_cli_references_are_known_commands(agents):
     for name, (_, body) in agents.items():
         for cmd in re.findall(r"python -m u2algo ([a-z][a-z-]*)", body):

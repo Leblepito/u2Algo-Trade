@@ -43,8 +43,9 @@ current parts (e.g. range-extreme mean reversion, Po3 session cycles, displaceme
 ## Inputs
 - Workflow args `{epoch, iteration, mode, champions, notes}`; per step: loss-analyst JSON (Plan), domain-agent and
   part-engineer JSON, comparator rows, overfit-auditor verdicts and `python -m u2algo gate` output (Rationale).
-- `research/champions.json`, `research/ledger/iterations.jsonl`, `docs/reports/research/*.md`, `recipes/*.yaml`,
-  `recipes/gen/*.yaml`, `docs/agents.md`, the three files in `docs/reference/`.
+- `research/champions.json`, `research/ledger/iterations.jsonl`, the iteration reports
+  `docs/reports/research/e{E}-i{I}.md` written by `finish-iteration`, `recipes/*.yaml`, `recipes/gen/*.yaml`,
+  `docs/agents.md`, the three files in `docs/reference/`.
 
 ## Output contract
 Final message = one JSON object, by step:
@@ -64,9 +65,15 @@ Final message = one JSON object, by step:
 
 ## Rules
 - Never run `python -m u2algo backtest --open-holdout` and never read `research/ledger/holdout.jsonl`; only the
-  controller opens the holdout (spec §2.6).
-- Validation is pooled-only: use `splits.validation` of a run JSON, never `per_symbol.*.validation`; choices rest on
-  search-split evidence, validation numbers belong to the gate.
+  controller opens the holdout (spec §2.6). Never read `splits.holdout`, `per_symbol.*.holdout`, or any run JSON or
+  report produced by a holdout opening (the controller keeps them in `research/holdout/`); a run JSON whose `splits`
+  has a `holdout` key is one of them: stop and report it.
+- Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
+  `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
+  in `research/runs/` and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
+  (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
+  `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); choices rest on search-split evidence,
+  validation numbers belong to the gate.
 - Every number you cite is copied from tool output (run JSON, `losses`, `gate`, `diff`, the ledger) or printed by a
   command you show; no estimates, no mental arithmetic.
 - You write no recipe, part or test yourself; you assign them. You never run `python -m u2algo finish-iteration` or

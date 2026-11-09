@@ -58,15 +58,22 @@ section's setup ideas the current recipe schema expresses and which need a part 
 ## Rules shared by every agent
 
 - Never run `--open-holdout` and never read `research/ledger/holdout.jsonl`; the controller alone opens the
-  holdout (spec §2.6).
-- Agents read search-split trades, pooled validation metrics (`splits.validation`, never `per_symbol.*.validation`),
-  the ledger, recipes, parts and `docs/reference/*.md`. Design choices use search-split evidence; validation belongs
-  to the gate.
+  holdout (spec §2.6). Never read `splits.holdout`, `per_symbol.*.holdout`, or any run JSON or report produced by a
+  holdout opening: the controller writes those to `research/holdout/` (Plan B Task 3 runbook), never to
+  `research/runs/` (where `backtest` without `--out` would overwrite the champion run the agents read) or
+  `docs/reports/research/`.
+- Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
+  `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
+  in `research/runs/` and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
+  (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
+  `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); design choices use search-split evidence,
+  validation belongs to the gate. Every agent's `## Rules` carries both bullets; `tests/test_agents.py` checks them.
 - Numbers only from tool output (run JSON, `losses`, `gate`, `diff`, ledger) or from a command the agent shows.
 
 ## Dependencies on Plan B Task 2
 
 The agents use CLI commands that arrive with Plan B Task 2: `validate`, `losses`, `batch`, `finish-iteration`,
-`new-epoch`, and the trade fields `mae_r`, `mfe_r`, `bars_held`, `bias_1d`, `hour_utc`. The recipe schema
-(`u2algo/recipe.py`) must accept the top-level `meta` key (kept out of `recipe_hash`) before the first propose run;
-today it rejects unknown top-level keys.
+`new-epoch`, and the trade fields `mae_r`, `mfe_r`, `bars_held`, `bias_1d`, `hour_utc`. Task 2 also makes
+`u2algo/recipe.py` accept the free-form top-level `meta` mapping (kept as `Recipe.meta`, ignored by `recipe_hash` and
+`diff_recipes`; the four ported hashes are pinned in `tests/test_recipe.py`). Without it `parse_recipe` rejects every
+generated recipe with `meta: unknown key`, so `validate` would fail every propose run.
