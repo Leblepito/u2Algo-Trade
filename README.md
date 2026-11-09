@@ -11,6 +11,9 @@ Binance USD-M perpetuals (entry timeframes 3m / 5m / 15m). Design:
 python -m venv .venv
 .venv/Scripts/python -m pip install -e .[dev]     # Windows; use .venv/bin/python elsewhere
 .venv/Scripts/python -m pytest -q                 # unit tests (no network); `-m slow` for network/full-data tests
+# Kronos filter (optional, CPU): torch from the CPU wheel index, then the `kronos` extra
+.venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/Scripts/python -m pip install -e .[kronos]
 ```
 
 ## Layout
@@ -42,7 +45,9 @@ python -m venv .venv
   agent team (`docs/agents.md`), the two workflows of one research iteration and the controller runbook (exact
   commands per iteration, the selection + holdout after iteration 10, new epochs).
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
-  Used by the Kronos filter part (Plan B).
+  Used by the Kronos filter part (Plan B): recipe `filters.kronos`, `u2algo/parts/kronos_filter.py` and
+  `u2algo/kronos/predictor.py` (`NeoQuasar/Kronos-small` on the CPU; weights from Hugging Face on first use; forecasts
+  cached under `data/kronos/`).
 
 ## Licence
 

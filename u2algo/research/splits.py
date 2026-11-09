@@ -13,7 +13,7 @@ KRONOS_SPLITS = {"search": (1756684800000, 1767225600000),   # 2025-09-01 → 20
 
 
 def recipe_uses_kronos(recipe) -> bool:
-    """True when the recipe carries a Kronos filter (no such part exists before Plan B, so False for now)."""
+    """True when the recipe carries a Kronos filter (``filters.kronos``)."""
     return getattr(recipe.filters, "kronos", None) is not None
 
 

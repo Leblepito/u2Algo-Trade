@@ -4,6 +4,9 @@ A recipe composes parts — trigger / structure / entry / sl / tp / filters / li
 is supplied at run time (``u2algo.engine.core.RunConfig``). ``load_recipe`` rejects unknown, missing and mistyped keys,
 invalid enum values and part combinations the engine cannot run, listing every problem in one ``ValueError``.
 
+``filters.kronos`` (Plan B Task 4) is the Kronos direction filter (``u2algo.parts.kronos_filter``); unset, it is left out
+of the hash, so recipe hashes from before it existed are unchanged.
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -18,6 +21,7 @@ from typing import Any, Callable, Optional
 
 import yaml
 
+from u2algo.kronos.predictor import MAX_CONTEXT as KRONOS_MAX_CONTEXT
 from u2algo.timeframes import TF_MS
 
 TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep")
@@ -75,8 +79,19 @@ class Bias1d:
 
 
 @dataclass(frozen=True)
+class Kronos:
+    tf: str
+    lookback: int
+    pred_len: int
+    min_move_pct: float
+    sample_count: int
+    seed: int
+
+
+@dataclass(frozen=True)
 class Filters:
     bias_1d: Optional[Bias1d] = None
+    kronos: Optional[Kronos] = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +166,8 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
     TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float},
     Bias1d: {"len": _int},
+    Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
+             "seed": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int},
 }
@@ -191,27 +208,38 @@ def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
     return cls(**out) if ok else None
 
 
+_FILTERS = {"bias_1d": Bias1d, "kronos": Kronos}
+
+
 def _filters(raw: Any, errors: list) -> Optional[Filters]:
-    if not _keys(raw, "filters", {"bias_1d"}, set(), errors):
+    if not _keys(raw, "filters", set(_FILTERS), set(), errors):
         return None
-    if raw.get("bias_1d") is None:
-        return Filters()
-    b = _section(raw["bias_1d"], "filters.bias_1d", Bias1d, errors)
-    return Filters(b) if b is not None else None
+    out = {k: _section(raw[k], f"filters.{k}", cls, errors) for k, cls in _FILTERS.items() if raw.get(k) is not None}
+    return None if None in out.values() else Filters(**out)
 
 
 def _consistency(r: Recipe) -> list:
     """Value ranges and part combinations the engine can run."""
     e = []
+    k = r.filters.kronos
     for path, v in [("trigger.swing_len", r.trigger.swing_len), ("trigger.wait_bars", r.trigger.wait_bars),
                     ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
                     ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
                     ("structure.window_h", r.structure.window_h), ("tp.min_rr", r.tp.min_rr),
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
                     ("lifecycle.max_pending", r.lifecycle.max_pending),
-                    ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None)]:
+                    ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None),
+                    ("filters.kronos.lookback", k.lookback if k else None),
+                    ("filters.kronos.pred_len", k.pred_len if k else None),
+                    ("filters.kronos.sample_count", k.sample_count if k else None)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
+    if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
+        e.append(f"filters.kronos.lookback: must be <= {KRONOS_MAX_CONTEXT} (Kronos max_context), got {k.lookback!r}")
+    for path, v in (("filters.kronos.min_move_pct", k.min_move_pct if k else None),
+                    ("filters.kronos.seed", k.seed if k else None)):
+        if v is not None and v < 0:
+            e.append(f"{path}: must be >= 0, got {v!r}")
     if not 0 < r.lifecycle.tp1_close_pct <= 100:
         e.append(f"lifecycle.tp1_close_pct: must be in (0, 100], got {r.lifecycle.tp1_close_pct!r}")
     uses = _TRIGGER_USES[r.trigger.kind]
@@ -270,15 +298,17 @@ def load_recipe(path: Path) -> Recipe:
 
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
-    a renamed or annotated copy hashes the same)."""
+    a renamed or annotated copy hashes the same; an unset ``filters.kronos`` is left out, as before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
+    if d["filters"]["kronos"] is None:
+        del d["filters"]["kronos"]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
     """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
-    present on one side only (``filters.bias_1d``) is one entry with its plain dict / None."""
+    present on one side only (``filters.bias_1d``, ``filters.kronos``) is one entry with its plain dict / None."""
     out: list = []
 
     def walk(x: Any, y: Any, path: str) -> None:

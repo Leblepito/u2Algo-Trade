@@ -8,7 +8,8 @@ the structure stage and arm limits; (4) the open position (one at a time) steps,
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG → SL_INVALID → NO_PULLBACK → CAP (structure ``choch`` only, as Pine f_sweepArm) →
-RR_LT_MIN / NO_TARGET → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and has no cap. For the pin recipes the
+RR_LT_MIN / NO_TARGET → KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would
+otherwise arm) → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and has no cap. For the pin recipes the
 two checks cannot both fail (the stop lies beyond the untaken extreme, the close inside it), and on the legacy 10-coin
 cache the pin candidate list is empty whenever a setup arms, so max_pending never binds (Task 3 report).
 """
@@ -23,9 +24,11 @@ import pandas as pd
 
 from u2algo.engine import chart
 from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excursion, legs, reached, step
+from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d
+from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe
@@ -68,18 +71,25 @@ def required_intervals(recipe: Recipe, entry_tf: str) -> list[str]:
         ivs.append(recipe.tp.source_tf)
     if recipe.filters.bias_1d is not None:
         ivs.append("1d")
+    if recipe.filters.kronos is not None:
+        ivs.append(recipe.filters.kronos.tf)
     return list(dict.fromkeys(ivs))
 
 
 class _Run:
     """State of one (recipe, symbol) replay."""
 
-    def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = ""):
+    def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
+                 forecaster: Optional[Forecaster] = None):
         self.r, self.rule = recipe, cfg.fill_rule
         self.ch = chart.build(data[cfg.entry_tf], symbol, cfg.entry_tf)
         t = self.ch.t
         b = recipe.filters.bias_1d
         self.bias: Optional[np.ndarray] = bias_1d(data["1d"], b.len, t) if b else None
+        k = recipe.filters.kronos
+        self.kronos = None if k is None else KronosFilter(
+            k, data[k.tf], symbol, default_forecaster() if forecaster is None else forecaster)
+        self.entry_ms = TF_MS[cfg.entry_tf]
         self.setups, self.funnel = trigger.build_setups(recipe.trigger, cfg.entry_tf, t, data)
         self.targets = Targets(recipe, self.ch, cfg.entry_tf, data, symbol)
         self.expiry = hours_to_bars(recipe.lifecycle.expiry_h, cfg.entry_tf)
@@ -179,6 +189,10 @@ class _Run:
         if miss:
             f[miss] += 1
             return
+        veto = self.kronos.check(int(self.ch.t[i]) + self.entry_ms, d) if self.kronos is not None else None
+        if veto:
+            f[veto] += 1
+            return
         f["ARMED"] += 1
         self.cands.append(Cand(d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone))
 
@@ -221,10 +235,13 @@ class _Run:
         return SymbolResult(trades, dict(f))
 
 
-def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "") -> SymbolResult:
+def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
+               forecaster: Optional[Forecaster] = None) -> SymbolResult:
     """Replay ``recipe`` on one symbol. ``data``: interval -> frame (index ``t`` = int64 open ms ascending; float
     open/high/low/close), at least ``required_intervals(recipe, cfg.entry_tf)``. ``symbol`` names the trades and keys
-    the disk feature cache (``u2algo.engine.features``; used only when ``U2ALGO_FEATURES`` is set)."""
+    the disk feature cache (``u2algo.engine.features``; used only when ``U2ALGO_FEATURES`` is set) and the Kronos
+    forecast cache. ``forecaster`` serves ``filters.kronos`` (default: ``u2algo.kronos.predictor.default_forecaster``,
+    Kronos-small behind ``data/kronos``)."""
     missing = [iv for iv in required_intervals(recipe, cfg.entry_tf) if iv not in data]
     if missing:
         raise ValueError(f"run_symbol: data lacks interval(s) {missing} required by recipe {recipe.name!r}")
@@ -233,4 +250,4 @@ def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], sy
         raise ValueError(f"run_symbol: trigger.tf {tr.tf} is not a multiple of entry TF {cfg.entry_tf}")
     if len(data[cfg.entry_tf]) == 0:
         return SymbolResult()
-    return _Run(recipe, cfg, data, symbol).run(symbol)
+    return _Run(recipe, cfg, data, symbol, forecaster).run(symbol)
