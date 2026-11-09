@@ -26,6 +26,10 @@ python -m venv .venv
 - `scripts/make_golden.py` — freezes the legacy evaluators into `tests/golden/*.json` on the SOLUSDT / XRPUSDT slices
   in `tests/data/*.parquet` (`python scripts/make_golden.py --cache C:/tmp/ict_cache`). It also writes price-mirrored
   `*-MIRROR` copies for long-side wick/sweep trades, and `lifecycle.json` (legacy position exits on hand-made bars).
+- `u2algo/recipe.py`, `recipes/*.yaml` — recipe schema (strict YAML loader, logic hash, field diff) and the four
+  ported legacy setups (`wick_4h`, `sweep_1h`, `pin_fvg_touch`, `pin_fvg_ce`).
+- `u2algo/parts/`, `u2algo/engine/` — recipe parts (trigger / structure / entry / sl / tp / filters) and the
+  bar-by-bar engine (`engine.core.run_symbol`); on the golden fixtures it equals the legacy evaluators trade-by-trade.
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
   Used by the Kronos filter part (Plan B).
 

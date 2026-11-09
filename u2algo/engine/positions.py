@@ -1,0 +1,98 @@
+"""Position model: one open position per symbol, stepped on closed entry-TF bars (port of legacy ``Pos`` /
+``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``)."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Optional
+
+from u2algo.recipe import Lifecycle
+
+FILL_RULES = ("touch", "through")
+HOUR_MS = 3_600_000
+
+
+def reached(up: bool, high: float, low: float, level: float, fill_rule: str) -> bool:
+    """Price reached a resting limit at ``level``: from below (``up``: long TP, short entry) or from above (long entry,
+    short TP). ``touch`` = legacy ``>=`` / ``<=``; ``through`` = strict trade-through."""
+    if fill_rule == "touch":
+        return high >= level if up else low <= level
+    return high > level if up else low < level
+
+
+@dataclass
+class Position:
+    dir: int
+    entry: float
+    sl: float
+    tp1: float
+    tp2: float                       # math.nan = single target
+    open_t: int
+    risk: float = field(init=False)
+    sl_now: float = field(init=False)
+    tp1_hit: bool = field(init=False)
+    r: Optional[float] = field(init=False)
+    why: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.risk = abs(self.entry - self.sl)
+        self.sl_now = self.sl
+        self.tp1_hit = False
+        self.r = None
+        self.why = ""
+
+
+def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle,
+         fill_rule: str) -> bool:
+    """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 → max hold.
+    True when the position closed (``pos.r`` / ``pos.why`` set)."""
+    w1 = 1.0 if math.isnan(pos.tp2) else lc.tp1_close_pct / 100.0
+    r1 = (pos.tp1 - pos.entry) * pos.dir / pos.risk
+
+    def live(px: float) -> float:
+        return ((w1 * r1 if pos.tp1_hit else 0.0)
+                + ((1.0 - w1) if pos.tp1_hit else 1.0) * (px - pos.entry) * pos.dir / pos.risk)
+
+    if (low <= pos.sl_now) if pos.dir == 1 else (high >= pos.sl_now):
+        pos.r, pos.why = live(pos.sl_now), ("BE" if pos.tp1_hit and lc.move_sl_to_be else "SL")
+        return True
+    if fill_bar:
+        return False
+    if not pos.tp1_hit and reached(pos.dir == 1, high, low, pos.tp1, fill_rule):
+        if math.isnan(pos.tp2):
+            pos.r, pos.why = r1, "TP1"
+            return True
+        pos.tp1_hit = True
+        pos.sl_now = pos.entry if lc.move_sl_to_be else pos.sl
+    if pos.tp1_hit and not math.isnan(pos.tp2) and reached(pos.dir == 1, high, low, pos.tp2, fill_rule):
+        pos.r, pos.why = w1 * r1 + (1.0 - w1) * (pos.tp2 - pos.entry) * pos.dir / pos.risk, "TP2"
+        return True
+    if t - pos.open_t >= lc.max_hold_h * HOUR_MS:
+        pos.r, pos.why = live(close), "MAX_HOLD"
+        return True
+    return False
+
+
+def legs(pos: Position, lc: Lifecycle) -> list[tuple[float, str]]:
+    """Exit legs of a closed position as (weight, "maker" | "taker"): TP fills are resting limits (maker); stops,
+    break-even and max-hold exits are taker."""
+    if not pos.tp1_hit:
+        return [(1.0, "maker")] if pos.why == "TP1" else [(1.0, "taker")]
+    w1 = lc.tp1_close_pct / 100.0
+    return [(w1, "maker"), (1.0 - w1, "maker" if pos.why == "TP2" else "taker")]
+
+
+@dataclass
+class Trade:
+    symbol: str
+    dir: int
+    open_t: int
+    close_t: int                     # open time of the closing entry-TF bar
+    entry: float
+    sl: float
+    tp1: float
+    tp2: float
+    r: float
+    why: str
+    legs: list
+    src: str

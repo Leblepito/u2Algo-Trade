@@ -1,0 +1,231 @@
+"""Generic bar-by-bar engine: a recipe on one symbol's closed entry-TF bars (port of legacy ``simulate`` of both
+evaluators, with the parts of ``u2algo.parts``).
+
+Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → MISSED (TP1 reached first) → BIAS_FLIP;
+(2) register the setups known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through
+the structure stage and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
+(the fill bar checks the stop only; same-bar stop first). Only data closed by bar i's close is used.
+
+Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
+NO_ZONE / NO_OB / NO_FVG → SL_INVALID → NO_PULLBACK → CAP (structure ``choch`` only, as Pine f_sweepArm) →
+RR_LT_MIN / NO_TARGET → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and has no cap. For the pin recipes the
+two checks cannot both fail (the stop lies beyond the untaken extreme, the close inside it), and on the legacy 10-coin
+cache the pin candidate list is empty whenever a setup arms, so max_pending never binds (Task 3 report).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+from u2algo.engine import chart
+from u2algo.engine.positions import FILL_RULES, Position, Trade, legs, reached, step
+from u2algo.legacy.ict_sweep_eval import Brk, Cand
+from u2algo.parts import entry, sl, structure, trigger
+from u2algo.parts.filters import bias_1d
+from u2algo.parts.tp import Targets
+from u2algo.parts.trigger import Setup
+from u2algo.recipe import Recipe
+from u2algo.timeframes import TF_MS
+
+ENTRY_TFS = ("3m", "5m", "15m")
+COST_MODELS = ("flat", "fills")
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    entry_tf: str
+    costs: str = "fills"
+    fill_rule: str = "through"
+
+    def __post_init__(self) -> None:
+        for name, value, allowed in (("entry_tf", self.entry_tf, ENTRY_TFS), ("costs", self.costs, COST_MODELS),
+                                     ("fill_rule", self.fill_rule, FILL_RULES)):
+            if value not in allowed:
+                raise ValueError(f"RunConfig.{name}: invalid value {value!r}; expected one of {list(allowed)}")
+
+
+@dataclass
+class SymbolResult:
+    trades: list = field(default_factory=list)
+    funnel: dict = field(default_factory=dict)
+
+
+def hours_to_bars(hours: float, entry_tf: str) -> float:
+    """A recipe duration in entry-TF bars (legacy: 12 h → 48 @15m, 4 h → 48 @5m, 24 h → 96 @15m / 288 @5m)."""
+    return hours * 3_600_000 / TF_MS[entry_tf]
+
+
+def required_intervals(recipe: Recipe, entry_tf: str) -> list[str]:
+    tr = recipe.trigger
+    ivs = [entry_tf, tr.tf]
+    if tr.kind == "pin_sweep":
+        ivs.append(tr.sweep_tf or entry_tf)
+    if recipe.tp.source_tf != "entry":
+        ivs.append(recipe.tp.source_tf)
+    if recipe.filters.bias_1d is not None:
+        ivs.append("1d")
+    return list(dict.fromkeys(ivs))
+
+
+class _Run:
+    """State of one (recipe, symbol) replay."""
+
+    def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame]):
+        self.r, self.rule = recipe, cfg.fill_rule
+        self.ch = chart.build(data[cfg.entry_tf])
+        t = self.ch.t
+        b = recipe.filters.bias_1d
+        self.bias: Optional[np.ndarray] = bias_1d(data["1d"], b.len, t) if b else None
+        self.setups, self.funnel = trigger.build_setups(recipe.trigger, cfg.entry_tf, t, data)
+        self.targets = Targets(recipe, self.ch, cfg.entry_tf, data)
+        self.expiry = hours_to_bars(recipe.lifecycle.expiry_h, cfg.entry_tf)
+        self.window = hours_to_bars(recipe.structure.window_h, cfg.entry_tf) if recipe.structure.window_h else 0.0
+        self.cands: list[Cand] = []
+        self.pending: list[Setup] = []
+
+    def advance_cands(self, i: int) -> list:
+        """Legacy f_mpaAdvance: fired candidates of bar i; expired / missed / bias-flipped ones dropped."""
+        hi, lo, f, fired = self.ch.h[i], self.ch.l[i], self.funnel, []
+        for cd in self.cands:
+            cd.waited += 1
+            if cd.created >= i:
+                continue
+            if reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
+                cd.active = False
+                fired.append(cd)
+                f["FILLED"] += 1
+            elif cd.waited > self.expiry:
+                cd.active = False
+                f["EXPIRED"] += 1
+            elif reached(cd.dir == 1, hi, lo, cd.tp1, self.rule):
+                cd.active = False
+                f["MISSED"] += 1
+            elif self.bias is not None and self.bias[i] != cd.dir:
+                cd.active = False
+                f["BIAS_FLIP"] += 1
+        self.cands = [cd for cd in self.cands if cd.active]
+        return fired
+
+    def register(self, i: int, s: Setup) -> None:
+        f = self.funnel
+        f["SEEN"] += 1
+        if self.bias is not None and self.bias[i] == 0:
+            f["BIAS_UNDEF"] += 1
+        elif self.bias is not None and self.bias[i] != s.dir:
+            f["COUNTER_BIAS"] += 1
+        elif self.r.structure.kind == "none":
+            self.arm(i, s, None)
+        else:
+            before = len(self.pending)
+            self.pending = [p for p in self.pending if p.dir != s.dir]
+            f["REPLACED"] += before - len(self.pending)
+            self.pending.append(s)
+
+    def advance_pending(self, i: int) -> None:
+        """Legacy _sweep_emit / pin _advance_pending: fail → wait for activation → bias → TAKEN → CHoCH or timeout."""
+        f, keep = self.funnel, []
+        for s in self.pending:
+            if s.fail:
+                if i >= s.fail_i:
+                    f[s.fail] += 1
+                else:
+                    keep.append(s)
+            elif i < s.act_i:
+                keep.append(s)
+            elif self.bias is not None and self.bias[i] != s.dir:
+                f["PENDING_BIAS_FLIP"] += 1
+            elif structure.taken(s, self.ch.l[i], self.ch.h[i]):
+                f["TAKEN"] += 1
+            else:
+                brk = structure.choch_at(self.ch, i, s)
+                if brk is not None:
+                    self.arm(i, s, brk)
+                elif i >= s.win_i + self.window:
+                    f["CHOCH_TIMEOUT"] += 1
+                else:
+                    keep.append(s)
+        self.pending = keep
+
+    def arm(self, i: int, s: Setup, brk: Optional[Brk]) -> None:
+        r, f, d, cl = self.r, self.funnel, s.dir, self.ch.c[i]
+        cap = r.lifecycle.max_pending
+        if r.structure.kind == "none" and (any(cd.dir == d and cd.trig_t == s.key for cd in self.cands)
+                                           or len(self.cands) >= cap):
+            f["DUP_OR_CAP"] += 1
+            return
+        atr = self.ch.atr14[i]
+        if sl.uses_atr(r.sl) and (math.isnan(atr) or atr <= 0):
+            f["ATR_NA"] += 1
+            return
+        z = entry.find_zone(r.entry, self.ch, i, s, brk)
+        if z is None:
+            f[entry.MISS[r.entry.zone]] += 1
+            return
+        stop = sl.stop(r.sl, s, z, atr)
+        if (stop >= z.px) if d == 1 else (stop <= z.px):
+            f["SL_INVALID"] += 1
+            return
+        if (z.px >= cl) if d == 1 else (z.px <= cl):
+            f["NO_PULLBACK"] += 1
+            return
+        if r.structure.kind != "none" and len(self.cands) >= cap:
+            f["CAP"] += 1
+            return
+        tp1, tp2, miss = self.targets.pick(i, d, z.px, abs(z.px - stop), cl)
+        if miss:
+            f[miss] += 1
+            return
+        f["ARMED"] += 1
+        self.cands.append(Cand(d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone))
+
+    def run(self, symbol: str) -> SymbolResult:
+        ch, lc, f = self.ch, self.r.lifecycle, self.funnel
+        by_reg: dict[int, list] = {}
+        for s in self.setups:
+            by_reg.setdefault(s.reg_i, []).append(s)
+        trades: list[Trade] = []
+        pos: Optional[Position] = None
+        src = ""
+
+        def done(p: Position, i: int) -> None:
+            trades.append(Trade(symbol, p.dir, p.open_t, int(ch.t[i]), float(p.entry), float(p.sl), float(p.tp1),
+                                float(p.tp2), float(p.r), p.why, legs(p, lc), src))
+
+        for i in range(len(ch.t)):
+            ti, hi, lo, cl = int(ch.t[i]), ch.h[i], ch.l[i], ch.c[i]
+            fired = self.advance_cands(i)
+            for s in by_reg.get(i, ()):
+                self.register(i, s)
+            if self.pending:
+                self.advance_pending(i)
+            if pos is not None and pos.r is None:
+                if step(pos, hi, lo, cl, ti, False, lc, self.rule):
+                    done(pos, i)
+                f["SKIPPED"] += len(fired)
+                continue
+            for cd in fired:
+                if pos is None or pos.r is not None:
+                    pos, src = Position(cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2, ti), cd.src
+                    if step(pos, hi, lo, cl, ti, True, lc, self.rule):
+                        done(pos, i)
+                else:
+                    f["SKIPPED"] += 1
+        return SymbolResult(trades, dict(f))
+
+
+def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "") -> SymbolResult:
+    """Replay ``recipe`` on one symbol. ``data``: interval -> frame (index ``t`` = int64 open ms ascending; float
+    open/high/low/close), at least ``required_intervals(recipe, cfg.entry_tf)``."""
+    missing = [iv for iv in required_intervals(recipe, cfg.entry_tf) if iv not in data]
+    if missing:
+        raise ValueError(f"run_symbol: data lacks interval(s) {missing} required by recipe {recipe.name!r}")
+    tr = recipe.trigger
+    if tr.kind != "pin_sweep" and TF_MS[tr.tf] % TF_MS[cfg.entry_tf]:
+        raise ValueError(f"run_symbol: trigger.tf {tr.tf} is not a multiple of entry TF {cfg.entry_tf}")
+    if len(data[cfg.entry_tf]) == 0:
+        return SymbolResult()
+    return _Run(recipe, cfg, data).run(symbol)

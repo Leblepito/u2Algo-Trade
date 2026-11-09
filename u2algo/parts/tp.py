@@ -1,0 +1,73 @@
+"""Take-profit part: a pool of opposite levels (legacy ``tp_levels`` — Pine f_mpaTargets) on the source chart, then
+TP1 / TP2.
+
+Pool tags: OB (opposite unmitigated order block), BB (breaker), FVG, HTF_LIQ (unswept trigger-TF swing), LIQ (unswept
+50-bar swing), EQ (equal highs / lows). Picks:
+- ``first_meeting_rr`` (legacy ``pick_targets``): TP1 = nearest level with reward >= min_rr·risk, TP2 = next beyond.
+- ``nearest_strict`` (legacy pin ``tp_ob_bb``): TP1 = nearest level, rejected unless its R:R is strictly above min_rr.
+The source chart is the entry chart (``source_tf: entry``) or another interval, read as of its last bar closed by the
+entry bar's close.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+
+from u2algo.engine import chart
+from u2algo.legacy.ict_sweep_eval import Chart, htf_sweeps, pick_targets, tp_levels
+from u2algo.recipe import Recipe
+from u2algo.timeframes import TF_MS
+
+LIQ_TAGS = {"HTF_LIQ", "LIQ", "EQ"}
+_TAG = {"EQH": "EQ", "EQL": "EQ"}         # legacy tag -> pool tag (others unchanged)
+
+
+def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: list, min_rr: float):
+    """Legacy ``tp_ob_bb`` selection on a (price, tag) pool: (tp1, tp2, "") or (nan, nan, "NO_TARGET" | "RR_LT_MIN")."""
+    ref = max(entry, close) if dir == 1 else min(entry, close)
+    lv = [p for p, _ in levels if not math.isnan(p) and ((p > ref) if dir == 1 else (p < ref))]
+    if not lv:
+        return math.nan, math.nan, "NO_TARGET"
+    lv.sort(key=lambda p: abs(p - entry))
+    tp1 = lv[0]
+    if abs(tp1 - entry) / risk <= min_rr:
+        return math.nan, math.nan, "RR_LT_MIN"
+    beyond = [p for p in lv if (p > tp1 if dir == 1 else p < tp1)]
+    return tp1, (beyond[0] if beyond else math.nan), ""
+
+
+class Targets:
+    """TP1/TP2 for a recipe on one symbol's entry chart."""
+
+    def __init__(self, recipe: Recipe, entry_chart: Chart, entry_tf: str, data: dict[str, pd.DataFrame]):
+        cfg, trig = recipe.tp, recipe.trigger
+        self.cfg, self.pool = cfg, set(cfg.pool)
+        self.with_liq = bool(self.pool & LIQ_TAGS)
+        src_tf = entry_tf if cfg.source_tf == "entry" else cfg.source_tf
+        if src_tf == entry_tf:
+            self.src, self.j = entry_chart, None
+        else:
+            self.src = chart.build(data[src_tf])
+            self.j = chart.close_index(self.src.t, TF_MS[src_tf], entry_chart.t, TF_MS[entry_tf])
+        n = len(entry_chart.t)
+        self.bsl = self.ssl = np.full(n, math.nan)
+        if "HTF_LIQ" in self.pool:                      # trigger-TF swings, visible after their bar closed
+            lv = htf_sweeps(data[trig.tf], trig.swing_len, TF_MS[trig.tf])[1]
+            k = np.searchsorted(lv.index.to_numpy(dtype=np.int64), entry_chart.t, side="right") - 1
+            for name in ("bsl", "ssl"):
+                v = lv[name].to_numpy(dtype=float)
+                setattr(self, name, np.where(k >= 0, v[np.clip(k, 0, None)], math.nan))
+
+    def pick(self, i: int, dir: int, entry: float, risk: float, close: float) -> tuple[float, float, str]:
+        """(tp1, tp2, "") or (nan, nan, funnel key) for a limit at ``entry`` armed on entry bar i."""
+        j = i if self.j is None else int(self.j[i])
+        levels = []
+        if j >= 0:
+            levels = [(p, s) for p, s in tp_levels(self.src, j, dir, self.with_liq, self.bsl[i], self.ssl[i])
+                      if _TAG.get(s, s) in self.pool]
+        if self.cfg.pick == "nearest_strict":
+            return nearest_strict(dir, entry, close, risk, levels, self.cfg.min_rr)
+        tp1, tp2, _, _ = pick_targets(dir, entry, risk, close, levels, self.cfg.min_rr)
+        return tp1, tp2, ("RR_LT_MIN" if math.isnan(tp1) else "")

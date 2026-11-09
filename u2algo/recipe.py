@@ -1,0 +1,280 @@
+"""Recipe schema: a frozen dataclass tree mirroring the YAML, strict loading, a logic hash and a field diff.
+
+A recipe composes parts — trigger / structure / entry / sl / tp / filters / lifecycle (``u2algo.parts``); the entry TF
+is supplied at run time (``u2algo.engine.core.RunConfig``). ``load_recipe`` rejects unknown, missing and mistyped keys,
+invalid enum values and part combinations the engine cannot run, listing every problem in one ``ValueError``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, fields, is_dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import yaml
+
+from u2algo.timeframes import TF_MS
+
+TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep")
+STRUCTURE_KINDS = ("none", "choch")
+ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
+PRICES = ("touch", "ce")
+SL_ANCHORS = ("min_ext_zone", "ext", "level")
+TP_PICKS = ("first_meeting_rr", "nearest_strict")
+TP_POOL = ("OB", "BB", "FVG", "HTF_LIQ", "LIQ", "EQ")
+
+
+@dataclass(frozen=True)
+class Trigger:
+    kind: str
+    tf: str
+    swing_len: int
+    wait_bars: Optional[int]
+    body_max: Optional[float]
+    wick_mult: Optional[float]
+    wick_min: Optional[float]
+    sweep_tf: Optional[str]
+    disp_bars: Optional[int]
+
+
+@dataclass(frozen=True)
+class Structure:
+    kind: str
+    window_h: Optional[float]
+
+
+@dataclass(frozen=True)
+class Entry:
+    zone: str
+    price: str
+
+
+@dataclass(frozen=True)
+class StopLoss:
+    anchor: str
+    buffer_pct: Optional[float]
+    buffer_atr: Optional[float]
+
+
+@dataclass(frozen=True)
+class TakeProfit:
+    pick: str
+    pool: tuple
+    source_tf: str
+    min_rr: float
+
+
+@dataclass(frozen=True)
+class Bias1d:
+    len: int
+
+
+@dataclass(frozen=True)
+class Filters:
+    bias_1d: Optional[Bias1d] = None
+
+
+@dataclass(frozen=True)
+class Lifecycle:
+    expiry_h: float
+    max_hold_h: float
+    tp1_close_pct: float
+    move_sl_to_be: bool
+    max_pending: int
+
+
+@dataclass(frozen=True)
+class Recipe:
+    name: str
+    trigger: Trigger
+    structure: Structure
+    entry: Entry
+    sl: StopLoss
+    tp: TakeProfit
+    filters: Filters
+    lifecycle: Lifecycle
+
+
+class _Bad(Exception):
+    pass
+
+
+def _int(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise _Bad(f"expected an integer, got {v!r}")
+    return v
+
+
+def _float(v: Any) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise _Bad(f"expected a number, got {v!r}")
+    return float(v)
+
+
+def _bool(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise _Bad(f"expected true/false, got {v!r}")
+    return v
+
+
+def _enum(*values: str) -> Callable[[Any], str]:
+    def check(v: Any) -> str:
+        if not isinstance(v, str) or v not in values:
+            raise _Bad(f"invalid value {v!r}; expected one of {list(values)}")
+        return v
+    return check
+
+
+def _opt(f: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    return lambda v: None if v is None else f(v)
+
+
+def _pool(v: Any) -> tuple:
+    if not isinstance(v, list) or not v or any(p not in TP_POOL for p in v) or len(set(v)) != len(v):
+        raise _Bad(f"invalid pool {v!r}; expected a non-empty list of distinct values from {list(TP_POOL)}")
+    return tuple(v)
+
+
+_INTERVAL = _enum(*TF_MS)
+SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
+    Trigger: {"kind": _enum(*TRIGGER_KINDS), "tf": _INTERVAL, "swing_len": _int, "wait_bars": _opt(_int),
+              "body_max": _opt(_float), "wick_mult": _opt(_float), "wick_min": _opt(_float),
+              "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int)},
+    Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
+    Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES)},
+    StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
+    TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float},
+    Bias1d: {"len": _int},
+    Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
+                "max_pending": _int},
+}
+_SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
+             "lifecycle": Lifecycle}
+# trigger parameters each kind uses (required non-null); every other optional trigger key must be null
+_TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
+                 "htf_sweep": set(),
+                 "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"}}
+_TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars"}
+
+
+def _keys(raw: Any, path: str, allowed: set, required: set, errors: list) -> bool:
+    """Unknown / missing keys of the mapping at ``path`` ("" = top level) into ``errors``; False if not a mapping."""
+    if not isinstance(raw, dict):
+        errors.append(f"{path or 'recipe'}: expected a mapping, got {raw!r}")
+        return False
+    pre = f"{path}." if path else ""
+    errors += [f"{pre}{k}: unknown key" for k in raw if k not in allowed]
+    errors += [f"{pre}{k}: missing key" for k in sorted(required - set(raw))]
+    return True
+
+
+def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
+    spec = SCHEMA[cls]
+    if not _keys(raw, path, set(spec), set(spec), errors):
+        return None
+    out, ok = {}, True
+    for k, check in spec.items():
+        if k not in raw:
+            ok = False
+            continue
+        try:
+            out[k] = check(raw[k])
+        except _Bad as e:
+            errors.append(f"{path}.{k}: {e}")
+            ok = False
+    return cls(**out) if ok else None
+
+
+def _filters(raw: Any, errors: list) -> Optional[Filters]:
+    if not _keys(raw, "filters", {"bias_1d"}, set(), errors):
+        return None
+    if raw.get("bias_1d") is None:
+        return Filters()
+    b = _section(raw["bias_1d"], "filters.bias_1d", Bias1d, errors)
+    return Filters(b) if b is not None else None
+
+
+def _consistency(r: Recipe) -> list:
+    """Value ranges and part combinations the engine can run."""
+    e = []
+    for path, v in [("trigger.swing_len", r.trigger.swing_len), ("trigger.wait_bars", r.trigger.wait_bars),
+                    ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
+                    ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
+                    ("structure.window_h", r.structure.window_h), ("tp.min_rr", r.tp.min_rr),
+                    ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
+                    ("lifecycle.max_pending", r.lifecycle.max_pending),
+                    ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None)]:
+        if v is not None and v <= 0:
+            e.append(f"{path}: must be > 0, got {v!r}")
+    if not 0 < r.lifecycle.tp1_close_pct <= 100:
+        e.append(f"lifecycle.tp1_close_pct: must be in (0, 100], got {r.lifecycle.tp1_close_pct!r}")
+    uses = _TRIGGER_USES[r.trigger.kind]
+    for k in sorted(_TRIGGER_OPTIONAL):
+        v = getattr(r.trigger, k)
+        if k in uses and v is None:
+            e.append(f"trigger.{k}: required by trigger kind {r.trigger.kind!r}")
+        elif k not in uses and v is not None and not (k == "sweep_tf" and r.trigger.kind == "pin_sweep"):
+            e.append(f"trigger.{k}: not used by trigger kind {r.trigger.kind!r}; must be null")
+    if (r.structure.kind == "choch") != (r.structure.window_h is not None):
+        e.append("structure.window_h: must be set exactly when structure.kind is 'choch'")
+    if r.entry.zone == "break_window_ob_bb" and (r.trigger.kind != "htf_wick" or r.structure.kind != "none"):
+        e.append("entry.zone: 'break_window_ob_bb' needs trigger.kind 'htf_wick' and structure.kind 'none'")
+    if r.entry.zone != "break_window_ob_bb" and r.structure.kind != "choch":
+        e.append(f"entry.zone: {r.entry.zone!r} needs structure.kind 'choch'")
+    if (r.sl.buffer_pct is None) == (r.sl.buffer_atr is None):
+        e.append("sl: exactly one of buffer_pct / buffer_atr must be set")
+    for path, v in (("sl.buffer_pct", r.sl.buffer_pct), ("sl.buffer_atr", r.sl.buffer_atr)):
+        if v is not None and v < 0:
+            e.append(f"{path}: must be >= 0, got {v!r}")
+    return e
+
+
+def parse_recipe(raw: Any) -> Recipe:
+    """Recipe from the YAML mapping; ``ValueError`` listing every problem."""
+    errors: list = []
+    if not _keys(raw, "", {"name", "filters", *_SECTIONS}, {"name", "filters", *_SECTIONS}, errors):
+        raise ValueError("invalid recipe:\n  - " + "\n  - ".join(errors))
+    parts = {k: _section(raw[k], k, cls, errors) for k, cls in _SECTIONS.items() if k in raw}
+    filters = _filters(raw["filters"], errors) if "filters" in raw else None
+    name = raw.get("name")
+    if "name" in raw and (not isinstance(name, str) or not name):
+        errors.append(f"name: expected a non-empty string, got {name!r}")
+    if not errors:
+        r = Recipe(name=name, filters=filters, **parts)
+        errors = _consistency(r)
+        if not errors:
+            return r
+    raise ValueError("invalid recipe:\n  - " + "\n  - ".join(errors))
+
+
+def load_recipe(path: Path) -> Recipe:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    try:
+        return parse_recipe(raw)
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+
+def recipe_hash(r: Recipe) -> str:
+    """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name``, so a renamed
+    copy hashes the same)."""
+    d = asdict(r)
+    del d["name"]
+    return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+
+
+def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
+    """Differing fields as (dotted path, a value, b value), sorted by path; a sub-block present on one side only
+    (``filters.bias_1d``) is one entry with its plain dict / None."""
+    out: list = []
+
+    def walk(x: Any, y: Any, path: str) -> None:
+        if is_dataclass(x) and is_dataclass(y) and type(x) is type(y):
+            for f in fields(x):
+                walk(getattr(x, f.name), getattr(y, f.name), f"{path}.{f.name}" if path else f.name)
+        elif x != y:
+            out.append((path, asdict(x) if is_dataclass(x) else x, asdict(y) if is_dataclass(y) else y))
+
+    walk(a, b, "")
+    return sorted(out, key=lambda e: e[0])
