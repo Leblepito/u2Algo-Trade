@@ -1,0 +1,8 @@
+"""Paper runner (spec §3): replays the champion recipe on live closed klines at each entry-TF close, keeps virtual
+positions in ``state/paper.sqlite`` and notifies Telegram. No exchange keys, no orders.
+
+- ``paper``: one wake (``step``) and the wake schedule.
+- ``state``: the sqlite store (events, positions, per-symbol marks).
+- ``notify``: ``Telegram`` (``TELEGRAM_BOT_TOKEN`` / ``TELEGRAM_CHAT_ID``) or ``LogOnly``.
+- ``python -m u2algo.runner --recipe PATH --tf TF [--symbols CSV] [--once]``.
+"""

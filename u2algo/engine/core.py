@@ -13,6 +13,13 @@ that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin 
 has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken extreme, the close
 inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so max_pending never
 binds (Task 3 report).
+
+``SymbolResult.events`` logs the lifecycle for the paper runner (``u2algo.runner.paper``), in engine order, each at the
+open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
+``sl``, ``tp1``, ``tp2``, ``src``), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``, ``tp2``, ``src``),
+``TP1`` (partial at ``tp1``, stop now ``sl``) and ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``).
+A position still open at the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision
+reads it. Prices are floats, ``tp2`` None for a single target (JSON-ready).
 """
 from __future__ import annotations
 
@@ -56,6 +63,11 @@ class RunConfig:
 class SymbolResult:
     trades: list = field(default_factory=list)
     funnel: dict = field(default_factory=dict)
+    events: list = field(default_factory=list)       # lifecycle log (module docstring); not serialized by the worker
+
+
+def _px(x: float) -> Optional[float]:
+    return None if math.isnan(x) else float(x)
 
 
 def hours_to_bars(hours: float, entry_tf: str) -> float:
@@ -97,6 +109,7 @@ class _Run:
         self.window = hours_to_bars(recipe.structure.window_h, cfg.entry_tf) if recipe.structure.window_h else 0.0
         self.cands: list[Cand] = []
         self.pending: list[Setup] = []
+        self.events: list[dict] = []
 
     def advance_cands(self, i: int) -> list:
         """Legacy f_mpaAdvance: fired candidates of bar i; expired / missed / bias-flipped ones dropped."""
@@ -196,6 +209,8 @@ class _Run:
             return
         f["ARMED"] += 1
         self.cands.append(Cand(d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone))
+        self.events.append({"kind": "ARMED", "t": int(self.ch.t[i]), "dir": int(d), "limit": float(z.px),
+                            "sl": float(stop), "tp1": float(tp1), "tp2": _px(tp2), "src": r.entry.zone})
 
     def run(self, symbol: str) -> SymbolResult:
         ch, lc, f = self.ch, self.r.lifecycle, self.funnel
@@ -211,6 +226,7 @@ class _Run:
             trades.append(Trade(symbol, p.dir, p.open_t, int(ch.t[i]), float(p.entry), float(p.sl), float(p.tp1),
                                 float(p.tp2), float(p.r), p.why, legs(p, lc), src, float(p.mae_r), float(p.mfe_r),
                                 i - open_i, bias, (p.open_t // HOUR_MS) % 24))
+            self.events.append({"kind": "CLOSED", "t": int(ch.t[i]), **trades[-1].to_dict()})
 
         for i in range(len(ch.t)):
             ti, hi, lo, cl = int(ch.t[i]), ch.h[i], ch.l[i], ch.c[i]
@@ -221,19 +237,27 @@ class _Run:
                 self.advance_pending(i)
             if pos is not None and pos.r is None:
                 excursion(pos, hi, lo, False)
-                if step(pos, hi, lo, cl, ti, False, lc, self.rule):
+                tp1_was = pos.tp1_hit
+                closed = step(pos, hi, lo, cl, ti, False, lc, self.rule)
+                if pos.tp1_hit and not tp1_was:
+                    self.events.append({"kind": "TP1", "t": ti, "dir": int(pos.dir), "open_t": pos.open_t,
+                                        "tp1": float(pos.tp1), "sl": float(pos.sl_now)})
+                if closed:
                     done(pos, i)
                 f["SKIPPED"] += len(fired)
                 continue
             for cd in fired:
                 if pos is None or pos.r is not None:
                     pos, src, open_i = Position(cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2, ti), cd.src, i
+                    self.events.append({"kind": "FILLED", "t": ti, "dir": int(cd.dir), "open_t": ti,
+                                        "entry": float(cd.limit), "sl": float(cd.sl), "tp1": float(cd.tp1),
+                                        "tp2": _px(cd.tp2), "src": cd.src})
                     excursion(pos, hi, lo, True)
                     if step(pos, hi, lo, cl, ti, True, lc, self.rule):
                         done(pos, i)
                 else:
                     f["SKIPPED"] += 1
-        return SymbolResult(trades, dict(f))
+        return SymbolResult(trades, dict(f), self.events)
 
 
 def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
