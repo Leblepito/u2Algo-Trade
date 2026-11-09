@@ -1,6 +1,8 @@
+import http.client
 import json
 import logging
 import math
+import socket
 import urllib.error
 from functools import lru_cache
 from pathlib import Path
@@ -378,6 +380,51 @@ def test_telegram_errors_do_not_leak_the_token(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         notify.Telegram("123:secret", "42").send("x")
     assert "secret" not in str(e.value)
+
+
+def test_env_values_are_stripped_and_blank_means_unset():
+    tg = notify.from_env({"TELEGRAM_BOT_TOKEN": " 123:abc\n", "TELEGRAM_CHAT_ID": "42\r\n"})
+    assert isinstance(tg, notify.Telegram) and (tg.token, tg.chat_id) == ("123:abc", "42")
+    assert isinstance(notify.from_env({"TELEGRAM_BOT_TOKEN": " \n", "TELEGRAM_CHAT_ID": "42"}), notify.LogOnly)
+    assert isinstance(notify.from_env({"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_CHAT_ID": "\t "}), notify.LogOnly)
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("the test tried to open a connection")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+@pytest.mark.parametrize("token", ["123:secret\n", "123:secret\r\n", "123:secret ", "\t123:secret"])
+def test_a_token_with_control_characters_does_not_leak(no_network, token):
+    # the real urlopen: http.client rejects the path with InvalidURL (an HTTPException) quoting the escaped URL
+    with pytest.raises(RuntimeError, match="invalid request URL") as e:
+        notify.Telegram(token, "42").send("x")
+    assert "secret" not in str(e.value)
+
+
+def test_http_client_errors_are_caught_and_the_escaped_token_redacted(monkeypatch):
+    def broken(req, timeout):
+        raise http.client.HTTPException(f"bad request {req.full_url!r}")
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen", broken)
+    with pytest.raises(RuntimeError, match="HTTPException: bad request") as e:
+        notify.Telegram("123:secret\n", "42").send("x")
+    assert "secret" not in str(e.value) and "<token>" in str(e.value)
+
+
+def test_a_failed_telegram_send_does_not_leak_the_token_into_the_log(tmp_path, caplog, no_network):
+    tr = _full_run("SOLUSDT").trades[1]
+    store, tg = state.Store(tmp_path / "paper.sqlite"), notify.Telegram("123:secret\n", "42")
+    paper.step(REC, TF, ["SOLUSDT"], tr.open_t - DAY, store, tg, fixture_loader(tr.open_t - DAY))
+    now = tr.close_t + TF15 + WAKE
+    with caplog.at_level(logging.DEBUG, logger="u2algo.runner"):
+        out = paper.step(REC, TF, ["SOLUSDT"], now, store, tg, fixture_loader(now))
+    assert out and caplog.text.count("notification of") == len(out)
+    assert "secret" not in caplog.text
+    store.close()
 
 
 # --- CLI ---------------------------------------------------------------------------------------------------------
