@@ -94,6 +94,28 @@ def test_load_pages_within_a_month(tmp_path, monkeypatch):
     assert len(df) == 2976 and df.index.is_unique and df.index.is_monotonic_increasing
 
 
+def test_load_keeps_paging_when_server_caps_pages_below_limit(tmp_path, monkeypatch):
+    # A server honouring startTime/endTime but capping pages at 1000 rows (< limit=1500) must not truncate the
+    # month: paging advances by last open + TF until month_end, and the cached past month is complete.
+    step, cap = 900_000, 1000                        # 15m: January = 2976 bars -> 1000 + 1000 + 976
+    calls, sleeps = [], []
+
+    def fake_get(url):
+        calls.append(url)
+        start = int(url.split("startTime=")[1].split("&")[0])
+        end = int(url.split("endTime=")[1].split("&")[0])
+        return _rows(start, min(cap, (end + 1 - start) // step), step)
+
+    monkeypatch.setattr(K, "_http_get_json", fake_get)
+    monkeypatch.setattr(K, "_now_ms", lambda: T0 + 400 * DAY)
+    monkeypatch.setattr(K.time, "sleep", sleeps.append)
+    df = K.load("BTCUSDT", "15m", T0, T0 + 31 * DAY, cache_root=tmp_path)
+    assert [int(u.split("startTime=")[1].split("&")[0]) for u in calls] == [T0, T0 + cap * step, T0 + 2 * cap * step]
+    assert sleeps == [K.PAGE_SLEEP_S] * 2            # between pages only, none after the last
+    assert len(df) == 2976 and df.index.is_unique and df.index.is_monotonic_increasing
+    assert len(pd.read_parquet(tmp_path / "BTCUSDT" / "15m" / "2023-01.parquet")) == 2976
+
+
 def test_http_get_json_retries_on_429_and_5xx_then_succeeds(monkeypatch):
     import io
     import urllib.error

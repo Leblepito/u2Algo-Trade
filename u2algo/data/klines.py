@@ -89,10 +89,11 @@ def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int) -
             break
         rows += page
         nxt = int(page[-1][0]) + step
-        if len(page) < PAGE_LIMIT or nxt <= t:   # range exhausted (or no progress): stop paging
+        if nxt <= t:                             # no progress (server ignored startTime): stop paging
             break
         t = nxt
-        time.sleep(PAGE_SLEEP_S)
+        if t < month_end:                        # sleep only between pages, not after the month's last one
+            time.sleep(PAGE_SLEEP_S)
     now = _now_ms()
     return _frame([r for r in rows if month_start <= int(r[0]) < month_end and int(r[6]) < now])
 
