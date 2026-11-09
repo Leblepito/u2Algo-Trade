@@ -24,7 +24,8 @@ python -m venv .venv
 - `u2algo/legacy/` — the efloud-bot evaluators (`ict_sweep_eval`, `ict_pin_fvg_eval`) vendored with only their imports
   changed; the reference the recipe engine must reproduce trade-by-trade.
 - `scripts/make_golden.py` — freezes the legacy evaluators into `tests/golden/*.json` on the SOLUSDT / XRPUSDT slices
-  in `tests/data/*.parquet` (`python scripts/make_golden.py --cache C:/tmp/ict_cache`).
+  in `tests/data/*.parquet` (`python scripts/make_golden.py --cache C:/tmp/ict_cache`). It also writes price-mirrored
+  `*-MIRROR` copies for long-side wick/sweep trades, and `lifecycle.json` (legacy position exits on hand-made bars).
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
   Used by the Kronos filter part (Plan B).
 

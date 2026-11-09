@@ -1,0 +1,13 @@
+{
+ "entry_tf": "15m",
+ "funnel": {
+  "ARMED": 7,
+  "COUNTER_BIAS": 12,
+  "MISSED": 7,
+  "NO_ZONE": 3,
+  "SEEN": 22
+ },
+ "recipe": "wick_4h",
+ "symbol": "XRPUSDT-MIRROR",
+ "trades": []
+}
