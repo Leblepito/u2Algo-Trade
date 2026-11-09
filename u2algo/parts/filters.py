@@ -1,11 +1,18 @@
-"""Filter parts. ``bias_1d``: the 1d swing-pivot close-cross trend (Pine f_swingTrend, legacy ``swing_trend``)."""
+"""Filter parts. ``bias_1d``: the 1d swing-pivot close-cross trend (Pine f_swingTrend, legacy ``swing_trend``).
+``min_risk``: ``filters.min_risk_pct`` — a setup whose stop is closer to its limit than ``min_risk_pct`` % of the
+limit does not arm (``RISK_LT_MIN``); limit and stop are both fixed on the closed arming bar (``u2algo.engine.core``).
+"""
 from __future__ import annotations
+
+from typing import Optional
 
 import numpy as np
 import pandas as pd
 
 from u2algo.legacy.ict_sweep_eval import swing_trend
 from u2algo.timeframes import TF_MS
+
+RISK_LT_MIN = "RISK_LT_MIN"
 
 
 def bias_1d(d1: pd.DataFrame, length: int, t: np.ndarray) -> np.ndarray:
@@ -18,3 +25,13 @@ def bias_1d(d1: pd.DataFrame, length: int, t: np.ndarray) -> np.ndarray:
     after = swing_trend(pd.concat([d1, d1.iloc[[-1]]]), length)[1:]     # element k: bias after day k's update
     k = np.searchsorted(d1.index.to_numpy(dtype=np.int64) + TF_MS["1d"], t, side="right") - 1
     return np.where(k >= 0, after[np.clip(k, 0, None)], 0)
+
+
+def risk_pct(px: float, stop: float) -> float:
+    """The stop distance in % of the limit ``px``: |px - stop| * 100 / px (the ``losses`` risk_pct)."""
+    return abs(px - stop) * 100 / px
+
+
+def min_risk(min_pct: Optional[float], px: float, stop: float) -> Optional[str]:
+    """``RISK_LT_MIN`` when ``min_pct`` is set and ``risk_pct(px, stop)`` is strictly below it, else None (arms)."""
+    return RISK_LT_MIN if min_pct is not None and risk_pct(px, stop) < min_pct else None

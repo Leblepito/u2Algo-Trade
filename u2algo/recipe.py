@@ -5,7 +5,9 @@ is supplied at run time (``u2algo.engine.core.RunConfig``). ``load_recipe`` reje
 invalid enum values and part combinations the engine cannot run, listing every problem in one ``ValueError``.
 
 ``filters.kronos`` (Plan B Task 4) is the Kronos direction filter (``u2algo.parts.kronos_filter``); unset, it is left out
-of the hash, so recipe hashes from before it existed are unchanged.
+of the hash, so recipe hashes from before it existed are unchanged. The same holds for the scalar
+``filters.min_risk_pct`` (a number > 0: the minimum stop distance in % of the limit at arming,
+``u2algo.parts.filters.min_risk``).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -92,6 +94,7 @@ class Kronos:
 class Filters:
     bias_1d: Optional[Bias1d] = None
     kronos: Optional[Kronos] = None
+    min_risk_pct: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -212,10 +215,17 @@ _FILTERS = {"bias_1d": Bias1d, "kronos": Kronos}
 
 
 def _filters(raw: Any, errors: list) -> Optional[Filters]:
-    if not _keys(raw, "filters", set(_FILTERS), set(), errors):
+    if not _keys(raw, "filters", {*_FILTERS, "min_risk_pct"}, set(), errors):
         return None
     out = {k: _section(raw[k], f"filters.{k}", cls, errors) for k, cls in _FILTERS.items() if raw.get(k) is not None}
-    return None if None in out.values() else Filters(**out)
+    ok = None not in out.values()
+    if raw.get("min_risk_pct") is not None:
+        try:
+            out["min_risk_pct"] = _float(raw["min_risk_pct"])
+        except _Bad as e:
+            errors.append(f"filters.min_risk_pct: {e}")
+            ok = False
+    return Filters(**out) if ok else None
 
 
 def _consistency(r: Recipe) -> list:
@@ -231,7 +241,8 @@ def _consistency(r: Recipe) -> list:
                     ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None),
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
-                    ("filters.kronos.sample_count", k.sample_count if k else None)]:
+                    ("filters.kronos.sample_count", k.sample_count if k else None),
+                    ("filters.min_risk_pct", r.filters.min_risk_pct)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
@@ -298,11 +309,13 @@ def load_recipe(path: Path) -> Recipe:
 
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
-    a renamed or annotated copy hashes the same; an unset ``filters.kronos`` is left out, as before it existed)."""
+    a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` is left out, as
+    before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
-    if d["filters"]["kronos"] is None:
-        del d["filters"]["kronos"]
+    for k in ("kronos", "min_risk_pct"):
+        if d["filters"][k] is None:
+            del d["filters"][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 

@@ -7,12 +7,13 @@ the structure stage and arm limits; (4) the open position (one at a time) steps,
 (the fill bar checks the stop only; same-bar stop first). Only data closed by bar i's close is used.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
-NO_ZONE / NO_OB / NO_FVG → SL_INVALID → NO_PULLBACK → CAP (structure ``choch`` only, as Pine f_sweepArm) →
-RR_LT_MIN / NO_TARGET → KRONOS_EARLY / KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups
-that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and
-has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken extreme, the close
-inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so max_pending never
-binds (Task 3 report).
+NO_ZONE / NO_OB / NO_FVG → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
+below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
+f_sweepArm) → RR_LT_MIN / NO_TARGET → KRONOS_EARLY / KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model
+only sees setups that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
+before SL_INVALID and has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken
+extreme, the close inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so
+max_pending never binds (Task 3 report).
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excurs
 from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
-from u2algo.parts.filters import bias_1d
+from u2algo.parts.filters import bias_1d, min_risk
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets
 from u2algo.parts.trigger import Setup
@@ -179,6 +180,10 @@ class _Run:
         stop = sl.stop(r.sl, s, z, atr)
         if (stop >= z.px) if d == 1 else (stop <= z.px):
             f["SL_INVALID"] += 1
+            return
+        tight = min_risk(r.filters.min_risk_pct, z.px, stop)
+        if tight:
+            f[tight] += 1
             return
         if (z.px >= cl) if d == 1 else (z.px <= cl):
             f["NO_PULLBACK"] += 1
