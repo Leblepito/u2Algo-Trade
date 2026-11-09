@@ -1,19 +1,22 @@
 """Static checks of the research workflows (``.claude/workflows/research-{propose,judge}.js``) and the controller runbook
 (``docs/research/RUNBOOK.md``), Plan B Task 3: scripts start with their ``meta`` literal, stay deterministic, call only
 roster agents with their pinned model alias, and never touch the holdout; the runbook's holdout opening always writes
-to ``research/holdout/``, no holdout report goes to the iteration reports, every CLI command line parses, and its two
-Python snippets (§2.6 selection, holdout verdict) work on hand-made files."""
+to ``research/holdout/``, no holdout report goes to the iteration reports, every CLI command line parses, its Python
+snippets (§2.6 selection, holdout verdict, Kronos cutoff) work on hand-made files, the holdout is opened only when the
+result can still be positive, and a new epoch's Kronos analysis reads no bar of the holdout window."""
 import json
 import re
 import shlex
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 import yaml
 
-from u2algo.__main__ import HOLDOUT_SUFFIX, build_parser
+from u2algo.__main__ import HOLDOUT_SUFFIX, SYMBOLS, build_parser
+from u2algo.research.splits import KRONOS_SPLITS, SPLITS
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = {name: ROOT / ".claude" / "workflows" / f"{name}.js" for name in ("research-propose", "research-judge")}
@@ -208,16 +211,43 @@ def test_runbook_selection_and_epoch_rules():
     assert tail.index("/kronos") < tail.index(f"{PY} -m u2algo new-epoch") < tail.index('mode: "seed"')
 
 
+HOLDOUT_START = datetime.fromtimestamp(SPLITS["holdout"][0] / 1000, timezone.utc).date()
+
+
+def test_runbook_opens_the_holdout_only_when_it_can_be_positive():
+    """Review finding 2: an opening that cannot be positive only raises k (q = 0.10 / k for every later epoch)."""
+    text = _runbook()
+    s1, s2 = text[text.index("### S1"):text.index("### S2")], text[text.index("### S2"):text.index("### S3")]
+    assert "cannot be positive" in s1 and "open: yes" in s1
+    assert "open: yes" in s2 and s2.index("open: yes") < s2.index("--open-holdout")
+
+
+def test_runbook_kronos_context_ends_before_the_holdout():
+    """Review finding 1: the new epoch's Kronos text reaches every agent prompt through ``notes``, so no bar it reads
+    may lie in the holdout window; a per-coin ``/kronos <COIN>`` skill run reads the latest bars."""
+    assert SPLITS["holdout"][0] == KRONOS_SPLITS["holdout"][0]
+    text = _runbook()
+    epoch = text[text.index("## New epoch"):]
+    assert HOLDOUT_START.isoformat() in epoch
+    assert not re.search(r"/kronos\s+`?[A-Z]{2,}", text), "no /kronos skill run on the latest bars"
+    assert (epoch.index("/kronos") < epoch.index("# runbook: kronos-cutoff") < epoch.index(f"{PY} -m u2algo new-epoch")
+            < epoch.index('mode: "seed"'))
+
+
 def _snippet(marker: str) -> str:
-    for code in re.findall(rf"{re.escape(PY)} - <<'EOF'\n(.*?)\nEOF", _runbook(), flags=re.S):
+    for code in re.findall(rf"{re.escape(PY)} - [^\n]*<<'EOF'\n(.*?)\nEOF", _runbook(), flags=re.S):
         if code.splitlines()[0] == f"# runbook: {marker}":
             return code
     raise AssertionError(f"snippet {marker!r} not found")
 
 
+def _run_py(code: str, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-", *args], input=code, capture_output=True, text=True, encoding="utf-8",
+                          cwd=cwd, timeout=60)
+
+
 def _py(code: str, cwd: Path) -> str:
-    p = subprocess.run([sys.executable, "-"], input=code, capture_output=True, text=True, encoding="utf-8", cwd=cwd,
-                       timeout=60)
+    p = _run_py(code, cwd)
     assert p.returncode == 0, p.stderr
     return p.stdout
 
@@ -228,16 +258,27 @@ def _write(path: Path, obj) -> None:
 
 
 def _fake_run(name, tf, val_n, val_net):
-    return {"recipe": name, "hash": f"{name[:3]}000000000", "entry_tf": tf,
+    return {"recipe": name, "hash": f"hash-{name}", "entry_tf": tf,
             "splits": {"search": {"n": 50, "net_avg_r": 0.1}, "validation": {"n": val_n, "net_avg_r": val_net}}}
 
 
-@pytest.mark.parametrize("val, selected", [
-    ({"3m": (15, 0.02), "5m": (14, 0.5), "15m": (40, -0.01)}, "3m"),      # 5m has too few validation trades
-    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": (40, None)}, "5m"),
-    ({"3m": (3, 0.2), "5m": (14, 0.5), "15m": None}, None),                # 15m: no champion
+YES, NO = "open: yes", "open: no, cannot be positive"
+
+
+@pytest.mark.parametrize("val, opened, selected, decision, reason", [
+    ({"3m": (15, 0.02), "5m": (14, 0.5), "15m": (40, -0.01)}, [], "3m", YES, ""),   # 5m: too few validation trades
+    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": (40, None)}, [], "5m", YES, ""),
+    ({"3m": (3, 0.2), "5m": (14, 0.5), "15m": None}, [], None, NO, "no TF selected"),   # 15m: no champion
+    # review finding 2 (a): the best validation net avg R is <= 0, so S3's first check fails whatever the holdout holds
+    ({"3m": (20, -0.01), "5m": (27, -0.0063), "15m": (40, -0.02)}, [], "5m", NO, "validation net avg R -0.0063"),
+    ({"3m": (20, 0.0), "5m": (10, 0.4), "15m": None}, [], "3m", NO, "validation net avg R 0.0 "),
+    # review finding 2 (b): this logic (hash) was opened on this TF before, under any name: same trades, larger k
+    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": None}, [("renamed-copy", "hash-rec5m", "5m")], "5m", NO,
+     "already opened as opening #1"),
+    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": None},
+     [("rec5m", "hash-rec5m", "3m"), ("other", "hash-other", "5m")], "5m", YES, ""),
 ])
-def test_runbook_selection_snippet(tmp_path, val, selected):
+def test_runbook_selection_snippet(tmp_path, val, opened, selected, decision, reason):
     champs = {}
     for tf, v in val.items():
         if v is None:
@@ -247,12 +288,48 @@ def test_runbook_selection_snippet(tmp_path, val, selected):
         _write(tmp_path / f"runs/{name}.json", _fake_run(name, tf, *v))
         champs[tf] = {"recipe": f"recipes/gen/{name}.yaml", "hash": "h", "run": f"runs/{name}.json"}
     _write(tmp_path / "research/champions.json", champs)
+    if opened:
+        led = tmp_path / "research/ledger/holdout.jsonl"
+        led.parent.mkdir(parents=True)
+        led.write_text("".join(json.dumps({"recipe": n, "hash": h, "entry_tf": tf, "opening": k, "q": 0.1 / k,
+                                           "holdout": {"n": 77, "net_avg_r": 9.25}, "boot_lb": 9.25,
+                                           "run": f"research/holdout/{n}__{h}__{tf}__holdout.json"}) + "\n"
+                               for k, (n, h, tf) in enumerate(opened, 1)), encoding="utf-8")
     out = _py(_snippet("select-tf"), tmp_path).splitlines()
     assert len([line for line in out if line.startswith("| ") and "---" not in line]) == 4     # header + 3 TFs
     if selected is None:
-        assert out[-1].startswith("selected: none")
+        assert out[-2].startswith("selected: none")
     else:
-        assert out[-1].startswith(f"selected: --recipe recipes/gen/rec{selected}.yaml --tf {selected} ")
+        assert out[-2].startswith(f"selected: --recipe recipes/gen/rec{selected}.yaml --tf {selected} ")
+    if decision == YES:
+        assert out[-1] == YES
+    else:
+        assert out[-1].startswith(decision) and reason in out[-1], out[-1]
+    assert not re.search(r"9\.25|\b77\b", "\n".join(out))                  # no holdout number from the ledger
+
+
+def _kronos_md(context_end: str = "2026-04-30", skip: str = "", extra: str = "") -> str:
+    """A new-epoch Kronos file in the runbook's format: one ``## <COIN>`` section per coin with a context line."""
+    out = ["# e2 Kronos analysis", ""]
+    for coin in SYMBOLS:
+        if coin != skip:
+            out += [f"## {coin}", f"- context (4h): 2025-11-01 to {context_end}",
+                    "- forecast: +1.2 % over the next 24 bars, band -0.8 % .. +3.1 %", "- regime: 4h range, 1d up", ""]
+    return "\n".join(out) + extra
+
+
+@pytest.mark.parametrize("md, ok", [
+    (_kronos_md(), True),
+    (_kronos_md(context_end=HOLDOUT_START.isoformat()), False),           # a bar opening at the holdout start
+    (_kronos_md(extra="BTC swept the 2026-06-14 high\n"), False),          # a holdout-window date anywhere in the file
+    (_kronos_md(skip="ADAUSDT"), False),                                  # a coin without its section
+    ("".join(f"## {c}\n- forecast: UP +2.1 % over 24 bars\n- regime: 1d up\n\n" for c in SYMBOLS), False),  # no context
+])
+def test_runbook_kronos_cutoff_snippet(tmp_path, md, ok):
+    (tmp_path / "kronos.md").write_text(md, encoding="utf-8")
+    p = _run_py(_snippet("kronos-cutoff"), tmp_path, "kronos.md")
+    assert p.returncode == (0 if ok else 1), p.stdout + p.stderr
+    assert p.stdout.splitlines()[-1] == ("kronos-cutoff: OK" if ok else "kronos-cutoff: REFUSED")
 
 
 @pytest.mark.parametrize("val_net, hold_n, hold_net, lb, positive", [

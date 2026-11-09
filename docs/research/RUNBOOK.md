@@ -17,7 +17,8 @@ it). Spec: `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md` §2.4–§
   `judge.json` (judge result), `VERDICTS.json` and `RATIONALE.md`. They are committed with the iteration.
 - Holdout material lives only in `research/holdout/` and `research/ledger/holdout.jsonl`. Nothing from it goes into
   a workflow's `args` / `notes`, an agent prompt, `research/iterations/` or an iteration report; when an epoch ends
-  the agents learn only that §2.6 was not positive.
+  the agents learn only that §2.6 was not positive. A market read given to agents (the new epoch's Kronos analysis)
+  stops at the holdout start too.
 - Workflow calls: `Workflow({scriptPath: "<script>", args: {...}})`, where `args` are JSON values (the champions object,
   not a string). A failed or interrupted run is resumed with the same `scriptPath` and `args` plus
   `resumeFromRunId: "<runId>"`; finished agents replay from the cache.
@@ -148,6 +149,7 @@ least 15 validation trades (ties: the first in 3m, 5m, 15m order):
 .venv/Scripts/python - <<'EOF'
 # runbook: select-tf
 import json
+from pathlib import Path
 champs = json.load(open("research/champions.json", encoding="utf-8"))
 print("| TF | Champion | Hash | Search n | Search net avg R | Validation n | Validation net avg R |")
 print("|---|---|---|---|---|---|---|")
@@ -164,18 +166,44 @@ for tf in ("3m", "5m", "15m"):
         best = (tf, v["net_avg_r"], c["recipe"], run["recipe"], run["hash"])
 if best is None:
     print("selected: none (no champion with >= 15 validation trades)")
+    print("open: no, cannot be positive (no TF selected)")
 else:
-    print(f"selected: --recipe {best[2]} --tf {best[0]} (name {best[3]}, hash {best[4]}, "
-          f"validation net avg R {best[1]})")
+    tf, val, recipe, name, h = best
+    print(f"selected: --recipe {recipe} --tf {tf} (name {name}, hash {h}, validation net avg R {val})")
+    led = Path("research/ledger/holdout.jsonl")
+    seen = [json.loads(line) for line in led.read_text(encoding="utf-8").splitlines()] if led.exists() else []
+    prior = [r["opening"] for r in seen if r["hash"] == h and r["entry_tf"] == tf]
+    if val <= 0:
+        print(f"open: no, cannot be positive (validation net avg R {val} <= 0; S3 needs > 0)")
+    elif prior:
+        print(f"open: no, cannot be positive (hash {h} on {tf} already opened as opening #{prior[0]}: "
+              "the same trades again at a larger k)")
+    else:
+        print("open: yes")
 EOF
 ```
 
-`selected: none` means §2.6 cannot be positive: go to "New epoch" without opening the holdout.
+The last line decides whether the holdout is opened:
+
+- `open: yes`: go to S2.
+- `open: no, cannot be positive (<reason>)`: §2.6 is not positive and the holdout stays shut. S3 could not pass, yet
+  an opening would still count in k and tighten q = 0.10 / k for every later epoch. The reasons:
+  - no TF selected;
+  - the selected validation net avg R is ≤ 0. S3's first check needs > 0, and it is the best eligible one, so no other
+    TF could pass either;
+  - the same logic (hash; the name does not count) was already opened on this TF. That gives the same trades, and at
+    a larger k the bootstrap bound can only drop.
+
+  Skip S2 and S3: record the selection and the printed reason (S4), then S5 as not positive.
+
+Operator sign-off pending (Task 3 review, 2026-11-09): spec §2.6 says the selected champion's "holdout is opened". An
+opening cannot be undone, so the runbook keeps the holdout shut in these cases until the operator rules otherwise.
 
 ### S2. Open the holdout
 
-Open the holdout of the selected recipe on the selected TF. One line; `--out` is mandatory: without it the opened run
-would land in `research/runs/`, which agents read (the CLI accepts only names ending in `__holdout.json` for it):
+Only on `open: yes`. Open the holdout of the selected recipe on the selected TF. One line; `--out` is mandatory:
+without it the opened run would land in `research/runs/`, which agents read (the CLI accepts only names ending in
+`__holdout.json` for it):
 
 ```bash
 .venv/Scripts/python -m u2algo backtest --recipe <recipe> --tf <tf> --open-holdout --reason "e<E> spec 2.6 selection: <tf> champion <name>" --out research/holdout/<name>__<hash>__<tf>__holdout.json
@@ -209,26 +237,69 @@ EOF
 
 ### S4. Record and commit
 
-Write `research/holdout/e<E>-selection.md`: the side-by-side table, the selected TF / recipe / hash, the opening
-(k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Then:
+Write `research/holdout/e<E>-selection.md`: the side-by-side table and the selected TF / recipe / hash. After an
+opening, add the opening (k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Without one,
+add the `open: no` line and "not positive". Then:
 
 ```bash
 git add research/holdout research/ledger/holdout.jsonl
-git commit -m "research: e<E> selection <tf> <name>: holdout <positive or not positive>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "research: e<E> selection <tf> <name>: holdout <positive, not positive or not opened>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
+
+(Leave `research/ledger/holdout.jsonl` out of the `git add` while no opening has ever happened: the file does not
+exist yet.)
 
 ### S5. Integration and what next
 
-The selected TF + recipe goes to the paper runner at that TF's cadence whatever the result (Plan C; paper carries no
-money). **Positive:** stop the loop; a Pine / live proposal goes to the operator. **Not positive:** new epoch.
+The selected TF + recipe goes to the paper runner at that TF's cadence whatever the result, opened or not (Plan C;
+paper carries no money). Nothing goes to paper after `selected: none`. **Positive:** stop the loop; a Pine / live
+proposal goes to the operator. **Not positive:** new epoch.
 
 ## New epoch (spec §2.7)
 
-1. `/kronos` analysis of the 10 coins (BTCUSDT, ETHUSDT, XRPUSDT, DOGEUSDT, SOLUSDT, BNBUSDT, TRXUSDT, LINKUSDT,
-   BCHUSDT, ADAUSDT): invoke the `kronos` skill once per coin (`/kronos BTCUSDT`, …) and write
-   `research/epochs/e<E+1>-kronos.md` — per coin the forecast band (prediction and confidence interval) and the regime
-   per TF (3m / 5m / 15m / 1h / 4h / 1d as far as the skill reports it). Market facts only: no recipe result and no
-   holdout number.
+1. Kronos analysis of the 10 coins (spec §2.7(a), the `/kronos` analysis) with a **holdout cutoff**: every bar it
+   reads must close by the holdout start, 2026-05-01 00:00 UTC (`u2algo/research/splits.py`).
+   - Why: the file becomes the seed run's `notes`, so it reaches the orchestrator brainstorm, the seed plan and every
+     domain agent. A read of the holdout window (2026-05-01 → 2026-11-08) would let the agents shape algorithm
+     families around the period of the one unbiased test.
+   - So the `kronos` skill is not run as it is: it reads the latest yfinance bars and takes no end date. Run Kronos on
+     the cached klines (`data/cache/`) cut at 2026-05-01 with the repo's predictor (Plan B Task 4,
+     `u2algo/kronos/predictor.py`, which takes any context frame). Until that predictor exists this step cannot be
+     done: stop and ask the operator.
+   - Write `research/epochs/e<E+1>-kronos.md` with one `## <COIN>` section per coin (BTCUSDT, ETHUSDT, XRPUSDT,
+     DOGEUSDT, SOLUSDT, BNBUSDT, TRXUSDT, LINKUSDT, BCHUSDT, ADAUSDT). Each section has a
+     `- context (<tf>): <first bar open> to <last bar open>` line per TF read, in ISO dates (`YYYY-MM-DD`); the
+     forecast band (prediction and confidence interval) as a move over the next N bars, without dates; and the regime
+     per TF (3m / 5m / 15m / 1h / 4h / 1d) as of the cutoff.
+   - Market facts only: no recipe result, no holdout number, no date on or after 2026-05-01.
+   - Check the file before its text goes anywhere. Exit 0 and `kronos-cutoff: OK` are required. On `REFUSED`, fix the
+     file, never the check. (The block below is not indented because a heredoc's `EOF` must start its line.)
+
+```bash
+.venv/Scripts/python - research/epochs/e<E+1>-kronos.md <<'EOF'
+# runbook: kronos-cutoff
+import re, sys
+from datetime import datetime, timezone
+from u2algo.__main__ import SYMBOLS
+from u2algo.research.splits import SPLITS
+cutoff = datetime.fromtimestamp(SPLITS["holdout"][0] / 1000, timezone.utc).date().isoformat()
+text = open(sys.argv[1], encoding="utf-8").read()
+bad = [f"date {d} is not before the holdout start {cutoff}"
+       for d in sorted(set(re.findall(r"\d{4}-\d{2}(?:-\d{2})?", text))) if d >= cutoff[:len(d)]]
+sections = dict(re.findall(r"^## (\S+)[^\n]*\n(.*?)(?=^## |\Z)", text, flags=re.M | re.S))
+bad += [f"{s}: no '## {s}' section with a '- context (<tf>): <first bar open> to <last bar open>' line"
+        for s in SYMBOLS if not re.search(r"^- context\b.*\d{4}-\d{2}-\d{2}", sections.get(s, ""), flags=re.M)]
+for b in bad:
+    print("REFUSED " + b)
+print("kronos-cutoff: " + ("REFUSED" if bad else "OK"))
+sys.exit(1 if bad else 0)
+EOF
+```
+
+Operator sign-off pending (Task 3 review, 2026-11-09): spec §2.7(a) names a `/kronos` analysis with no cutoff. A summary
+of a latest-bars run cannot leave out the holdout window its context lies in, so the cutoff stands until the operator
+rules otherwise.
+
 2. Start the epoch:
 
    ```bash
@@ -237,11 +308,12 @@ money). **Positive:** stop the loop; a Pine / live proposal goes to the operator
 
    (`research/state.json` → `{"epoch": <E+1>, "iteration": 0}`; champions and ledgers carry over.)
 3. Brainstorming round and iteration 1: run "One iteration" with `{epoch: <E+1>, iteration: 1, mode: "seed",
-   champions, merged: [], notes: <the text of research/epochs/e<E+1>-kronos.md>}`. In epoch ≥ 2 the propose workflow's
-   Plan phase opens with the orchestrator's epoch brainstorm (3–6 algorithm families beyond the current parts, from the
-   kronos summary and the ledger); the three seed briefs come from those families, and their domain agents write the
-   recipes and part requests (built by the part-engineer in the same run). Also save `propose.json` `families` as
-   `research/epochs/e<E+1>-brainstorm.json`, and in step 7 commit both epoch files with the iteration:
+   champions, merged: [], notes: <the text of research/epochs/e<E+1>-kronos.md, checked by kronos-cutoff>}`. In
+   epoch ≥ 2 the propose workflow's Plan phase opens with the orchestrator's epoch brainstorm (3–6 algorithm families
+   beyond the current parts, from the kronos summary and the ledger); the three seed briefs come from those families,
+   and their domain agents write the recipes and part requests (built by the part-engineer in the same run). Also save
+   `propose.json` `families` as `research/epochs/e<E+1>-brainstorm.json`, and in step 7 commit both epoch files with
+   the iteration:
 
    ```bash
    git add research/epochs/e<E+1>-kronos.md research/epochs/e<E+1>-brainstorm.json
