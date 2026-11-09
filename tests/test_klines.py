@@ -158,3 +158,47 @@ def test_http_get_json_does_not_retry_client_errors(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):
         K._http_get_json("http://x")
     assert sleeps == []
+
+
+def test_bar_closing_while_pages_in_flight_is_dropped_and_month_not_cached(tmp_path, monkeypatch):
+    # clock starts 0.5 s before the Jan-31 close and advances 1 s per request: the last bar's snapshot is partial
+    clock = {"now": T0 + 31 * DAY - 500}
+
+    def fake_get(url):
+        clock["now"] += 1000
+        start = int(url.split("startTime=")[1].split("&")[0])
+        end = int(url.split("endTime=")[1].split("&")[0])
+        n = min(1500, (end + 1 - start) // DAY)
+        return _rows(start, n, DAY)
+
+    monkeypatch.setattr(K, "_http_get_json", fake_get)
+    monkeypatch.setattr(K, "_now_ms", lambda: clock["now"])
+    monkeypatch.setattr(K.time, "sleep", lambda s: None)
+    df = K.load("BTCUSDT", "1d", T0, T0 + 31 * DAY, cache_root=tmp_path)
+    assert len(df) == 30                                   # Jan-31 bar was still open when the fetch started
+    assert not (tmp_path / "BTCUSDT" / "1d" / "2023-01.parquet").exists()
+
+
+def test_http_get_json_retries_dropped_connection(monkeypatch):
+    import http.client
+    calls = {"n": 0}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, *a):
+            return b"[]"
+
+    def fake_urlopen(url, timeout):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise http.client.RemoteDisconnected("gone")
+        return Resp()
+
+    monkeypatch.setattr(K.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(K.time, "sleep", lambda s: None)
+    assert K._http_get_json("http://x") == [] and calls["n"] == 2

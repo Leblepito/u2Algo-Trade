@@ -7,6 +7,7 @@ No credentials: ``https://fapi.binance.com/fapi/v1/klines``.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -28,7 +29,8 @@ RETRY_SLEEPS_S = (1, 2, 4, 8, 16)
 
 
 def _http_get_json(url: str):
-    """GET + JSON decode; retries 5x (sleep 1, 2, 4, 8, 16 s) on network errors, HTTP 429 and 5xx."""
+    """GET + JSON decode; retries 5x (sleep 1, 2, 4, 8, 16 s) on network errors (incl. dropped
+    connections and truncated bodies), HTTP 429 and 5xx."""
     for attempt in range(len(RETRY_SLEEPS_S) + 1):
         try:
             with urllib.request.urlopen(url, timeout=30) as resp:
@@ -36,7 +38,7 @@ def _http_get_json(url: str):
         except urllib.error.HTTPError as e:            # subclass of URLError: retry only 429 / 5xx
             if (e.code != 429 and e.code < 500) or attempt == len(RETRY_SLEEPS_S):
                 raise
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, json.JSONDecodeError):
             if attempt == len(RETRY_SLEEPS_S):
                 raise
         time.sleep(RETRY_SLEEPS_S[attempt])
@@ -76,8 +78,9 @@ def _frame(rows: list) -> pd.DataFrame:
     return pd.DataFrame(data, index=idx, columns=COLUMNS, dtype="float64")
 
 
-def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int) -> pd.DataFrame:
-    """All closed bars with open time in [month_start, month_end)."""
+def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int, now: int) -> pd.DataFrame:
+    """All bars with open time in [month_start, month_end) that were closed at ``now`` — a clock snapshot taken BEFORE
+    the first request, so a bar whose close falls while pages are in flight is dropped (never a partial snapshot)."""
     step = tf_ms(interval)
     rows: list = []
     t = month_start
@@ -94,7 +97,6 @@ def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int) -
         t = nxt
         if t < month_end:                        # sleep only between pages, not after the month's last one
             time.sleep(PAGE_SLEEP_S)
-    now = _now_ms()
     return _frame([r for r in rows if month_start <= int(r[0]) < month_end and int(r[6]) < now])
 
 
@@ -123,8 +125,9 @@ def load(symbol: str, interval: str, start_ms: int, end_ms: int,
         if not fetch:
             continue
         m_start, m_end = _month_bounds(key)
-        df = _fetch_month(symbol, interval, m_start, m_end)
-        if m_end <= _now_ms():
+        now = _now_ms()                                    # one snapshot: closed-bar filter + cache decision
+        df = _fetch_month(symbol, interval, m_start, m_end, now)
+        if m_end <= now:
             _write_atomic(df, path)
         parts.append(df)
     out = (pd.concat(parts) if parts else _frame([]))[COLUMNS].astype("float64")
