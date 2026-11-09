@@ -22,7 +22,7 @@ Agents do research only. Every number comes from the deterministic CLI; promotio
 | `e2-trade-mgmt` | Propose | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write | limit life, partial TP, break-even, targets, time exits (E2) |
 | `e3-guardian` | Propose | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write | cross-symbol concentration, correlation (E3) |
 | `part-engineer` | Build | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write, Edit | builds requested parts test-first with a mandatory look-ahead test, commits |
-| `backtest-analyst` | on demand | `claude-opus-5-5` | Read, Bash | runs `validate` / `batch` / `backtest` / `gate` and relays the numbers verbatim |
+| `backtest-analyst` | Judge (gate table), on demand | `claude-opus-5-5` | Read, Bash | runs `validate` / `batch` / `backtest` / `gate` and relays the numbers verbatim |
 | `loss-analyst` | Analyze | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write | one per TF champion: loss categories → hypotheses with loss share |
 | `comparator` | Judge | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write | one per TF: diff + metrics + trade overlap → one merged recipe |
 | `overfit-auditor` | Judge | `claude-opus-5-5` | Read, Grep, Glob, Bash, Write | per run passing the numeric gate: OK / WARN / BLOCK |
@@ -32,6 +32,10 @@ section's setup ideas the current recipe schema expresses and which need a part 
 
 ## One iteration
 
+Steps 1–4 are the workflow `.claude/workflows/research-propose.js`, step 6 is `.claude/workflows/research-judge.js`;
+the controller runs them and the glue between them as written in `docs/research/RUNBOOK.md` (exact commands, the
+§2.6 selection after iteration 10, the §2.7 epoch procedure).
+
 1. **Analyze** (improve mode): one `loss-analyst` per TF champion reads `python -m u2algo losses <run>` →
    hypotheses `{id, domain_agent, change, rationale, loss_share, needs_part}`.
 2. **Plan**: `orchestrator` picks 2–3 hypotheses (large loss share first, alternating domains), each applied to the TF
@@ -40,7 +44,8 @@ section's setup ideas the current recipe schema expresses and which need a part 
    ideas the schema cannot express become part requests.
 4. **Build**: one `part-engineer` per part request, sequentially.
 5. **Batch** (controller, not an agent): `python -m u2algo batch --recipes CSV --tfs 3m,5m,15m`.
-6. **Judge**: `comparator` per TF; `overfit-auditor` per run that passes `python -m u2algo gate`; `orchestrator`
+6. **Judge**: `backtest-analyst` runs `python -m u2algo gate` for every batch run (numeric gate, auditor at its
+   default); then `comparator` per TF and `overfit-auditor` per run that passes it, concurrently; `orchestrator`
    writes the rationale.
 7. **Finish** (controller): `python -m u2algo finish-iteration` applies the gate, appends the ledger, updates
    `research/champions.json` and writes `docs/reports/research/e{E}-i{I}.md`.

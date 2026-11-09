@@ -1,0 +1,277 @@
+"""Static checks of the research workflows (``.claude/workflows/research-{propose,judge}.js``) and the controller runbook
+(``docs/research/RUNBOOK.md``), Plan B Task 3: scripts start with their ``meta`` literal, stay deterministic, call only
+roster agents with their pinned model alias, and never touch the holdout; the runbook's holdout opening always writes
+to ``research/holdout/``, no holdout report goes to the iteration reports, every CLI command line parses, and its two
+Python snippets (§2.6 selection, holdout verdict) work on hand-made files."""
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from u2algo.__main__ import HOLDOUT_SUFFIX, build_parser
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = {name: ROOT / ".claude" / "workflows" / f"{name}.js" for name in ("research-propose", "research-judge")}
+RUNBOOK = ROOT / "docs" / "research" / "RUNBOOK.md"
+ALIAS = {"claude-fable-5-1": "fable", "claude-opus-5-5": "opus"}
+PY = ".venv/Scripts/python"
+
+
+def _roster() -> dict:
+    """{agent name: pinned model} from the frontmatter of ``.claude/agents/*.md``."""
+    out = {}
+    for p in sorted((ROOT / ".claude" / "agents").glob("*.md")):
+        lines = p.read_text(encoding="utf-8").splitlines()
+        end = lines.index("---", 1)
+        fm = yaml.safe_load("\n".join(lines[1:end]))
+        out[fm["name"]] = fm["model"]
+    return out
+
+
+ROSTER = _roster()
+DOMAIN = sorted(n for n in ROSTER if re.fullmatch(r"[sce][1-3]-[a-z0-9-]+", n))
+
+
+@pytest.fixture(params=sorted(SCRIPTS))
+def script(request):
+    return request.param, SCRIPTS[request.param].read_text(encoding="utf-8")
+
+
+def _meta_match(src: str) -> re.Match:
+    m = re.match(r"export const meta = \{(.*?)^\}", src, flags=re.S | re.M)
+    assert m, "meta literal not found"
+    return m
+
+
+def _meta(src: str) -> str:
+    return _meta_match(src).group(1)
+
+
+def _models(src: str) -> dict:
+    m = re.search(r"^const MODELS = \{(.*?)^\}", src, flags=re.S | re.M)
+    assert m, "MODELS literal not found"
+    return dict(re.findall(r"'([a-z0-9-]+)':\s*'([a-z]+)'", m.group(1)))
+
+
+# ----------------------------------------------------------------------------------------------------- workflows --
+
+def test_script_starts_with_its_meta_literal(script):
+    name, src = script
+    assert src.startswith("export const meta = {")
+    meta = _meta(src)
+    assert re.search(rf"^\s*name: '{re.escape(name)}',", meta, flags=re.M)
+    assert re.search(r"^\s*description: '", meta, flags=re.M)
+    assert "${" not in meta and "..." not in meta                       # a pure literal
+
+
+def test_script_is_deterministic(script):
+    _, src = script
+    for bad in ("Date.now(", "Math.random(", "new Date("):
+        assert bad not in src, bad
+
+
+def test_script_never_opens_the_holdout(script):
+    _, src = script
+    assert "open-holdout" not in src
+
+
+def test_script_names_only_roster_agents_with_their_model_alias(script):
+    _, src = script
+    models = _models(src)
+    assert models and set(models) <= set(ROSTER)
+    for agent, alias in models.items():
+        assert alias == ALIAS[ROSTER[agent]], agent
+    tokens = re.findall(r"\b[sce][1-9]-[a-z][a-z0-9-]*[a-z0-9]\b|\b[a-z]+-(?:analyst|engineer|auditor)\b", src)
+    assert {m for m in models if "-" in m} <= set(tokens)                # the scan sees every hyphenated name
+    for token in tokens:
+        if not re.match(r"e\d+-i\d", token):                            # e1-i3...: an iteration, not an agent
+            assert token in ROSTER, f"{token!r} is not an agent of the roster"
+    for agent in re.findall(r"\bcall\(\s*'([^']+)'", src):
+        assert agent in models, agent
+
+
+def test_every_agent_call_goes_through_the_roster_helper(script):
+    _, src = script
+    assert len(re.findall(r"\bagent\(", src)) == 1
+    assert src.count("agentType:") == 1 and "agentType: name, model: MODELS[name]" in src
+    assert "without a schema" in src                                    # the helper refuses a call without schema
+
+
+def test_phase_titles_match_meta(script):
+    _, src = script
+    titles = re.findall(r"\{\s*title: '([^']+)'", _meta(src))
+    body = src[_meta_match(src).end():]
+    used = set(re.findall(r"\bphase\('([^']+)'\)", body)) | set(re.findall(r"\bphase: '([^']+)'", body))
+    assert titles and used == set(titles)
+
+
+def test_propose_domain_list_is_the_roster_domain_agents():
+    src = SCRIPTS["research-propose"].read_text(encoding="utf-8")
+    m = re.search(r"^const DOMAIN = \[(.*?)\]", src, flags=re.S | re.M)
+    assert m and sorted(re.findall(r"'([a-z0-9-]+)'", m.group(1))) == DOMAIN
+    assert set(DOMAIN) <= set(_models(src))
+
+
+def test_roles_per_workflow():
+    propose, judge = (_models(SCRIPTS[n].read_text(encoding="utf-8")) for n in ("research-propose", "research-judge"))
+    assert set(propose) == {"orchestrator", "loss-analyst", "part-engineer", *DOMAIN}
+    assert set(judge) == {"orchestrator", "backtest-analyst", "comparator", "overfit-auditor"}
+
+
+# ------------------------------------------------------------------------------------------------------- runbook --
+
+def _runbook() -> str:
+    return RUNBOOK.read_text(encoding="utf-8")
+
+
+def _code_lines(text: str) -> list[str]:
+    """Lines inside fenced code blocks."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            inside = not inside
+            continue
+        if inside:
+            out.append(line.strip())
+    return out
+
+
+PLACEHOLDERS = {"<E>": "1", "<I>": "2", "<E+1>": "2", "<I-1>": "1", "<tf>": "5m"}
+
+
+def _cli_args(line: str) -> list[str]:
+    """argv of a ``.venv/Scripts/python -m u2algo ...`` line: placeholders filled in, shell redirections dropped."""
+    for k, v in PLACEHOLDERS.items():
+        line = line.replace(k, v)
+    line = re.sub(r"<[^<>]+>", "x", line)
+    line = re.split(r"\s[12]?>", line)[0]
+    argv = shlex.split(line)
+    assert argv[:3] == [PY, "-m", "u2algo"], line
+    return argv[3:]
+
+
+def test_runbook_holdout_opening_writes_only_to_research_holdout():
+    text = _runbook()
+    opening = [line for line in text.splitlines() if "--open-holdout" in line]
+    assert opening, "the runbook must give the §2.6 holdout command"
+    for line in opening:
+        assert "--out research/holdout/" in line, line
+    commands = [line for line in _code_lines(text) if "--open-holdout" in line]
+    assert commands
+    for line in commands:
+        args = build_parser().parse_args(_cli_args(line))
+        assert args.cmd == "backtest" and args.open_holdout and args.reason
+        assert args.out.startswith("research/holdout/") and args.out.endswith(HOLDOUT_SUFFIX), args.out
+
+
+def test_runbook_never_puts_a_holdout_report_under_the_iteration_reports():
+    text = _runbook()
+    for line in text.splitlines():
+        if "docs/reports/research" in line:
+            assert not re.search(r"holdout|selection", line, flags=re.I), line
+    for ref in re.findall(r"\S*selection\.md", text):
+        assert re.search(r"research/holdout/e<E>-selection\.md", ref), ref
+    for ref in re.findall(r"docs/reports/research/[^`\s,;)]*", text):
+        assert re.fullmatch(r"docs/reports/research/e<E>-i<I>\.md", ref), ref
+
+
+def test_runbook_cli_lines_parse():
+    lines = [line for line in _code_lines(_runbook()) if line.startswith(f"{PY} -m u2algo ")]
+    cmds = {build_parser().parse_args(_cli_args(line)).cmd for line in lines}
+    assert {"validate", "batch", "finish-iteration", "new-epoch", "backtest", "losses"} <= cmds
+    batch = [line for line in lines if " batch " in line]
+    assert batch and all("--tfs 3m,5m,15m" in line or "--tfs 5m,15m" in line for line in batch)
+
+
+def test_runbook_iteration_order():
+    text = _runbook()
+    section = text[text.index("## One iteration"):text.index("## After iteration 10")]
+    steps = [".claude/workflows/research-propose.js", f"{PY} -m u2algo validate", "run_in_background",
+             f"{PY} -m u2algo batch", ".claude/workflows/research-judge.js", "VERDICTS.json", "RATIONALE.md",
+             f"{PY} -m u2algo finish-iteration", "git add -f", "git commit"]
+    idx = [section.find(s) for s in steps]
+    assert -1 not in idx, [s for s, i in zip(steps, idx) if i == -1]
+    assert idx == sorted(idx), steps
+
+
+def test_runbook_selection_and_epoch_rules():
+    text = _runbook()
+    tail = text[text.index("## After iteration 10"):]
+    for needle in ("research/ledger/holdout.jsonl", "research/holdout/e<E>-selection.md", "1 − 0.10 / k", "/kronos",
+                   f"{PY} -m u2algo new-epoch", "brainstorm", 'mode: "seed"', "paper"):
+        assert needle in tail, needle
+    assert tail.index("/kronos") < tail.index(f"{PY} -m u2algo new-epoch") < tail.index('mode: "seed"')
+
+
+def _snippet(marker: str) -> str:
+    for code in re.findall(rf"{re.escape(PY)} - <<'EOF'\n(.*?)\nEOF", _runbook(), flags=re.S):
+        if code.splitlines()[0] == f"# runbook: {marker}":
+            return code
+    raise AssertionError(f"snippet {marker!r} not found")
+
+
+def _py(code: str, cwd: Path) -> str:
+    p = subprocess.run([sys.executable, "-"], input=code, capture_output=True, text=True, encoding="utf-8", cwd=cwd,
+                       timeout=60)
+    assert p.returncode == 0, p.stderr
+    return p.stdout
+
+
+def _write(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def _fake_run(name, tf, val_n, val_net):
+    return {"recipe": name, "hash": f"{name[:3]}000000000", "entry_tf": tf,
+            "splits": {"search": {"n": 50, "net_avg_r": 0.1}, "validation": {"n": val_n, "net_avg_r": val_net}}}
+
+
+@pytest.mark.parametrize("val, selected", [
+    ({"3m": (15, 0.02), "5m": (14, 0.5), "15m": (40, -0.01)}, "3m"),      # 5m has too few validation trades
+    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": (40, None)}, "5m"),
+    ({"3m": (3, 0.2), "5m": (14, 0.5), "15m": None}, None),                # 15m: no champion
+])
+def test_runbook_selection_snippet(tmp_path, val, selected):
+    champs = {}
+    for tf, v in val.items():
+        if v is None:
+            champs[tf] = None
+            continue
+        name = f"rec{tf}"
+        _write(tmp_path / f"runs/{name}.json", _fake_run(name, tf, *v))
+        champs[tf] = {"recipe": f"recipes/gen/{name}.yaml", "hash": "h", "run": f"runs/{name}.json"}
+    _write(tmp_path / "research/champions.json", champs)
+    out = _py(_snippet("select-tf"), tmp_path).splitlines()
+    assert len([line for line in out if line.startswith("| ") and "---" not in line]) == 4     # header + 3 TFs
+    if selected is None:
+        assert out[-1].startswith("selected: none")
+    else:
+        assert out[-1].startswith(f"selected: --recipe recipes/gen/rec{selected}.yaml --tf {selected} ")
+
+
+@pytest.mark.parametrize("val_net, hold_n, hold_net, lb, positive", [
+    (0.05, 25, 0.1, 0.01, True),
+    (0.05, 19, 0.1, 0.01, False),
+    (0.05, 25, -0.1, 0.01, False),
+    (0.05, 25, 0.1, None, False),
+    (None, 25, 0.1, 0.01, False),
+])
+def test_runbook_holdout_verdict_snippet(tmp_path, val_net, hold_n, hold_net, lb, positive):
+    run = "research/holdout/x__h__5m__holdout.json"
+    _write(tmp_path / run, {"splits": {"validation": {"n": 20, "net_avg_r": val_net},
+                                       "holdout": {"n": hold_n, "net_avg_r": hold_net}}})
+    led = tmp_path / "research/ledger/holdout.jsonl"
+    led.parent.mkdir(parents=True)
+    old = {"run": "old.json", "holdout": {"n": 99, "net_avg_r": 9.0}, "boot_lb": 9.0, "q": 0.1, "opening": 1}
+    new = {"run": run, "holdout": {"n": hold_n, "net_avg_r": hold_net}, "boot_lb": lb, "q": 0.05, "opening": 2}
+    led.write_text(json.dumps(old) + "\n" + json.dumps(new) + "\n", encoding="utf-8")
+    out = _py(_snippet("holdout-verdict"), tmp_path).splitlines()
+    assert out[-1] == ("POSITIVE" if positive else "NOT POSITIVE")
+    assert len([line for line in out if line.startswith(("PASS ", "FAIL "))]) == 4
+    assert any("0.0500" in line and "k = 2" in line for line in out)

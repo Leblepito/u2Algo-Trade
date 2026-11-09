@@ -1,0 +1,250 @@
+# Research loop runbook (controller)
+
+The **controller** is the main Claude Code session in this repository. It runs the deterministic glue around the two
+research workflows — `.claude/workflows/research-propose.js` and `.claude/workflows/research-judge.js` — and it is the
+only actor that runs `finish-iteration`, `new-epoch` and the §2.6 holdout opening. Agents never do (their files forbid
+it). Spec: `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md` §2.4–§2.7; agents and CLI facts:
+`docs/agents.md`.
+
+## Conventions
+
+- Run every command from the repository root with the repo venv `.venv/Scripts/python` (Windows; `.venv/bin/python`
+  elsewhere). Bare `python` on the research machine is another interpreter. The workflows tell their agents the same.
+- Placeholders: `<E>` epoch, `<I>` iteration, `<I-1>` / `<E+1>` the previous iteration / next epoch, `<tf>` entry TF,
+  `<batch>` the batch JSON path, `<recipe>` a recipe path, `<name>` / `<hash>` its name and hash. Write them out as
+  literal values: Bash tool calls keep no shell variables.
+- Per-iteration files: `research/iterations/e<E>-i<I>/` holds `propose.json` (propose result), `batch.log`,
+  `judge.json` (judge result), `VERDICTS.json` and `RATIONALE.md`. They are committed with the iteration.
+- Holdout material lives only in `research/holdout/` and `research/ledger/holdout.jsonl`. Nothing from it goes into
+  a workflow's `args` / `notes`, an agent prompt, `research/iterations/` or an iteration report; when an epoch ends
+  the agents learn only that §2.6 was not positive.
+- Workflow calls: `Workflow({scriptPath: "<script>", args: {...}})`, where `args` are JSON values (the champions object,
+  not a string). A failed or interrupted run is resumed with the same `scriptPath` and `args` plus
+  `resumeFromRunId: "<runId>"`; finished agents replay from the cache.
+- Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Stage paths explicitly.
+
+## One iteration
+
+### 0. Preconditions
+
+1. `git status --short`: no tracked changes left over (untracked `research/runs/` is gitignored).
+2. Read `research/state.json` and `research/champions.json`: `<E>` = `epoch`, `<I>` = `iteration` + 1. When
+   `iteration` is 10, run "After iteration 10" first. Mode: `"seed"` when `<I>` = 1, else `"improve"`.
+3. Improve mode: every champion run must give loss facts (the loss-analysts start there); once per TF champion:
+
+   ```bash
+   .venv/Scripts/python -m u2algo losses <champion run> > /dev/null
+   ```
+
+4. `.venv/Scripts/python -m pytest -q` is green.
+
+### 1. Propose (workflow)
+
+```text
+Workflow({scriptPath: ".claude/workflows/research-propose.js",
+          args: {epoch: <E>, iteration: <I>, mode: "seed" or "improve",
+                 champions: <the research/champions.json object>,
+                 merged: <"merged" of research/iterations/e<E>-i<I-1>/judge.json; [] when <I> = 1>,
+                 notes: "<controller notes, e.g. 3m dropped last iteration; '' when none>"}})
+```
+
+Phases: Analyze (improve: one `loss-analyst` per TF champion) → Plan (`orchestrator`, Fable) → Propose (assigned domain
+agents in parallel, files `recipes/gen/e<E>-i<I>-<agent>-<k>.yaml`) → Build (one `part-engineer` per part request,
+strictly sequential; each commits its own part). Write the result as `research/iterations/e<E>-i<I>/propose.json`.
+Its `recipes` list is the batch input: this iteration's validated challengers plus the previous iteration's comparator
+merges (spec §2.4: the merge is backtested too). `dropped` lists what was left out and why.
+
+If the workflow throws in Build (a part-engineer returned nothing), inspect `git status` / `git log -3` first; when a
+part-engineer left uncommitted code, bring the working tree back to the last commit for its files only (ask the
+operator if unsure), then resume.
+
+### 2. Validate
+
+```bash
+.venv/Scripts/python -m u2algo validate <every path in propose.json "recipes", space-separated>
+```
+
+Exit 0 is required. A recipe that fails is removed from the batch list and added to `propose.json` `dropped` with the
+printed error; never edit an agent's recipe. When `parts` is non-empty, `.venv/Scripts/python -m pytest -q` must be
+green before the batch.
+
+### 3. Batch (background)
+
+Bash tool with `run_in_background: true`:
+
+```bash
+.venv/Scripts/python -m u2algo batch --recipes <validated recipes, comma-separated> --tfs 3m,5m,15m > research/iterations/e<E>-i<I>/batch.log 2>&1
+```
+
+Wait for the completion notification (do not poll). The last line of `batch.log` reads `batch: <n> run(s) written,
+<m> failed -> <batch>`. Exit 1: some runs failed (listed under `failures` in the batch JSON; the others ran). Exit 2:
+an invalid recipe, nothing ran — back to step 2. When 3m does not fit the time budget (spec §4), decide it before
+starting and use `--tfs 5m,15m` instead; say so in the commit message and in the next propose `notes` — never
+silently.
+
+### 4. Judge (workflow)
+
+```text
+Workflow({scriptPath: ".claude/workflows/research-judge.js",
+          args: {epoch: <E>, iteration: <I>, batch: "<batch>",
+                 champions: <the research/champions.json object, unchanged since step 0>}})
+```
+
+Phases: Gate (`backtest-analyst` runs `python -m u2algo gate` per batch run, auditor at its default) → Compare (one
+`comparator` per TF; merged recipe `recipes/gen/e<E>-i<I>-comparator-<k>.yaml`, k = 1 / 2 / 3 for 3m / 5m / 15m) and
+Audit (one `overfit-auditor` per run that passes the numeric gate) concurrently → Rationale (`orchestrator`). In
+iteration 1 the comparators also compare with the four ported recipes' epoch-0 runs (from the ledger). Write
+the result as `research/iterations/e<E>-i<I>/judge.json`. When `unaudited` is not empty, resume the workflow until it
+is: `finish-iteration` refuses a run that passes the numeric gate without a verdict.
+
+### 5. VERDICTS.json and RATIONALE.md
+
+- `research/iterations/e<E>-i<I>/VERDICTS.json` = `judge.json` `verdicts`, unchanged
+  (`{"<run path>": "OK" | "WARN" | "BLOCK"}`; keys are the batch's run paths).
+- `research/iterations/e<E>-i<I>/RATIONALE.md` = `judge.json` `rationale`, verbatim.
+
+The controller never edits a verdict or the rationale.
+
+### 6. Finish (code decides)
+
+```bash
+.venv/Scripts/python -m u2algo finish-iteration --epoch <E> --iteration <I> --batch <batch> --verdicts research/iterations/e<E>-i<I>/VERDICTS.json --rationale research/iterations/e<E>-i<I>/RATIONALE.md
+```
+
+It gates every run against the champion of its TF (spec §2.5), appends `research/ledger/iterations.jsonl`, updates
+`research/champions.json`, writes `docs/reports/research/e<E>-i<I>.md` and advances `research/state.json`, then prints
+the champion table (`new` / `kept`). Exit 2 writes nothing: read the message, fix the input (never the gate) and rerun.
+
+### 7. Commit
+
+1. Version each new champion run (`new` in the printed table). `research/runs/` is gitignored, but the champion run is
+   what `tests/test_champions.py` and the next loss-analyst read, and its path is the one in the ledger:
+
+   ```bash
+   git add -f <run path of each new champion>
+   ```
+
+2. `.venv/Scripts/python -m pytest -q` (green; `tests/test_champions.py` checks the new champions).
+3. Commit the iteration:
+
+   ```bash
+   git add research/state.json research/champions.json research/ledger/iterations.jsonl docs/reports/research/e<E>-i<I>.md research/iterations/e<E>-i<I> recipes/gen/e<E>-i<I>-*.yaml
+   git commit -m "research: e<E>-i<I> <one-line outcome>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+   ```
+
+Then start the next iteration at step 0.
+
+## After iteration 10: selection and holdout (spec §2.6)
+
+Only when `research/state.json` is `{"epoch": <E>, "iteration": 10}`. This is the only place the holdout is opened, by
+the controller alone.
+
+### S1. Side by side and selection
+
+Report the three TF champions side by side and select the TF whose champion has the best validation net avg R with at
+least 15 validation trades (ties: the first in 3m, 5m, 15m order):
+
+```bash
+.venv/Scripts/python - <<'EOF'
+# runbook: select-tf
+import json
+champs = json.load(open("research/champions.json", encoding="utf-8"))
+print("| TF | Champion | Hash | Search n | Search net avg R | Validation n | Validation net avg R |")
+print("|---|---|---|---|---|---|---|")
+best = None
+for tf in ("3m", "5m", "15m"):
+    c = champs.get(tf)
+    if c is None:
+        print(f"| {tf} | none | | | | | |")
+        continue
+    run = json.load(open(c["run"], encoding="utf-8"))
+    s, v = run["splits"]["search"], run["splits"]["validation"]
+    print(f"| {tf} | {run['recipe']} | {run['hash']} | {s['n']} | {s['net_avg_r']} | {v['n']} | {v['net_avg_r']} |")
+    if v["n"] >= 15 and v["net_avg_r"] is not None and (best is None or v["net_avg_r"] > best[1]):
+        best = (tf, v["net_avg_r"], c["recipe"], run["recipe"], run["hash"])
+if best is None:
+    print("selected: none (no champion with >= 15 validation trades)")
+else:
+    print(f"selected: --recipe {best[2]} --tf {best[0]} (name {best[3]}, hash {best[4]}, "
+          f"validation net avg R {best[1]})")
+EOF
+```
+
+`selected: none` means §2.6 cannot be positive: go to "New epoch" without opening the holdout.
+
+### S2. Open the holdout
+
+Open the holdout of the selected recipe on the selected TF. One line; `--out` is mandatory: without it the opened run
+would land in `research/runs/`, which agents read (the CLI accepts only names ending in `__holdout.json` for it):
+
+```bash
+.venv/Scripts/python -m u2algo backtest --recipe <recipe> --tf <tf> --open-holdout --reason "e<E> spec 2.6 selection: <tf> champion <name>" --out research/holdout/<name>__<hash>__<tf>__holdout.json
+```
+
+The CLI appends the opening to `research/ledger/holdout.jsonl` before writing anything: `opening` = k (all openings so
+far), `q` = 0.10 / k, `holdout` = the holdout split, `boot_lb` = the bootstrap lower bound of holdout net R at
+confidence 1 − 0.10 / k.
+
+### S3. Decide
+
+Positive = validation net avg R > 0, holdout net avg R > 0 with ≥ 20 holdout trades, and `boot_lb` > 0:
+
+```bash
+.venv/Scripts/python - <<'EOF'
+# runbook: holdout-verdict
+import json
+rec = json.loads(open("research/ledger/holdout.jsonl", encoding="utf-8").read().splitlines()[-1])
+run = json.load(open(rec["run"], encoding="utf-8"))
+v, h, lb = run["splits"]["validation"], rec["holdout"], rec["boot_lb"]
+checks = [("validation net avg R > 0", v["net_avg_r"] is not None and v["net_avg_r"] > 0),
+          ("holdout n >= 20", h["n"] >= 20),
+          ("holdout net avg R > 0", h["net_avg_r"] is not None and h["net_avg_r"] > 0),
+          (f"bootstrap lower bound > 0 at q = {rec['q']:.4f} (opening k = {rec['opening']})",
+           lb is not None and lb > 0)]
+for text, ok in checks:
+    print(("PASS " if ok else "FAIL ") + text)
+print("POSITIVE" if all(ok for _, ok in checks) else "NOT POSITIVE")
+EOF
+```
+
+### S4. Record and commit
+
+Write `research/holdout/e<E>-selection.md`: the side-by-side table, the selected TF / recipe / hash, the opening
+(k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Then:
+
+```bash
+git add research/holdout research/ledger/holdout.jsonl
+git commit -m "research: e<E> selection <tf> <name>: holdout <positive or not positive>" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+### S5. Integration and what next
+
+The selected TF + recipe goes to the paper runner at that TF's cadence whatever the result (Plan C; paper carries no
+money). **Positive:** stop the loop; a Pine / live proposal goes to the operator. **Not positive:** new epoch.
+
+## New epoch (spec §2.7)
+
+1. `/kronos` analysis of the 10 coins (BTCUSDT, ETHUSDT, XRPUSDT, DOGEUSDT, SOLUSDT, BNBUSDT, TRXUSDT, LINKUSDT,
+   BCHUSDT, ADAUSDT): invoke the `kronos` skill once per coin (`/kronos BTCUSDT`, …) and write
+   `research/epochs/e<E+1>-kronos.md` — per coin the forecast band (prediction and confidence interval) and the regime
+   per TF (3m / 5m / 15m / 1h / 4h / 1d as far as the skill reports it). Market facts only: no recipe result and no
+   holdout number.
+2. Start the epoch:
+
+   ```bash
+   .venv/Scripts/python -m u2algo new-epoch
+   ```
+
+   (`research/state.json` → `{"epoch": <E+1>, "iteration": 0}`; champions and ledgers carry over.)
+3. Brainstorming round and iteration 1: run "One iteration" with `{epoch: <E+1>, iteration: 1, mode: "seed",
+   champions, merged: [], notes: <the text of research/epochs/e<E+1>-kronos.md>}`. In epoch ≥ 2 the propose workflow's
+   Plan phase opens with the orchestrator's epoch brainstorm (3–6 algorithm families beyond the current parts, from the
+   kronos summary and the ledger); the three seed briefs come from those families, and their domain agents write the
+   recipes and part requests (built by the part-engineer in the same run). Also save `propose.json` `families` as
+   `research/epochs/e<E+1>-brainstorm.json`, and in step 7 commit both epoch files with the iteration:
+
+   ```bash
+   git add research/epochs/e<E+1>-kronos.md research/epochs/e<E+1>-brainstorm.json
+   ```
+4. Iterations 2–10 as usual, then "After iteration 10" again: k grows with every opening, so the bar rises
+   (1 − 0.10 / k). Epochs repeat until a positive result.

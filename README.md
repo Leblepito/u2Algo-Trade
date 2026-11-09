@@ -38,6 +38,9 @@ python -m venv .venv
   and written to a separate `...__holdout.json` run file),
   `diff A.yaml B.yaml`, `gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]`,
   `fetch --symbols BTCUSDT,ETHUSDT --intervals 15m,1h --start 2022-10-01 --end 2026-11-08`.
+- `.claude/agents/`, `.claude/workflows/research-{propose,judge}.js`, `docs/research/RUNBOOK.md` — the research
+  agent team (`docs/agents.md`), the two workflows of one research iteration and the controller runbook (exact
+  commands per iteration, the selection + holdout after iteration 10, new epochs).
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
   Used by the Kronos filter part (Plan B).
 
