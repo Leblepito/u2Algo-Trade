@@ -4,9 +4,11 @@ A challenger run replaces its TF champion only if: search n >= 30; validation n 
 + 0.05; validation net avg R > champion's; the bootstrap (2000 resamples, seed 7, each trade set resampled
 independently) 5th percentile of (challenger - champion) search net avg R > 0; auditor verdict != BLOCK. Without a
 champion the first run with search n >= 30 becomes champion. Net = ``fills`` costs and ``through`` fills, so only such
-runs are scored, and a champion must share the challenger's entry TF and cost / fill model. An undefined metric (no
-trades -> NaN / null) fails every comparison it enters, except a champion's undefined validation net avg R, which counts
-as -inf (a champion without validation trades does not block every challenger; controller decision, Task 5).
+runs are scored, and a champion must share the challenger's entry TF, cost / fill model and split table: a Kronos run
+(``uses_kronos``) is scored on ``KRONOS_SPLITS``, any other on ``SPLITS`` (spec §2.1), so their search and validation
+numbers cover different windows and are never compared. An undefined metric (no trades -> NaN / null) fails every
+comparison it enters, except a champion's undefined validation net avg R, which counts as -inf (a champion without
+validation trades does not block every challenger; controller decision, Task 5).
 """
 from __future__ import annotations
 
@@ -46,7 +48,7 @@ def _checks(ch: dict, champ: dict | None, auditor: str) -> list[tuple[bool, str]
     out.append((ok, f"search n {s_n} {'>=' if ok else '<'} {SEARCH_MIN_N}"))
     if champ is None:
         return out + [(True, "no champion: the first run with enough search trades becomes champion")]
-    for key in ("entry_tf", "costs", "fill_rule"):
+    for key in ("entry_tf", "costs", "fill_rule", "uses_kronos"):
         ok = champ[key] == ch[key]
         out.append((ok, f"champion {key} {champ[key]!r} {'==' if ok else '!='} challenger {ch[key]!r}"))
     v_n, v_net = _split(ch, "validation")

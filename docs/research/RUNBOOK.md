@@ -69,8 +69,9 @@ operator if unsure), then resume. The dead part-engineer runs again; the ones be
 ```
 
 Exit 0 is required. A recipe that fails is removed from the batch list and added to `propose.json` `dropped` with the
-printed error; never edit an agent's recipe. When `parts` is non-empty, `.venv/Scripts/python -m pytest -q` must be
-green before the batch.
+printed error; never edit an agent's recipe. A valid recipe with a `filters.kronos` block is removed the same way, with
+the reason `Kronos recipes wait for the operator`: `batch` refuses it (see "Kronos recipes" below). When `parts` is
+non-empty, `.venv/Scripts/python -m pytest -q` must be green before the batch.
 
 ### 3. Batch (background)
 
@@ -82,9 +83,9 @@ Bash tool with `run_in_background: true`:
 
 Wait for the completion notification (do not poll). The last line of `batch.log` reads `batch: <n> run(s) written,
 <m> failed -> <batch>`. Exit 1: some runs failed (listed under `failures` in the batch JSON; the others ran). Exit 2:
-an invalid recipe, nothing ran — back to step 2. When 3m does not fit the time budget (spec §4), decide it before
-starting and use `--tfs 5m,15m` instead; say so in the commit message and in the next propose `notes` — never
-silently.
+an invalid or refused (Kronos) recipe, nothing ran — back to step 2. When 3m does not fit the time budget (spec §4),
+decide it before starting and use `--tfs 5m,15m` instead; say so in the commit message and in the next propose
+`notes` — never silently.
 
 ### 4. Judge (workflow)
 
@@ -151,6 +152,36 @@ edits `VERDICTS.json` itself.
    ```
 
 Then start the next iteration at step 0.
+
+## Kronos recipes (operator decision pending)
+
+Operator sign-off pending (Plan B Task 4 review, 2026-11-10). `python -m u2algo batch` refuses every recipe with a
+`filters.kronos` block (exit 2, nothing runs), so no Kronos run reaches `research/runs/`, the judge workflow or
+`finish-iteration`. The controller does not put a Kronos run into `research/runs/` with `backtest` either: agents read
+every run JSON there. Three questions are open; the refusal (`KRONOS_HOLD` in `u2algo/__main__.py`) is lifted only by a
+code change that carries the operator's answers.
+
+1. **Run time.** Spec §2.3 targets ≤ 10 min per recipe × TF. A Kronos recipe asks the model once per setup that would
+   otherwise arm. Forecasts now start at 2025-08-22 (the Kronos search split start minus the 10-day warm-up; earlier
+   setups do not arm, funnel `KRONOS_EARLY`): every split drops those trades and the bars may be in Kronos' training
+   data. That leaves about 29 % of the 3,000–4,200 forecasts per recipe × TF the Task 4 report counted over the full
+   window, so roughly 900–1,250. Each of the 4 symbol processes runs torch on 3 threads (torch's 14 shared 4 ways):
+   3.9 s per forecast at lookback 256 / sample_count 1, against 5.9 s at 14 threads each, so about one forecast per
+   second over the four. That is an estimated 15–20 min uncached at (256, 1) and about 1–1.5 h at (512, 3) (7.9 s per
+   forecast in one process against 1.9 s). A forecast is computed once: the cache `data/kronos/` serves it again to
+   the other entry TFs and to every recipe with the same Kronos parameters. Options: accept the time, pre-warm the
+   cache, limit `lookback` / `sample_count`, or run Kronos recipes on fewer TFs.
+2. **Gate windows.** A Kronos run is scored on `KRONOS_SPLITS` (search 2025-09-01 → 2026-01-01, validation 2026-01-01 →
+   2026-05-01), any other on `SPLITS` (2023-01-01 → 2025-07-01, 2025-07-01 → 2026-05-01). `gate` now fails a
+   challenger whose `uses_kronos` differs from the champion's, so a Kronos run never replaces a non-Kronos champion
+   (and, where a TF has no champion, a first Kronos champion would block every non-Kronos challenger). Search n ≥ 30
+   within 4 months is also hard for a filtered recipe. Options: keep it so, or keep a separate Kronos champion per
+   TF.
+3. **Validation trades.** The Kronos search split lies inside the validation split of every other recipe. A Kronos
+   run's `search_trades`, `per_symbol.*.search` and `losses` output are per-trade facts of that validation window,
+   which agents may see only pooled (spec §2.1); a Kronos-gated variant of a champion trades roughly a subset of the
+   champion's trades there. Options: keep Kronos run JSON away from the agents (masked `search_trades`, or a
+   directory they do not read), accept and document the leak, or move the Kronos splits (a spec change).
 
 ## After iteration 10: selection and holdout (spec §2.6)
 

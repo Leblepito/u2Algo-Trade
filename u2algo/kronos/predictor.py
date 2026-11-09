@@ -9,6 +9,10 @@ columns ``open, high, low, close`` and optionally ``volume``).
 the first prediction and stay loaded. ``torch.manual_seed(seed)`` runs before every predict; the forecast is Kronos'
 mean over ``sample_count`` sampled paths (``T`` 1.0, ``top_p`` 0.9).
 
+Torch runs on ``torch_threads()`` intra-op threads: torch's default (the physical cores) shared by the
+``u2algo.engine.worker.MAX_WORKERS`` symbol processes of a backtest, each with its own model (research machine, 4
+processes, lookback 256, sample_count 1: 5.9 s per forecast at torch's 14 threads each, 3.9 s at 3).
+
 ``CachedForecaster`` wraps any forecaster with the disk cache
 ``{root}/{symbol}/{tf}/{t_last}_{lookback}_{pred_len}_{sample_count}_{seed}.json`` (``t_last`` = open ms of the last
 context bar, ``lookback`` = context length). ``default_forecaster()`` = Kronos behind ``data/kronos``, once per process.
@@ -49,6 +53,16 @@ def _stamps(ms) -> pd.Series:
     return pd.Series(pd.to_datetime(list(ms), unit="ms"))
 
 
+@functools.cache
+def torch_threads() -> int:
+    """Torch threads per process: torch's default divided among the symbol workers (at least 1), read once per process,
+    before ``KronosForecaster`` changes it."""
+    import torch
+
+    from u2algo.engine.worker import MAX_WORKERS          # here: the worker imports this module through the engine
+    return max(1, torch.get_num_threads() // MAX_WORKERS)
+
+
 class KronosForecaster:
     """Kronos-small on the CPU; the models load on the first prediction and are kept."""
 
@@ -57,6 +71,9 @@ class KronosForecaster:
 
     def _load(self):
         if self._predictor is None:
+            import torch
+
+            torch.set_num_threads(torch_threads())
             if str(KRONOS_SRC) not in sys.path:
                 sys.path.append(str(KRONOS_SRC))
             from model import Kronos, KronosPredictor, KronosTokenizer     # external/Kronos/model

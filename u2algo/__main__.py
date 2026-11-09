@@ -14,7 +14,8 @@
   window, holdout masked; one summary line per run; run JSONs ``<out-dir>/<recipe>__<hash>__<tf>.json`` and the batch
   JSON ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes, tfs, costs, fill_rule, symbols, start,
   end, runs: [{recipe (path), name, hash, tf, run (path)}], failures: [{recipe, name, hash, tf, failed_symbols}]}``.
-  Invalid recipes: exit 2 before any run; a failed run is listed under ``failures`` (exit 1, the others still run).
+  Invalid recipes, and recipes with ``filters.kronos`` until the operator decides (``KRONOS_HOLD``): exit 2 before
+  any run; a failed run is listed under ``failures`` (exit 1, the others still run).
 - ``finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json --rationale RATIONALE.md``:
   gate, ledger, champions, report ``docs/reports/research/e{E}-i{I}.md``, state (``u2algo.research.iterate``); exit 2
   without writing anything when (E, I) is not the iteration after ``research/state.json`` or an input is invalid.
@@ -58,6 +59,7 @@ RUNS_DIR = Path("research/runs")
 HOLDOUT_SUFFIX = "__holdout.json"   # reserved for --open-holdout runs; masked runs never use it
 HOLDOUT_LEDGER = Path("research/ledger/holdout.jsonl")
 HOLDOUT_ALPHA = 0.10             # spec §2.6: holdout lower bound at confidence 1 - 0.10 / k
+KRONOS_HOLD = "docs/research/RUNBOOK.md, 'Kronos recipes'"     # why batch refuses them until the operator decides
 
 
 def _date_ms(s: str) -> int:
@@ -197,8 +199,11 @@ def cmd_batch(args: argparse.Namespace) -> int:
             recipes.append((Path(raw), _load_named(Path(raw))))
         except (OSError, ValueError) as e:
             errors.append(str(e))
+            continue
+        if recipe_uses_kronos(recipes[-1][1]):
+            errors.append(f"{raw}: filters.kronos: Kronos recipes wait for the operator ({KRONOS_HOLD})")
     if errors:
-        p.error("invalid recipe(s), nothing run:\n" + "\n".join(errors))
+        p.error("invalid or refused recipe(s), nothing run:\n" + "\n".join(errors))
     cfg_of = {tf: RunConfig(entry_tf=tf, costs=gate.GATE_COSTS, fill_rule=gate.GATE_FILL_RULE) for tf in args.tfs}
     start, end, symbols = _date_ms(DEFAULT_START), _date_ms(DEFAULT_END), list(SYMBOLS)
     out_dir = Path(args.out_dir)

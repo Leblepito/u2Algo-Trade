@@ -6,6 +6,8 @@ arguments); the last runs the real Kronos-small model and is ``slow`` (deselecte
 import dataclasses
 import json
 import math
+import sys
+import types
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -15,9 +17,11 @@ from u2algo.engine import core
 from u2algo.engine.core import RunConfig, SymbolResult, required_intervals, run_symbol
 from u2algo.engine.metrics import run_result
 from u2algo.engine.positions import Trade
+from u2algo.engine.worker import MAX_WORKERS
+from u2algo.kronos import predictor
 from u2algo.kronos.predictor import CachedForecaster, KronosForecaster, default_forecaster
 from u2algo.parts import kronos_filter
-from u2algo.parts.kronos_filter import NA, VETO, KronosFilter, context
+from u2algo.parts.kronos_filter import EARLY, NA, VETO, KronosFilter, context
 from u2algo.recipe import Kronos, diff_recipes, load_recipe, parse_recipe, recipe_hash
 from u2algo.research.splits import KRONOS_SPLITS, recipe_uses_kronos
 from u2algo.timeframes import TF_MS
@@ -150,6 +154,17 @@ def test_filter_without_enough_closed_bars_is_na_and_never_forecasts():
     assert fake.calls == []
 
 
+def test_no_forecast_before_the_kronos_search_split_minus_its_warmup():
+    """Every split drops the trades of a setup armed before then (spec §2.1: Kronos scoring from 2025-09-01, >= 10 days of
+    warm-up), and those bars may be in Kronos' training data: such a setup does not arm and the model is never asked."""
+    b = kronos_filter.FORECAST_FROM_MS
+    assert b == KRONOS_SPLITS["search"][0] - 10 * 86_400_000 == 1755820800000          # 2025-08-22 00:00 UTC
+    fake = Fake(1.01)
+    f = KronosFilter(CFG, _bars(200, start=b - 100 * H), "SOLUSDT", fake)                 # 100 closed bars at b
+    assert f.check(b - 1, 1) == EARLY and f.check(b - 50 * H, -1) == EARLY and fake.calls == []
+    assert f.check(b, 1) is None and len(fake.calls) == 1
+
+
 # ---- the forecast cache --------------------------------------------------------------------------------------------
 
 def test_cache_hit_avoids_a_second_call(tmp_path):
@@ -181,6 +196,53 @@ def test_default_forecaster_is_one_cached_kronos_model_per_process():
     f = default_forecaster()
     assert f is default_forecaster() and isinstance(f, CachedForecaster)
     assert isinstance(f.inner, KronosForecaster) and f.root == Path("data/kronos")
+
+
+@pytest.fixture
+def fake_torch(monkeypatch):
+    """Stand-ins for ``torch`` (thread count only) and the Kronos ``model`` package; ``events`` logs thread changes and
+    model loads in order. The per-process thread share is cleared before and after."""
+    events, state = [], {"threads": 14}
+
+    def set_threads(n):
+        events.append(("threads", n))
+        state["threads"] = n
+
+    class Pretrained:
+        @classmethod
+        def from_pretrained(cls, name):
+            events.append(("load", name))
+            return name
+
+    torch = types.ModuleType("torch")
+    torch.get_num_threads, torch.set_num_threads = (lambda: state["threads"]), set_threads
+    model = types.ModuleType("model")
+    model.Kronos = model.KronosTokenizer = Pretrained
+    model.KronosPredictor = lambda m, t, device, max_context: (m, t, device, max_context)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "model", model)
+    predictor.torch_threads.cache_clear()
+    yield events, state
+    predictor.torch_threads.cache_clear()
+
+
+def test_kronos_shares_the_cpu_between_the_symbol_workers(fake_torch):
+    """Backtests run MAX_WORKERS symbol processes at once; each Kronos model gets an equal share of torch's default
+    thread count, set before the model loads (research machine, 4 processes: 5.9 s per forecast at 14 threads each,
+    3.9 s at 3)."""
+    events, state = fake_torch
+    assert KronosForecaster()._load() == (predictor.MODEL, predictor.TOKENIZER, "cpu", 512)
+    assert events == [("threads", 14 // MAX_WORKERS), ("load", predictor.TOKENIZER), ("load", predictor.MODEL)]
+    assert state["threads"] == 3
+    KronosForecaster()._load()                      # a second model in the process: the share is not divided again
+    assert state["threads"] == 3
+
+
+def test_kronos_keeps_at_least_one_thread(fake_torch):
+    _, state = fake_torch
+    state["threads"] = MAX_WORKERS - 1
+    KronosForecaster()._load()
+    assert state["threads"] == 1
 
 
 # ---- the engine ----------------------------------------------------------------------------------------------------
@@ -235,6 +297,28 @@ def test_engine_uses_the_cache(tmp_path):
     n = len(fake.calls)
     _, _, _, again = _engine(CachedForecaster(fake, tmp_path))
     assert n > 0 and len(fake.calls) == n and again.trades == first.trades and again.funnel == first.funnel
+
+
+@pytest.mark.parametrize("symbol", ["SOLUSDT", "XRPUSDT"])
+@pytest.mark.parametrize("factor", [1.01, 0.99])
+def test_engine_skips_forecasts_before_the_window_and_keeps_the_scored_trades(monkeypatch, symbol, factor):
+    """The fixture lies after 2025-08-22, so a stand-in boundary inside it (2026-04-01) plays FORECAST_FROM_MS and
+    2026-04-11 the search split start: fewer forecasts, none armed before the boundary, and the same trades from the
+    split start on as when every setup is forecast."""
+    b = 1775001600000                                                # 2026-04-01 00:00 UTC
+    start = b + kronos_filter.WARMUP_MS
+    every = Fake(factor)
+    _, _, _, full = _engine(every, symbol)
+    with monkeypatch.context() as m:
+        m.setattr(kronos_filter, "FORECAST_FROM_MS", b)
+        cut_fake = Fake(factor)
+        _, _, _, cut = _engine(cut_fake, symbol)
+    assert cut.funnel[EARLY] > 0 and EARLY not in full.funnel
+    last = [int(c[2].index[-1]) for c in cut_fake.calls]             # 1h context: last bar >= b - 1h <=> armed at >= b
+    assert last and min(last) >= b - H and min(int(c[2].index[-1]) for c in every.calls) < b - H
+    assert len(cut_fake.calls) < len(every.calls)
+    scored = [t for t in full.trades if t.open_t >= start]
+    assert scored and [t for t in cut.trades if t.open_t >= start] == scored
 
 
 # ---- run JSON ------------------------------------------------------------------------------------------------------

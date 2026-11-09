@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from u2algo.__main__ import HOLDOUT_SUFFIX, SYMBOLS, build_parser
+from u2algo.__main__ import HOLDOUT_SUFFIX, KRONOS_HOLD, SYMBOLS, build_parser
 from u2algo.research.splits import KRONOS_SPLITS, SPLITS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,6 +232,20 @@ def test_runbook_kronos_context_ends_before_the_holdout():
     assert not re.search(r"/kronos\s+`?[A-Z]{2,}", text), "no /kronos skill run on the latest bars"
     assert (epoch.index("/kronos") < epoch.index("# runbook: kronos-cutoff") < epoch.index(f"{PY} -m u2algo new-epoch")
             < epoch.index('mode: "seed"'))
+
+
+def test_runbook_holds_kronos_recipes_for_the_operator():
+    """Task 4 review, round 1: `batch` refuses Kronos recipes and its message points at the runbook section that lists
+    the open operator questions (run time, gate windows, validation trades); step 2 drops such recipes."""
+    text = _runbook()
+    path, title = KRONOS_HOLD.split(", ")
+    assert ROOT / path == RUNBOOK and f"## {title.strip(chr(39))} (operator decision pending)" in text
+    section = text[text.index("## Kronos recipes"):text.index("## After iteration 10")]
+    for needle in ("**Run time.**", "**Gate windows.**", "**Validation trades.**", "KRONOS_EARLY", "uses_kronos",
+                   "Operator sign-off pending"):
+        assert needle in section, needle
+    step2 = text[text.index("### 2. Validate"):text.index("### 3. Batch")]
+    assert "filters.kronos" in step2 and "Kronos recipes wait for the operator" in step2
 
 
 def test_runbook_resume_reruns_dead_agents_and_a_wrong_gate_table_needs_a_fresh_judge_run():

@@ -279,6 +279,27 @@ def test_batch_refuses_invalid_recipes_before_running_anything(batch_env, capsys
     assert not (root / "research").exists()
 
 
+def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monkeypatch, capsys):
+    """A Kronos run would take hours (spec §2.3 budget: 10 min per recipe × TF) and put trades of the validation window
+    in research/runs/ (KRONOS_SPLITS search lies inside SPLITS validation, spec §2.1): refused, nothing runs."""
+    root = batch_env
+    raw = yaml.safe_load((ROOT / "recipes" / "sweep_1h.yaml").read_text(encoding="utf-8"))
+    raw.update(name="e1-i1-s1-structure-1", meta={"hypothesis": "H-x", "base": "sweep_1h", "agent": "s1-structure"})
+    raw["filters"]["kronos"] = {"tf": "1h", "lookback": 64, "pred_len": 4, "min_move_pct": 0.5, "sample_count": 1,
+                                "seed": 7}
+    gen = root / "recipes" / "gen" / "e1-i1-s1-structure-1.yaml"
+    gen.parent.mkdir(parents=True)
+    gen.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(M, "_run_symbols", lambda *a: pytest.fail("a run started"))
+    with pytest.raises(SystemExit) as e:
+        M.main(["batch", "--recipes", f"{ROOT / 'recipes' / 'sweep_1h.yaml'},{gen}", "--tfs", "15m"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2
+    assert f"{gen}: filters.kronos: Kronos recipes wait for the operator (docs/research/RUNBOOK.md" in err
+    assert "sweep_1h.yaml" not in err                                  # the other recipe is fine
+    assert not (root / "research").exists()
+
+
 def test_batch_records_failed_runs_and_exits_1(batch_env, monkeypatch, capsys):
     root = batch_env
     monkeypatch.setattr(M, "SYMBOLS", ("SOLUSDT", "NOPEUSDT"))

@@ -8,10 +8,11 @@ the structure stage and arm limits; (4) the open position (one at a time) steps,
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG → SL_INVALID → NO_PULLBACK → CAP (structure ``choch`` only, as Pine f_sweepArm) →
-RR_LT_MIN / NO_TARGET → KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would
-otherwise arm) → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and has no cap. For the pin recipes the
-two checks cannot both fail (the stop lies beyond the untaken extreme, the close inside it), and on the legacy 10-coin
-cache the pin candidate list is empty whenever a setup arms, so max_pending never binds (Task 3 report).
+RR_LT_MIN / NO_TARGET → KRONOS_EARLY / KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups
+that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK before SL_INVALID and
+has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken extreme, the close
+inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so max_pending never
+binds (Task 3 report).
 """
 from __future__ import annotations
 

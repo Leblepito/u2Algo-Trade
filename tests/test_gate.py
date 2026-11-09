@@ -119,6 +119,17 @@ def test_runs_must_be_gate_runs_on_the_same_tf():
     assert not ok and _has(reasons, "entry_tf")
 
 
+def test_kronos_and_other_runs_are_never_compared():
+    """A Kronos run is scored on KRONOS_SPLITS (search 2025-09 → 2026-01, validation 2026-01 → 2026-05), any other run on
+    SPLITS (2023-01 → 2025-07, 2025-07 → 2026-05): their search and validation numbers cover different windows."""
+    for ch_kronos in (True, False):
+        ok, reasons = decide(_run(0.30, 40, uses_kronos=ch_kronos), _run(0.10, 40, val_net=0.1,
+                                                                           uses_kronos=not ch_kronos), "OK")
+        assert not ok and reasons == [f"champion uses_kronos {not ch_kronos!r} != challenger {ch_kronos!r}"]
+    ok, reasons = decide(_run(0.30, 40, uses_kronos=True), _run(0.10, 40, val_net=0.1, uses_kronos=True), "OK")
+    assert ok and _has(reasons, "champion uses_kronos True == challenger True")
+
+
 def test_all_criteria_met_promotes():
     ok, reasons = decide(_run(0.30, 40, val_net=0.2), _run(0.10, 40, val_net=0.1), "OK")
     assert ok and len(reasons) >= 5
