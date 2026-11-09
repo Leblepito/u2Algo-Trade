@@ -1,0 +1,39 @@
+{
+ "entry_tf": "15m",
+ "funnel": {
+  "ARMED": 6,
+  "COUNTER_BIAS": 18,
+  "FILLED": 2,
+  "MISSED": 4,
+  "NO_ZONE": 2,
+  "RR_LT_MIN": 4,
+  "SEEN": 30,
+  "SKIPPED": 0
+ },
+ "recipe": "wick_4h",
+ "symbol": "SOLUSDT",
+ "trades": [
+  {
+   "close_i_t": 1777302900000,
+   "dir": -1,
+   "entry": 85.48,
+   "open_t": 1777300200000,
+   "r": 3.537038987480261,
+   "sl": 85.85177989969989,
+   "tp1": 84.28,
+   "tp2": 84.05,
+   "why": "TP2"
+  },
+  {
+   "close_i_t": 1778771700000,
+   "dir": -1,
+   "entry": 91.83,
+   "open_t": 1778769900000,
+   "r": -1.0,
+   "sl": 92.44433125862899,
+   "tp1": 90.28,
+   "tp2": 90.06,
+   "why": "SL"
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+{
+ "entry_tf": "5m",
+ "funnel": {
+  "ARMED": 1,
+  "CHOCH_TIMEOUT": 2,
+  "DISP_TAKEN": 29,
+  "FILLED": 1,
+  "NO_15M_FVG": 48,
+  "NO_FVG": 27,
+  "NO_SWEEP": 991,
+  "NO_TARGET": 4,
+  "PINS": 1117,
+  "REPLACED": 0,
+  "RR_LT_MIN": 5,
+  "SEEN": 126,
+  "SKIPPED": 0,
+  "TAKEN": 10
+ },
+ "recipe": "pin_fvg_touch",
+ "symbol": "SOLUSDT",
+ "trades": [
+  {
+   "close_i_t": 1773688200000,
+   "dir": -1,
+   "entry": 94.52,
+   "open_t": 1773684300000,
+   "r": -1.0,
+   "sl": 95.27016,
+   "tp1": 91.49,
+   "tp2": 90.72,
+   "why": "SL"
+  }
+ ]
+}

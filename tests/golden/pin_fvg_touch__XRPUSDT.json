@@ -1,0 +1,45 @@
+{
+ "entry_tf": "5m",
+ "funnel": {
+  "ARMED": 2,
+  "CHOCH_TIMEOUT": 2,
+  "DISP_TAKEN": 27,
+  "FILLED": 2,
+  "NO_15M_FVG": 45,
+  "NO_FVG": 24,
+  "NO_SWEEP": 969,
+  "NO_TARGET": 3,
+  "PINS": 1086,
+  "REPLACED": 0,
+  "RR_LT_MIN": 9,
+  "SEEN": 117,
+  "SKIPPED": 0,
+  "TAKEN": 5
+ },
+ "recipe": "pin_fvg_touch",
+ "symbol": "XRPUSDT",
+ "trades": [
+  {
+   "close_i_t": 1774633500000,
+   "dir": 1,
+   "entry": 1.3361,
+   "open_t": 1774618200000,
+   "r": -1.0,
+   "sl": 1.3227491999999998,
+   "tp1": 1.3607,
+   "tp2": 1.3608,
+   "why": "SL"
+  },
+  {
+   "close_i_t": 1782762000000,
+   "dir": 1,
+   "entry": 1.0428,
+   "open_t": 1782708000000,
+   "r": 2.0534410806188,
+   "sl": 1.0292374000000002,
+   "tp1": 1.0683,
+   "tp2": 1.073,
+   "why": "TP2"
+  }
+ ]
+}

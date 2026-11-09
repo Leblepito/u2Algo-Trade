@@ -21,6 +21,10 @@ python -m venv .venv
   months are cached; the current month is re-fetched on every call.
 - `u2algo/data/legacy_csv.py` — reader for the legacy efloud-bot CSV kline cache (parity checks only).
 - `u2algo/smc/` — LuxAlgo Smart Money Concepts port (CC BY-NC-SA 4.0, non-commercial; see `NOTICE`).
+- `u2algo/legacy/` — the efloud-bot evaluators (`ict_sweep_eval`, `ict_pin_fvg_eval`) vendored with only their imports
+  changed; the reference the recipe engine must reproduce trade-by-trade.
+- `scripts/make_golden.py` — freezes the legacy evaluators into `tests/golden/*.json` on the SOLUSDT / XRPUSDT slices
+  in `tests/data/*.parquet` (`python scripts/make_golden.py --cache C:/tmp/ict_cache`).
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
   Used by the Kronos filter part (Plan B).
 

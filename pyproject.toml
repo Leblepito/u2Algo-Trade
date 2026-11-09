@@ -24,5 +24,6 @@ include = ["u2algo*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["slow: needs network or full data"]
 addopts = "-m 'not slow'"
