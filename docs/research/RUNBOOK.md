@@ -21,7 +21,10 @@ it). Spec: `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md` §2.4–§
   stops at the holdout start too.
 - Workflow calls: `Workflow({scriptPath: "<script>", args: {...}})`, where `args` are JSON values (the champions object,
   not a string). A failed or interrupted run is resumed with the same `scriptPath` and `args` plus
-  `resumeFromRunId: "<runId>"`; finished agents replay from the cache.
+  `resumeFromRunId: "<runId>"`. An agent that returned a value replays as it was, from the run's journal. An agent
+  that returned nothing (it died or was skipped) is journaled as `failed`, not as a result, so on resume it runs
+  again, and so does every agent call after it (each call's cache key chains on the one before; checked in the
+  Claude Code 2.1.319 runtime). A wrong answer is a value, so a resume cannot fix it: step 4 says what to do then.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Stage paths explicitly.
 
 ## One iteration
@@ -57,7 +60,7 @@ merges (spec §2.4: the merge is backtested too). `dropped` lists what was left 
 
 If the workflow throws in Build (a part-engineer returned nothing), inspect `git status` / `git log -3` first; when a
 part-engineer left uncommitted code, bring the working tree back to the last commit for its files only (ask the
-operator if unsure), then resume.
+operator if unsure), then resume. The dead part-engineer runs again; the ones before it replay and build nothing twice.
 
 ### 2. Validate
 
@@ -93,10 +96,22 @@ Workflow({scriptPath: ".claude/workflows/research-judge.js",
 
 Phases: Gate (`backtest-analyst` runs `python -m u2algo gate` per batch run, auditor at its default) → Compare (one
 `comparator` per TF; merged recipe `recipes/gen/e<E>-i<I>-comparator-<k>.yaml`, k = 1 / 2 / 3 for 3m / 5m / 15m) and
-Audit (one `overfit-auditor` per run that passes the numeric gate) concurrently → Rationale (`orchestrator`). In
-iteration 1 the comparators also compare with the four ported recipes' epoch-0 runs (from the ledger). Write
-the result as `research/iterations/e<E>-i<I>/judge.json`. When `unaudited` is not empty, resume the workflow until it
-is: `finish-iteration` refuses a run that passes the numeric gate without a verdict.
+Audit (one `overfit-auditor` per run that passes the numeric gate) concurrently → Rationale (`orchestrator`). Each
+comparator's reference is its TF champion. In iteration 1 the four ported recipes' epoch-0 runs (from the ledger) are
+extra anchors, and the reference stays the TF champion. Write the result as
+`research/iterations/e<E>-i<I>/judge.json`. When `unaudited` is not empty, resume the workflow until it is: a dead
+auditor runs again on resume, and `finish-iteration` refuses a run that passes the numeric gate without a verdict.
+Resume the same way when the workflow throws because the gate table or the rationale came back empty.
+
+A wrong gate table needs a fresh run instead. Suppose step 6 refuses with `not in the batch` or `pass the numeric gate
+but have no overfit-auditor verdict` while `unaudited` is empty. Then the backtest-analyst mis-copied a run's `path` or
+`promote`. That table is a value, so a resume replays it. Recover like this:
+
+1. Delete the merged recipes the first run's comparators wrote: `rm -f recipes/gen/e<E>-i<I>-comparator-*.yaml`.
+   They are not committed yet, and a merge the new run does not make must not reach the step-7 commit or the next
+   iteration's bases.
+2. Call the workflow again with the same `args`, without `resumeFromRunId`. Every agent runs again.
+3. Replace `judge.json` with the new result, then redo steps 5 and 6.
 
 ### 5. VERDICTS.json and RATIONALE.md
 
@@ -115,6 +130,8 @@ The controller never edits a verdict or the rationale.
 It gates every run against the champion of its TF (spec §2.5), appends `research/ledger/iterations.jsonl`, updates
 `research/champions.json`, writes `docs/reports/research/e<E>-i<I>.md` and advances `research/state.json`, then prints
 the champion table (`new` / `kept`). Exit 2 writes nothing: read the message, fix the input (never the gate) and rerun.
+For the two verdict refusals named in step 4, that fix is the fresh judge run described there; the controller never
+edits `VERDICTS.json` itself.
 
 ### 7. Commit
 

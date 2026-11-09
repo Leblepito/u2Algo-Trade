@@ -406,6 +406,25 @@ def test_judge_iteration_1_compares_with_the_ported_runs(tmp_path):
     assert "epoch-0" in call(out, "comparator 5m")["prompt"]
 
 
+def test_judge_comparator_reference_is_the_tf_champion(tmp_path):
+    """Review fix (Task 3, round 2): the prompt and the comparator's Role give the reference one meaning — the TF
+    champion (the run the gate compares with); the epoch-0 ported runs are anchors in iteration 1, never the reference;
+    only a TF without a champion falls back to the best epoch-0 ported run."""
+    r = judge_responses()
+    r["comparator 5m"]["merged"] = None
+    out = dry_run(JUDGE, {**JUDGE_ARGS, "iteration": 1, "champions": {**CH, "15m": None}}, r, tmp_path)
+    assert out["error"] is None
+    c5 = re.sub(r"\s+", " ", call(out, "comparator 5m")["prompt"])
+    assert f"The reference is the 5m champion: recipe {CH['5m']['recipe']}, run {CH['5m']['run']}" in c5
+    assert "reference_is_champion true" in c5 and "per your Role" not in c5
+    assert "anchors, never the reference" in c5 and "docs/reports/baseline-runs/" in c5
+    c15 = re.sub(r"\s+", " ", call(out, "comparator 15m")["prompt"])
+    assert "No 15m champion" in c15 and "reference_is_champion false" in c15 and "epoch-0" in c15
+    c5_later = re.sub(r"\s+", " ", call(dry_run(JUDGE, JUDGE_ARGS, judge_responses(), tmp_path),
+                                        "comparator 5m")["prompt"])
+    assert f"The reference is the 5m champion: recipe {CH['5m']['recipe']}" in c5_later and "anchors" not in c5_later
+
+
 def test_judge_missing_auditor_leaves_the_run_unaudited(tmp_path):
     r = judge_responses()
     r[f"overfit-auditor {C['path']}"] = None

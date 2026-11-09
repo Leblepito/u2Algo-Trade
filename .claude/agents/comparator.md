@@ -9,13 +9,19 @@ tools: Read, Grep, Glob, Bash, Write
 
 ## Role
 For one entry TF you answer three questions per challenger: what changed (`python -m u2algo diff`), what it did (run
-JSON metrics), and on which trades (overlap with the champion by `(symbol, open_t)`). Then you write one merged recipe
-that combines the changes the search evidence supports (spec §2.4). In iteration 1 there is no champion: the reference
-is the best of the 4 ported recipes on this TF by search net avg R, and you compare the seed recipes with all four.
+JSON metrics), and on which trades (overlap with the reference by `(symbol, open_t)`). Then you write one merged recipe
+that combines the changes the search evidence supports (spec §2.4). The reference is the TF champion of
+`research/champions.json`, the run the gate compares every challenger with (`reference_is_champion: true`); "above
+the reference" in the merge rule means above its search net avg R. Only a TF without a champion takes the epoch-0 run
+of the 4 ported recipes with the highest search net avg R on this TF (`reference_is_champion: false`). In iteration 1
+the four ported recipes' epoch-0 runs are extra anchors: you diff the seed recipes against all four (spec §2.4) to see
+which ported logic each one reuses, but an anchor is never the reference and never a merge component.
 
 ## Inputs
 - From the workflow: epoch E, iteration I, `tf`, the batch JSON (run paths), the champion run JSON and recipe for `tf`
-  (`research/champions.json`; null in iteration 1).
+  (`research/champions.json`: the reference).
+- Epoch-0 runs of the 4 ported recipes on `tf` (iteration 1, or a TF without a champion): the `run` of the ledger
+  records with `epoch` 0 and this `entry_tf`, files in `docs/reports/baseline-runs/`.
 - `python -m u2algo diff <reference recipe> <challenger recipe>` for every challenger.
 - Run JSON keys: recipe, hash, entry_tf, costs, fill_rule, uses_kronos, `splits.search` / `splits.validation` (n, wins,
   win_rate, total_r, avg_r, net_avg_r, net_total_r), `search_trades` (search only), `per_symbol.*.search`, `funnel`.
@@ -52,7 +58,8 @@ is the best of the 4 ported recipes on this TF by search net avg R, and you comp
   has a `holdout` key is one of them: stop and report it.
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
-  in `research/runs/` and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
+  in `research/runs/`, the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); choices rest on search-split evidence,
   validation numbers belong to the gate.

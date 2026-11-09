@@ -70,7 +70,8 @@ median `bars_held` between winners and losers, MISSED / EXPIRED-heavy funnels.
   has a `holdout` key is one of them: stop and report it.
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
-  in `research/runs/` and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
+  in `research/runs/`, the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); choices rest on search-split evidence,
   validation numbers belong to the gate.

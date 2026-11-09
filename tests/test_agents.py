@@ -1,5 +1,6 @@
 """Roster test for the research agent team (``.claude/agents/*.md``, Plan B Task 1): exact names, pinned models,
 tools, the four body sections, and the contract details the research workflows rely on."""
+import json
 import re
 from pathlib import Path
 
@@ -115,21 +116,66 @@ def test_shared_rules(agents):
 def test_no_holdout_number_reaches_an_agent(agents):
     """Holdout results stay with the controller: the rules ban holdout keys and holdout-opening files, list what an agent
     may read, and no Inputs line points at a run-JSON key or report that could carry holdout numbers."""
-    allowed = ("search_trades", "`splits.search`", "`splits.validation`", "`per_symbol.*.search`",
-               "`research/ledger/iterations.jsonl`", "`research/champions.json`", "`research/runs/`", "recipes",
-               "`docs/reports/research/e{E}-i{I}.md`", "`docs/reference/*.md`")
     for name, (_, body) in agents.items():
         rules = _section(body, "## Rules")
         for needle in ("`splits.holdout`", "`per_symbol.*.holdout`", "holdout opening", "`research/holdout/`"):
             assert needle in rules, f"{name}: rules lack {needle!r}"
-        allow = next((b for b in rules.split("\n- ") if b.lstrip("- ").startswith("Read only")), "")
+        allow = _read_only_bullet(rules)
         assert allow, f"{name}: rules lack the 'Read only' allowlist"
-        for needle in allowed:
+        for needle in ALLOWED:
             assert needle in allow, f"{name}: allowlist lacks {needle!r}"
         assert "holdout" not in allow.replace("`per_symbol.*.validation`", ""), f"{name}: allowlist names a holdout"
         assert not re.search(r"per_symbol(?!\.\*\.(search|validation|holdout)\b)", body), f"{name}: bare per_symbol"
-        for ref in re.findall(r"docs/reports/[^`\s,;)]*", body):        # iteration reports only, never a glob
-            assert re.fullmatch(r"docs/reports/research/e\{E\}-i\{I(-1)?\}\.md", ref), f"{name}: reads {ref}"
+        for ref in re.findall(r"docs/reports/[^`\s,;)]*", body):        # iteration reports + epoch-0 runs, no glob
+            assert re.fullmatch(r"docs/reports/research/e\{E\}-i\{I(-1)?\}\.md|docs/reports/baseline-runs/", ref), \
+                f"{name}: reads {ref}"
+
+
+ALLOWED = ("search_trades", "`splits.search`", "`splits.validation`", "`per_symbol.*.search`",
+           "`research/ledger/iterations.jsonl`", "`research/champions.json`", "`research/runs/`", "recipes",
+           "`docs/reports/research/e{E}-i{I}.md`", "`docs/reference/*.md`", "`docs/reports/baseline-runs/`")
+
+
+def _read_only_bullet(rules):
+    return next((b for b in rules.split("\n- ") if b.lstrip("- ").startswith("Read only")), "")
+
+
+def test_roster_doc_shares_the_agents_read_only_list():
+    """``docs/agents.md`` states the shared rules every agent file carries: same allowlist."""
+    text = ROSTER.read_text(encoding="utf-8")
+    shared = text[text.index("## Rules shared by every agent"):]
+    shared = shared[:shared.index("\n## ", 1)]
+    allow = _read_only_bullet(shared)
+    for needle in ALLOWED:
+        assert needle in allow, f"docs/agents.md: shared allowlist lacks {needle!r}"
+
+
+def test_epoch0_runs_the_agents_read_hold_no_holdout():
+    """Review fix (Task 3, round 2): the champion runs of ``research/champions.json`` and the four ported recipes'
+    epoch-0 runs live in ``docs/reports/baseline-runs/``, which the shared allowlist names; none may carry a holdout."""
+    runs = sorted((ROOT / "docs" / "reports" / "baseline-runs").glob("*.json"))
+    assert len(runs) == 12
+    for p in runs:
+        run = json.loads(p.read_text(encoding="utf-8"))
+        assert set(run["splits"]) == {"search", "validation"}, p.name
+        assert all(set(s) <= {"search", "validation"} for s in run["per_symbol"].values()), p.name
+    champions = json.loads((ROOT / "research" / "champions.json").read_text(encoding="utf-8"))
+    for c in champions.values():
+        if c is not None:
+            assert c["run"].startswith(("docs/reports/baseline-runs/", "research/runs/")), c["run"]
+
+
+def test_comparator_reference_is_the_tf_champion(agents):
+    """Review fix (Task 3, round 2): one meaning for the merge rule's "reference" — the TF champion the gate compares
+    with; the four ported recipes' epoch-0 runs are extra anchors in iteration 1, never the reference."""
+    body = agents["comparator"][1]
+    role, inputs = _section(body, "## Role"), _section(body, "## Inputs")
+    text = re.sub(r"\s+", " ", role + inputs)
+    assert "The reference is the TF champion" in text
+    assert "`research/champions.json`" in text and "anchors" in text and "never the reference" in text
+    assert "`docs/reports/baseline-runs/`" in text
+    for old in ("there is no champion", "null in iteration 1", "best of the 4 ported recipes"):   # old iteration-1 rule
+        assert old not in text, old
 
 
 def test_cli_references_are_known_commands(agents):

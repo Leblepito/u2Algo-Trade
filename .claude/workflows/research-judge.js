@@ -154,11 +154,13 @@ function comparePrompt(tf) {
     '',
     `Compare the ${tf} runs of batch ${BATCH} (the challengers):`,
     runs.filter(r => r.tf === tf).map(r => `- ${r.recipe} -> ${r.path}`).join('\n'),
-    `Champion of ${tf}: ${c ? `recipe ${c.recipe}, run ${c.run}` : 'none'}. The reference is the champion when there is ` +
-      'one (reference_is_champion true), else per your Role.',
+    c ? `The reference is the ${tf} champion: recipe ${c.recipe}, run ${c.run} (reference_is_champion true; your Role).`
+      : `No ${tf} champion: the reference is the epoch-0 run of the 4 ported recipes with the highest search net avg R ` +
+        `on ${tf} (reference_is_champion false; your Role).`,
     I === 1
-      ? `Iteration 1: also compare the challengers with the four ported recipes on ${tf}, whose runs are the \`run\` ` +
-        `paths of the epoch-0 records with entry_tf ${tf} in research/ledger/iterations.jsonl (read those run files).`
+      ? `Iteration 1: the four ported recipes' epoch-0 runs on ${tf} are extra anchors, never the reference: the ` +
+        `\`run\` paths of the epoch-0 records with entry_tf ${tf} in research/ledger/iterations.jsonl (files in ` +
+        'docs/reports/baseline-runs/).'
       : '',
     `A merged recipe, if any, is written exactly to ${mergedPath(tf)} (name = file stem) with meta.hypothesis ` +
       `H-e${E}-i${I}-merge-${tf}; it is backtested in the next iteration.`,

@@ -234,6 +234,28 @@ def test_runbook_kronos_context_ends_before_the_holdout():
             < epoch.index('mode: "seed"'))
 
 
+def test_runbook_resume_reruns_dead_agents_and_a_wrong_gate_table_needs_a_fresh_judge_run():
+    """Review finding 2 (Task 3, round 2). The Workflow runtime journals a null agent() result as ``failed``, never as a
+    cached ``result``, so a resume re-runs a dead agent (and every agent call after it). A wrong but non-null answer —
+    the backtest-analyst's gate table with a mis-copied ``promote`` / ``path`` — replays from the cache instead, so the
+    runbook needs a fresh (non-resumed) judge run for it, named by finish-iteration's refusal messages."""
+    text = re.sub(r"\s+", " ", _runbook())
+    conventions = text[text.index("## Conventions"):text.index("## One iteration")]
+    for needle in ("journaled as `failed`", "runs again", "every agent call after it", "replays as it was"):
+        assert needle in conventions, needle
+    step4 = text[text.index("### 4. Judge"):text.index("### 5.")]
+    step6 = text[text.index("### 6. Finish"):text.index("### 7. Commit")]
+    source = (ROOT / "u2algo" / "research" / "iterate.py").read_text(encoding="utf-8")
+    for message in ("not in the batch", "pass the numeric gate but have no overfit-auditor verdict"):
+        assert message in source, f"iterate.py no longer refuses with {message!r}"
+        assert f"`{message}`" in step4, message
+    assert "without `resumeFromRunId`" in step4 and "`unaudited` is empty" in step4
+    assert "recipes/gen/e<E>-i<I>-comparator-*.yaml" in step4                # stale merges of the first run go first
+    assert step4.index("recipes/gen/e<E>-i<I>-comparator-*.yaml") < step4.index("without `resumeFromRunId`")
+    assert "step 4" in step6
+    assert "the reference stays the TF champion" in step4                     # finding 1: same meaning as comparator.md
+
+
 def _snippet(marker: str) -> str:
     for code in re.findall(rf"{re.escape(PY)} - [^\n]*<<'EOF'\n(.*?)\nEOF", _runbook(), flags=re.S):
         if code.splitlines()[0] == f"# runbook: {marker}":
