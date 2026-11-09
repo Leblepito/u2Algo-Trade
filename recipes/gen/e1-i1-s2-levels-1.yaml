@@ -1,0 +1,44 @@
+# S2 Tier-3 liquidity magnets as TP1 candidates on the entry chart (challenger of wick_4h).
+# Only change: tp.pool gains HTF_LIQ (unswept 4h trigger swing), LIQ (unswept 50-bar entry-chart swing) and EQ (equal
+# highs / lows). first_meeting_rr keeps the 1.5 R:R floor, so TP1 = nearest magnet >= 1.5R instead of the nearest
+# OB/BB/FVG >= 1.5R (champion TP1 R:R median 4.401 / 3.025 / 2.384 on 3m / 5m / 15m search trades).
+# Keys expected to move: reached_1r_then_lost loss_share (0.3871 / 0.3448 / 0.3333) down, funnel RR_LT_MIN
+# (226 / 324 / 392) down, TP1 / BE / TP2 exit counts up; NO_TARGET not emitted by first_meeting_rr.
+name: e1-i1-s2-levels-1
+meta:
+  hypothesis: H-e1-i1-seed-3
+  base: wick_4h
+  agent: s2-levels
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]   # + Tier-3 liquidity magnets
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

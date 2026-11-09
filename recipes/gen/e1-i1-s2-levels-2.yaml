@@ -1,0 +1,47 @@
+# S2 Tier-3 liquidity magnets as TP1 candidates read from the 1h chart (challenger of wick_4h).
+# Changes: tp.pool gains HTF_LIQ (unswept 4h trigger swing), LIQ (unswept 50-bar 1h swing) and EQ (1h equal highs /
+# lows), and tp.source_tf = 1h so the whole pool (incl. OB/BB/FVG) comes from the last closed 1h bar. first_meeting_rr
+# keeps the 1.5 R:R floor: TP1 = nearest 1h structural magnet >= 1.5R, TP2 = next 1h level beyond it, so the runner
+# keeps a structural distance (TP2 exits avg_r 4.0933 / 2.6654 / 2.7782 on the champion) instead of the next
+# entry-chart level.
+# Keys expected to move: reached_1r_then_lost loss_share (0.3871 / 0.3448 / 0.3333) down, TP1 / TP2 exit counts up
+# (3 / 5 / 7 and 8 / 17 / 34); funnel RR_LT_MIN (226 / 324 / 392) is the open question on 3m/5m tight stops (1h
+# levels sit further in R); NO_TARGET not emitted by first_meeting_rr.
+name: e1-i1-s2-levels-2
+meta:
+  hypothesis: H-e1-i1-seed-3
+  base: wick_4h
+  agent: s2-levels
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]   # + Tier-3 liquidity magnets
+  source_tf: 1h                           # magnets from the 1h chart
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

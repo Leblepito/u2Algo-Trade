@@ -1,0 +1,53 @@
+# e1-i1 seed, H-e1-i1-seed-2 (target side): a sweep + reclaim reversal draws on the OPPOSITE liquidity (C2 'Target
+# Projection': Liquidity - external for the reversal leg; efloud_reference_videos_analysis §4.2: SSL swept -> BSL is
+# the long target, and vice versa), not on the nearest opposite order block.
+# Base pin_fvg_touch: 1h pin -> 15m sweep inside it -> 15m FVG displacement -> entry-TF CHoCH -> limit at the near
+# edge of the pre-CHoCH FVG; TP1 = nearest opposite 15m OB / BB (nearest_strict, R:R must be > 1.8).
+# Change (one field): tp.pool [OB, BB] -> [HTF_LIQ, LIQ, EQ] = unswept opposite 1h swing (pin TF), unswept 50-bar
+# 15m swing pivots and 15m equal highs / lows. tp.pick / tp.min_rr / tp.source_tf unchanged (s2-levels owns them);
+# entry and sl unchanged, so the cost per trade in R is unchanged (search median 0.0891 / 0.0728 / 0.0572 R at
+# 3m / 5m / 15m, from research/runs/pin_fvg_touch__4576b9ac17f4__*.json search_trades).
+# MISSED = the resting limit cancelled because TP1 traded first, so a TP1 that is not the first opposite zone in the
+# way is reached later and the pullback has more time to come to the FVG.
+# Funnel keys this should move (base funnel, run JSON): RR_LT_MIN down (base 1290 / 942 / 311 vs ARMED 311 / 214 / 57),
+# MISSED down as a share of ARMED (base 120 / 72 / 24), FILLED up (base 185 / 139 / 31; 15m search n 21 < 30);
+# NO_TARGET (base 176 / 140 / 39) may rise where no unswept opposite liquidity is left in the pool window.
+# Not expressible (would have been part requests; none filed this iteration): external-liquidity tags (previous
+# day / week high-low, session high-low) beyond swing / EQ tags; FVG 50 % / 100 % fill as a target.
+name: e1-i1-c2-fvg-ob-2
+meta:
+  hypothesis: H-e1-i1-seed-2
+  base: pin_fvg_touch
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]   # was [OB, BB]: target the opposite liquidity (BSL for longs, SSL for shorts)
+  source_tf: 15m
+  min_rr: 1.8
+filters: {}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

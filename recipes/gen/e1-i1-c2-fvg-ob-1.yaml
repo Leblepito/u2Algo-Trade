@@ -1,0 +1,54 @@
+# e1-i1 seed, H-e1-i1-seed-2 (zone side): sweep + reclaim entry resting in the displacement FVG the reclaim leg leaves
+# (C2 'Sweep Detection Algorithm' steps 1-2 + 5 / 'Target Projection' FVG) instead of the CHoCH order block.
+# Base sweep_1h: htf_sweep 1h (wick beyond an unswept 1h swing, close back inside) -> entry-TF CHoCH -> limit at the
+# CHoCH's own OB, which LuxAlgo places on the extreme candle of the broken leg (u2algo/smc/luxalgo.py _store_ob: argmin
+# parsed low for a bullish OB), i.e. at the bottom of the reclaim leg: price must retrace the whole leg to fill.
+# Change (one field): entry.zone choch_ob -> pre_choch_fvg = the latest same-direction FVG detected between the sweep
+# bar and the CHoCH break, i.e. inside the reclaim leg, above (long) the leg extreme. price stays touch (near edge).
+# sl untouched: min_ext_zone still resolves to the sweep extreme when the FVG sits inside the leg, so the stop is the
+# same structural level and the risk is larger -> fills cost fewer R (search median cost 0.1063 / 0.0892 / 0.0634 R
+# at 3m / 5m / 15m on sweep_1h, from research/runs/sweep_1h__3232a3fd1675__*.json search_trades).
+# Funnel keys this should move (base funnel, run JSON): MISSED down as a share of ARMED (base MISSED 1525 / 1315 / 899
+# of ARMED 3648 / 3175 / 2017), FILLED up as a share of ARMED (base 2118 / 1847 / 1088); NO_OB (base 37 / 7 / 0)
+# is replaced by NO_FVG, which will rise (no displacement FVG between sweep and CHoCH).
+# Not expressible (would have been part requests; none filed this iteration): volume spike > 2x average on the sweep
+# candle (C2 step 3); limit at 50 % of the reclaim / confirmation candle (efloud_reference_videos_analysis §4.2 step 5);
+# displacement filter on the zone (body > 60 % of range).
+name: e1-i1-c2-fvg-ob-1
+meta:
+  hypothesis: H-e1-i1-seed-2
+  base: sweep_1h
+  agent: c2-fvg-ob
+trigger:
+  kind: htf_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 12
+entry:
+  zone: pre_choch_fvg    # was choch_ob: rest the limit in the reclaim leg's displacement FVG, not at the leg extreme
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 0.10
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
