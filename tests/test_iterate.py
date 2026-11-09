@@ -279,10 +279,8 @@ def test_batch_refuses_invalid_recipes_before_running_anything(batch_env, capsys
     assert not (root / "research").exists()
 
 
-def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monkeypatch, capsys):
-    """A Kronos run would take hours (spec §2.3 budget: 10 min per recipe × TF) and put trades of the validation window
-    in research/runs/ (KRONOS_SPLITS search lies inside SPLITS validation, spec §2.1): refused, nothing runs."""
-    root = batch_env
+def _kronos_recipe(root):
+    """``sweep_1h`` with a Kronos filter, as a generated recipe under ``root``."""
     raw = yaml.safe_load((ROOT / "recipes" / "sweep_1h.yaml").read_text(encoding="utf-8"))
     raw.update(name="e1-i1-s1-structure-1", meta={"hypothesis": "H-x", "base": "sweep_1h", "agent": "s1-structure"})
     raw["filters"]["kronos"] = {"tf": "1h", "lookback": 64, "pred_len": 4, "min_move_pct": 0.5, "sample_count": 1,
@@ -290,6 +288,14 @@ def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monk
     gen = root / "recipes" / "gen" / "e1-i1-s1-structure-1.yaml"
     gen.parent.mkdir(parents=True)
     gen.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return gen
+
+
+def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monkeypatch, capsys):
+    """A Kronos run would take hours (spec §2.3 budget: 10 min per recipe × TF) and put trades of the validation window
+    in research/runs/ (KRONOS_SPLITS search lies inside SPLITS validation, spec §2.1): refused, nothing runs."""
+    root = batch_env
+    gen = _kronos_recipe(root)
     monkeypatch.setattr(M, "_run_symbols", lambda *a: pytest.fail("a run started"))
     with pytest.raises(SystemExit) as e:
         M.main(["batch", "--recipes", f"{ROOT / 'recipes' / 'sweep_1h.yaml'},{gen}", "--tfs", "15m"])
@@ -298,6 +304,29 @@ def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monk
     assert f"{gen}: filters.kronos: Kronos recipes wait for the operator (docs/research/RUNBOOK.md" in err
     assert "sweep_1h.yaml" not in err                                  # the other recipe is fine
     assert not (root / "research").exists()
+
+
+def test_backtest_refuses_kronos_runs_into_research_runs_until_the_operator_decides(tmp_path, monkeypatch, capsys):
+    """Task 4 review, round 2: `backtest` writes to research/runs/ by default, which every agent reads, and the
+    backtest-analyst runs one-off backtests: the batch hold applies there too, for the default and any explicit --out
+    under research/runs/, masked or opened. An operator timing run with --out outside research/runs/ still runs."""
+    monkeypatch.chdir(tmp_path)
+    gen = _kronos_recipe(tmp_path)
+    monkeypatch.setattr(M, "_run_symbols", lambda *a: pytest.fail("a run started"))
+    base = ["backtest", "--recipe", str(gen), "--tf", "15m", "--symbols", "SOLUSDT"]
+    nested = tmp_path / "research" / "runs" / "sub" / "x.json"
+    for extra in ([], ["--out", "research/runs/x.json"], ["--out", str(nested)],
+                  ["--out", "research/other/../runs/x.json"], ["--open-holdout", "--reason", "timing"]):
+        with pytest.raises(SystemExit) as e:
+            M.main(base + extra)
+        err = capsys.readouterr().err
+        assert e.value.code == 2, extra
+        assert f"{gen}: filters.kronos: Kronos recipes wait for the operator ({M.KRONOS_HOLD})" in err, extra
+    assert not (tmp_path / "research").exists()                        # no run, no holdout ledger entry
+    calls = []
+    monkeypatch.setattr(M, "_run_symbols", lambda *a: (calls.append(a), (None, ["SOLUSDT"]))[1])
+    assert M.main(base + ["--out", str(tmp_path / "timing" / "k.json")]) == 1      # reached the (stubbed, failed) workers
+    assert len(calls) == 1 and not (tmp_path / "research").exists()
 
 
 def test_batch_records_failed_runs_and_exits_1(batch_env, monkeypatch, capsys):

@@ -6,7 +6,8 @@
   ``research/runs/<recipe>__<hash>__<tf>.json``). Validation trades are never written; holdout metrics only with
   ``--open-holdout``, which also appends the opening to ``research/ledger/holdout.jsonl`` and writes to its own file
   (default ``...__<tf>__holdout.json``; the ``__holdout.json`` suffix is reserved for such runs, so an opened run
-  never overwrites the masked one).
+  never overwrites the masked one). A recipe with ``filters.kronos`` is refused (exit 2, ``KRONOS_HOLD``) when the
+  run file would land under ``research/runs/``, which agents read: the default, or an explicit ``--out`` there.
 - ``validate PATH...``: load each recipe (``name`` must equal the file stem); prints ``ok <path> <name> <hash>`` per
   valid file, every error on stderr, exit 1 when one is invalid.
 - ``batch --recipes CSV --tfs CSV [--out-dir research/runs]``: each (recipe, TF), recipes in order, through the
@@ -59,7 +60,7 @@ RUNS_DIR = Path("research/runs")
 HOLDOUT_SUFFIX = "__holdout.json"   # reserved for --open-holdout runs; masked runs never use it
 HOLDOUT_LEDGER = Path("research/ledger/holdout.jsonl")
 HOLDOUT_ALPHA = 0.10             # spec §2.6: holdout lower bound at confidence 1 - 0.10 / k
-KRONOS_HOLD = "docs/research/RUNBOOK.md, 'Kronos recipes'"     # why batch refuses them until the operator decides
+KRONOS_HOLD = "docs/research/RUNBOOK.md, 'Kronos recipes'"     # why batch / backtest refuse them for now
 
 
 def _date_ms(s: str) -> int:
@@ -142,6 +143,9 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     if out.name.endswith(HOLDOUT_SUFFIX) != args.open_holdout:
         p.error(f"--out {out.as_posix()}: names ending in {HOLDOUT_SUFFIX!r} are reserved for --open-holdout runs "
                 f"(an opened run must use it, a masked run must not)")
+    if recipe_uses_kronos(recipe) and out.resolve().is_relative_to(RUNS_DIR.resolve()):     # agents read RUNS_DIR
+        p.error(f"{args.recipe}: filters.kronos: Kronos recipes wait for the operator ({KRONOS_HOLD}); no Kronos "
+                f"run is written under {RUNS_DIR.as_posix()}/ (an operator timing run takes --out outside it)")
     t0 = time.monotonic()
     results, failed = _run_symbols(args.recipe, args.tf, args.symbols, args.fill_rule, args.start, args.end)
     if failed:

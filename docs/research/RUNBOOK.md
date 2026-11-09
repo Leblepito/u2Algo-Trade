@@ -157,9 +157,12 @@ Then start the next iteration at step 0.
 
 Operator sign-off pending (Plan B Task 4 review, 2026-11-10). `python -m u2algo batch` refuses every recipe with a
 `filters.kronos` block (exit 2, nothing runs), so no Kronos run reaches `research/runs/`, the judge workflow or
-`finish-iteration`. The controller does not put a Kronos run into `research/runs/` with `backtest` either: agents read
-every run JSON there. Three questions are open; the refusal (`KRONOS_HOLD` in `u2algo/__main__.py`) is lifted only by a
-code change that carries the operator's answers.
+`finish-iteration`. `python -m u2algo backtest` refuses such a recipe too when its run file would land under
+`research/runs/` (its default, or an explicit `--out` there), since agents read every run JSON there; an operator
+timing run takes `--out` outside `research/runs/`. Three questions are open; the refusal (`KRONOS_HOLD` in
+`u2algo/__main__.py`) is lifted only by a code change that carries the operator's answers. Until then the Kronos part
+exists and is tested but is not in the research loop. The hold and the `uses_kronos` gate key (question 2) are
+deviations from Plan B, which says "Gate ... as Plan A" and names no hold; both fail closed.
 
 1. **Run time.** Spec §2.3 targets ≤ 10 min per recipe × TF. A Kronos recipe asks the model once per setup that would
    otherwise arm. Forecasts now start at 2025-08-22 (the Kronos search split start minus the 10-day warm-up; earlier
@@ -168,13 +171,19 @@ code change that carries the operator's answers.
    window, so roughly 900–1,250. Each of the 4 symbol processes runs torch on 3 threads (torch's 14 shared 4 ways):
    3.9 s per forecast at lookback 256 / sample_count 1, against 5.9 s at 14 threads each, so about one forecast per
    second over the four. That is an estimated 15–20 min uncached at (256, 1) and about 1–1.5 h at (512, 3) (7.9 s per
-   forecast in one process against 1.9 s). A forecast is computed once: the cache `data/kronos/` serves it again to
-   the other entry TFs and to every recipe with the same Kronos parameters. Options: accept the time, pre-warm the
-   cache, limit `lookback` / `sample_count`, or run Kronos recipes on fewer TFs.
+   forecast in one process against 1.9 s). Research runs end at `DEFAULT_END` (2026-11-08), so a masked run also
+   forecasts every setup of the holdout (2026-05-01 → 2026-11-08), whose trades it never scores: about 6.2 of the
+   14.6 months from 2025-08-22, some 43 % of that estimate. Ending masked Kronos runs at the holdout start would leave
+   roughly 510–710 forecasts, about 9–12 min at (256, 1) and 35–50 min at (512, 3); a holdout opening would then
+   forecast those months once. A forecast is computed once: the cache `data/kronos/` serves it again to the other
+   entry TFs and to every recipe with the same Kronos parameters. Options: accept the time, end masked Kronos runs at
+   the holdout start, pre-warm the cache, limit `lookback` / `sample_count`, or run Kronos recipes on fewer TFs.
 2. **Gate windows.** A Kronos run is scored on `KRONOS_SPLITS` (search 2025-09-01 → 2026-01-01, validation 2026-01-01 →
    2026-05-01), any other on `SPLITS` (2023-01-01 → 2025-07-01, 2025-07-01 → 2026-05-01). `gate` now fails a
    challenger whose `uses_kronos` differs from the champion's, so a Kronos run never replaces a non-Kronos champion
-   (and, where a TF has no champion, a first Kronos champion would block every non-Kronos challenger). Search n ≥ 30
+   (and, where a TF has no champion, a first Kronos champion would block every non-Kronos challenger). Every TF in
+   `research/champions.json` holds a non-Kronos champion (the epoch-0 baselines, and the hold keeps it so), so no
+   Kronos challenger can be promoted at all until this is answered. Search n ≥ 30
    within 4 months is also hard for a filtered recipe. Options: keep it so, or keep a separate Kronos champion per
    TF.
 3. **Validation trades.** The Kronos search split lies inside the validation split of every other recipe. A Kronos

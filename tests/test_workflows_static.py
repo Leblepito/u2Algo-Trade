@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from u2algo.__main__ import HOLDOUT_SUFFIX, KRONOS_HOLD, SYMBOLS, build_parser
+from u2algo.__main__ import DEFAULT_END, HOLDOUT_SUFFIX, KRONOS_HOLD, RUNS_DIR, SYMBOLS, build_parser
 from u2algo.research.splits import KRONOS_SPLITS, SPLITS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,6 +246,19 @@ def test_runbook_holds_kronos_recipes_for_the_operator():
         assert needle in section, needle
     step2 = text[text.index("### 2. Validate"):text.index("### 3. Batch")]
     assert "filters.kronos" in step2 and "Kronos recipes wait for the operator" in step2
+
+
+def test_runbook_kronos_hold_covers_backtest_and_the_holdout_forecasts():
+    """Task 4 review, round 2: `backtest` refuses Kronos runs under research/runs/ as `batch` does; the part is not in
+    the research loop until the operator answers; the run-time question counts the holdout forecasts of a masked run
+    (research runs end at DEFAULT_END) and offers ending masked Kronos runs at the holdout start."""
+    section = re.sub(r"\s+", " ", _runbook())
+    section = section[section.index("## Kronos recipes"):section.index("## After iteration 10")]
+    holdout = f"holdout ({HOLDOUT_START.isoformat()} → {DEFAULT_END})"
+    for needle in ("`python -m u2algo backtest` refuses", f"`{RUNS_DIR.as_posix()}/`", "not in the research loop",
+                   '"Gate ... as Plan A"', f"`DEFAULT_END` ({DEFAULT_END})", holdout,
+                   "end masked Kronos runs at the holdout start", "no Kronos challenger can be promoted"):
+        assert needle in section, needle
 
 
 def test_runbook_resume_reruns_dead_agents_and_a_wrong_gate_table_needs_a_fresh_judge_run():
