@@ -14,10 +14,12 @@ HOUR_MS = 3_600_000
 
 def reached(up: bool, high: float, low: float, level: float, fill_rule: str) -> bool:
     """Price reached a resting limit at ``level``: from below (``up``: long TP, short entry) or from above (long entry,
-    short TP). ``touch`` = legacy ``>=`` / ``<=``; ``through`` = strict trade-through."""
+    short TP). ``touch`` = legacy ``>=`` / ``<=``; ``through`` = strict trade-through; anything else is a ValueError."""
     if fill_rule == "touch":
         return high >= level if up else low <= level
-    return high > level if up else low < level
+    if fill_rule == "through":
+        return high > level if up else low < level
+    raise ValueError(f"unknown fill_rule {fill_rule!r}; expected one of {list(FILL_RULES)}")
 
 
 @dataclass
@@ -45,7 +47,9 @@ class Position:
 def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle,
          fill_rule: str) -> bool:
     """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 → max hold.
-    True when the position closed (``pos.r`` / ``pos.why`` set)."""
+    True when the position closed (``pos.r`` / ``pos.why`` set). An unknown ``fill_rule`` is a ValueError."""
+    if fill_rule not in FILL_RULES:
+        raise ValueError(f"unknown fill_rule {fill_rule!r}; expected one of {list(FILL_RULES)}")
     w1 = 1.0 if math.isnan(pos.tp2) else lc.tp1_close_pct / 100.0
     r1 = (pos.tp1 - pos.entry) * pos.dir / pos.risk
 

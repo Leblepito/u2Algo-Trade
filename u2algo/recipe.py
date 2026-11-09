@@ -249,7 +249,11 @@ def parse_recipe(raw: Any) -> Recipe:
 
 
 def load_recipe(path: Path) -> Recipe:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    """Recipe from a YAML file; ``OSError`` when unreadable, ``ValueError`` for invalid YAML or an invalid recipe."""
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: invalid YAML: {e}") from None
     try:
         return parse_recipe(raw)
     except ValueError as e:

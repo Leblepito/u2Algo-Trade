@@ -5,7 +5,8 @@ A challenger run replaces its TF champion only if: search n >= 30; validation n 
 independently) 5th percentile of (challenger - champion) search net avg R > 0; auditor verdict != BLOCK. Without a
 champion the first run with search n >= 30 becomes champion. Net = ``fills`` costs and ``through`` fills, so only such
 runs are scored, and a champion must share the challenger's entry TF and cost / fill model. An undefined metric (no
-trades -> NaN / null) fails every comparison it enters.
+trades -> NaN / null) fails every comparison it enters, except a champion's undefined validation net avg R, which counts
+as -inf (a champion without validation trades does not block every challenger; controller decision, Task 5).
 """
 from __future__ import annotations
 
@@ -55,8 +56,10 @@ def _checks(ch: dict, champ: dict | None, auditor: str) -> list[tuple[bool, str]
     ok = s_net - c_s_net >= MARGIN_R - MARGIN_EPS
     out.append((ok, f"search net avg R {_r(s_net)} {'>=' if ok else '<'} champion {_r(c_s_net)} + {MARGIN_R} margin"))
     _, c_v_net = _split(champ, "validation")
-    ok = v_net > c_v_net
-    out.append((ok, f"validation net avg R {_r(v_net)} {'>' if ok else '<='} champion {_r(c_v_net)}"))
+    undefined = math.isnan(c_v_net)
+    ok = v_net > (-math.inf if undefined else c_v_net)
+    out.append((ok, f"validation net avg R {_r(v_net)} {'>' if ok else '<='} champion {_r(c_v_net)}"
+                    + (" (no validation trades: counts as -inf)" if undefined else "")))
     lb = diff_lower_bound([t["net_r"] for t in ch["search_trades"]], [t["net_r"] for t in champ["search_trades"]],
                           n=BOOT_N, seed=BOOT_SEED, q=BOOT_Q)
     ok = lb > 0

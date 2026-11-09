@@ -42,6 +42,30 @@ def test_feature_key_has_symbol_interval_bounds_and_cfg_hash():
     assert key not in others and len(others) == 5
 
 
+def test_feature_key_includes_a_content_digest_of_the_frame():
+    df, cfg = _df(), LuxConfig(fvg_auto_threshold=False)
+    edited = df.copy()
+    edited.iloc[100, edited.columns.get_loc("close")] += 1.0               # same symbol, bounds and bar count
+    key = features.feature_key("SOLUSDT", "15m", df, cfg)
+    assert features.feature_key("SOLUSDT", "15m", edited, cfg) != key
+    assert features.frame_digest(df)[:16] in key
+    assert chart._digest(df) == features.frame_digest(df)                  # one digest for memo and disk cache
+
+
+def test_cached_analyze_falls_back_to_memory_when_replace_is_denied(tmp_path, monkeypatch):
+    df, cfg = _df(500), LuxConfig(fvg_auto_threshold=False)
+    key = features.feature_key("SOLUSDT", "15m", df, cfg)
+
+    def denied(src, dst):
+        raise PermissionError(13, "Access is denied", str(dst))
+
+    monkeypatch.setattr(features.os, "replace", denied)
+    with pytest.warns(RuntimeWarning, match="feature cache"):
+        got = features.cached_analyze(df, cfg, key, tmp_path)
+    assert pickle.dumps(got) == pickle.dumps(analyze(df, cfg))
+    assert list(tmp_path.iterdir()) == []                                  # no stray temp file, no entry
+
+
 def test_cached_analyze_writes_once_then_reads(tmp_path, monkeypatch):
     df, cfg = _df(), LuxConfig(fvg_auto_threshold=False)
     key = features.feature_key("SOLUSDT", "15m", df, cfg)

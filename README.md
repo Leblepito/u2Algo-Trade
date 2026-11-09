@@ -34,7 +34,8 @@ python -m venv .venv
   metrics and run JSON, the LuxAlgo feature cache (`U2ALGO_FEATURES`, default `data/features` for CLI backtests),
   per-symbol worker processes, splits + holdout mask, bootstrap, promotion gate and JSONL ledgers.
 - CLI `python -m u2algo`: `backtest --recipe recipes/wick_4h.yaml --tf 15m` (run JSON under `research/runs/`; search
-  trades only, holdout metrics only with `--open-holdout --reason TEXT`, logged to `research/ledger/holdout.jsonl`),
+  trades only, holdout metrics only with `--open-holdout --reason TEXT`, logged to `research/ledger/holdout.jsonl`
+  and written to a separate `...__holdout.json` run file),
   `diff A.yaml B.yaml`, `gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]`,
   `fetch --symbols BTCUSDT,ETHUSDT --intervals 15m,1h --start 2022-10-01 --end 2026-11-08`.
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).

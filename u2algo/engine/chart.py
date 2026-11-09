@@ -9,7 +9,6 @@ calls ``analyze`` itself, so ``from_lux`` repeats its remaining lines verbatim w
 """
 from __future__ import annotations
 
-import hashlib
 from collections import OrderedDict
 
 import numpy as np
@@ -24,12 +23,7 @@ _MEMO: "OrderedDict[str, Chart]" = OrderedDict()
 MEMO_SIZE = 8
 
 
-def _digest(df: pd.DataFrame) -> str:
-    h = hashlib.blake2b(digest_size=20)
-    h.update(df.index.to_numpy(dtype=np.int64).tobytes())
-    for k in ("open", "high", "low", "close"):
-        h.update(df[k].to_numpy(dtype=float).tobytes())
-    return h.hexdigest()
+_digest = features.frame_digest          # memo key = the disk cache's content digest
 
 
 def chart_config() -> LuxConfig:

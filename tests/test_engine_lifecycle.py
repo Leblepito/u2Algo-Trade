@@ -2,7 +2,7 @@ import json
 import math
 from pathlib import Path
 import pytest
-from u2algo.engine.positions import Position, legs, step
+from u2algo.engine.positions import Position, legs, reached, step
 from u2algo.recipe import Lifecycle
 
 CASES = json.loads((Path(__file__).parent / "golden" / "lifecycle.json").read_text())
@@ -38,6 +38,17 @@ def test_legs_follow_the_exit_path(c):
 def test_position_initial_state():
     p = Position(-1, 100.0, 102.0, 97.0, math.nan, 5)
     assert (p.risk, p.sl_now, p.tp1_hit, p.r, p.why) == (2.0, 102.0, False, None, "")
+
+
+def test_unknown_fill_rule_is_rejected():
+    for rule in ("bogus", "Touch", ""):
+        with pytest.raises(ValueError, match="fill_rule"):
+            reached(True, 101.0, 99.0, 100.0, rule)
+        with pytest.raises(ValueError, match="fill_rule"):
+            reached(False, 101.0, 99.0, 100.0, rule)
+        case = next(c for c in CASES if c["name"] == "long_sl")
+        with pytest.raises(ValueError, match="fill_rule"):
+            _replay(case, rule)
 
 
 def test_through_rule_needs_a_trade_through_for_tp_but_stops_still_touch():

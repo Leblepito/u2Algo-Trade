@@ -106,9 +106,12 @@ def test_backtest_pools_workers_and_never_writes_validation_or_holdout_trades(tm
     assert hidden and not any(str(x) in text for x in hidden)
     assert list(feats.glob("SOLUSDT_15m_*.pkl")) and list(feats.glob("XRPUSDT_15m_*.pkl"))
 
+    masked = out_path.read_bytes()
     p = _cli(*args, "--open-holdout", "--reason", "unit test", cwd=tmp_path, env=env)
     assert p.returncode == 0, p.stderr
-    opened = _strict_json(out_path.read_text(encoding="utf-8"))
+    hold_path = out_path.with_name(f"sweep_1h__{recipe_hash(rec)}__15m__holdout.json")
+    assert out_path.read_bytes() == masked                                # the masked run is never overwritten
+    opened = _strict_json(hold_path.read_text(encoding="utf-8"))
     want = json.loads(json.dumps(ledger.json_safe(run_result(rec, RunConfig("15m"), results, open_holdout=True))))
     assert opened == want and opened["splits"]["holdout"]["n"] > 0
     rows = ledger.read(holdout_log)
@@ -116,8 +119,54 @@ def test_backtest_pools_workers_and_never_writes_validation_or_holdout_trades(tm
     assert (rows[0]["reason"], rows[0]["opening"], rows[0]["recipe"], rows[0]["entry_tf"]) == \
         ("unit test", 1, "sweep_1h", "15m")
     assert rows[0]["holdout"] == opened["splits"]["holdout"] and rows[0]["q"] == pytest.approx(0.10)
-    assert not any(str(x) in out_path.read_text(encoding="utf-8") for x in hidden)
+    assert rows[0]["run"].endswith("__holdout.json")
+    assert not any(str(x) in hold_path.read_text(encoding="utf-8") for x in hidden)
     assert not any(str(x) in holdout_log.read_text(encoding="utf-8") for x in hidden)
+
+
+def test_holdout_suffix_is_reserved_for_holdout_runs(tmp_path):
+    recipe = ROOT / "recipes" / "sweep_1h.yaml"
+    base = ["backtest", "--recipe", recipe, "--tf", "15m", "--symbols", "SOLUSDT"]
+    p = _cli(*base, "--open-holdout", "--reason", "x", "--out", tmp_path / "run.json", cwd=tmp_path)
+    assert p.returncode == 2 and "__holdout.json" in p.stderr and "Traceback" not in p.stderr
+    p = _cli(*base, "--out", tmp_path / "run__holdout.json", cwd=tmp_path)
+    assert p.returncode == 2 and "__holdout.json" in p.stderr and "Traceback" not in p.stderr
+    assert not (tmp_path / "research").exists() and list(tmp_path.iterdir()) == []
+
+
+def _usage_error(p, *words):
+    assert p.returncode == 2, (p.returncode, p.stdout, p.stderr)
+    assert "Traceback" not in p.stderr and "error:" in p.stderr
+    assert all(w in p.stderr for w in words), p.stderr
+
+
+def test_gate_turns_missing_or_invalid_runs_into_usage_errors(tmp_path):
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(_run(0.30, 40, 0.2)), encoding="utf-8")
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not json", encoding="utf-8")
+    not_obj = tmp_path / "list.json"
+    not_obj.write_text("[1, 2]", encoding="utf-8")
+    no_keys = tmp_path / "nokeys.json"
+    no_keys.write_text(json.dumps({"recipe": "x"}), encoding="utf-8")
+    missing = tmp_path / "missing.json"
+    _usage_error(_cli("gate", "--challenger", missing), "missing.json")
+    _usage_error(_cli("gate", "--challenger", good, "--champion", missing), "missing.json")
+    _usage_error(_cli("gate", "--challenger", bad_json), "bad.json")
+    _usage_error(_cli("gate", "--challenger", not_obj), "list.json")
+    _usage_error(_cli("gate", "--challenger", no_keys), "nokeys.json")
+    _usage_error(_cli("gate", "--challenger", good, "--champion", no_keys), "nokeys.json")
+
+
+def test_diff_turns_missing_or_invalid_recipes_into_usage_errors(tmp_path):
+    ok = ROOT / "recipes" / "wick_4h.yaml"
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("name: [unclosed\n", encoding="utf-8")
+    bad_recipe = tmp_path / "list.yaml"
+    bad_recipe.write_text("- 1\n- 2\n", encoding="utf-8")
+    _usage_error(_cli("diff", ok, tmp_path / "missing.yaml"), "missing.yaml")
+    _usage_error(_cli("diff", bad_yaml, ok), "bad.yaml")
+    _usage_error(_cli("diff", ok, bad_recipe), "list.yaml")
 
 
 def test_open_holdout_requires_a_reason(tmp_path):

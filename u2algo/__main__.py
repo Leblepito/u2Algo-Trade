@@ -4,7 +4,9 @@
   [--out PATH] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--open-holdout --reason TEXT]``: one worker subprocess per
   symbol (``python -m u2algo.engine.worker``, at most 4 at a time), pooled into the run JSON (default
   ``research/runs/<recipe>__<hash>__<tf>.json``). Validation trades are never written; holdout metrics only with
-  ``--open-holdout``, which also appends the opening to ``research/ledger/holdout.jsonl``.
+  ``--open-holdout``, which also appends the opening to ``research/ledger/holdout.jsonl`` and writes to its own file
+  (default ``...__<tf>__holdout.json``; the ``__holdout.json`` suffix is reserved for such runs, so an opened run
+  never overwrites the masked one).
 - ``diff A.yaml B.yaml``: differing recipe fields.
 - ``gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]``: prints
   ``{"promote": bool, "reasons": [...]}``.
@@ -40,6 +42,7 @@ SYMBOLS = ("BTCUSDT", "ETHUSDT", "XRPUSDT", "DOGEUSDT", "SOLUSDT", "BNBUSDT", "T
 DEFAULT_START = "2022-10-01"     # three months of warm-up before the search split (spec: >= 10 days)
 DEFAULT_END = "2026-11-08"       # end of the holdout split
 RUNS_DIR = Path("research/runs")
+HOLDOUT_SUFFIX = "__holdout.json"   # reserved for --open-holdout runs; masked runs never use it
 HOLDOUT_LEDGER = Path("research/ledger/holdout.jsonl")
 HOLDOUT_ALPHA = 0.10             # spec §2.6: holdout lower bound at confidence 1 - 0.10 / k
 
@@ -96,7 +99,11 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as e:
         p.error(str(e))
     cfg = RunConfig(entry_tf=args.tf, costs=args.costs, fill_rule=args.fill_rule)
-    out = Path(args.out) if args.out else RUNS_DIR / f"{recipe.name}__{recipe_hash(recipe)}__{args.tf}.json"
+    suffix = HOLDOUT_SUFFIX if args.open_holdout else ".json"
+    out = Path(args.out) if args.out else RUNS_DIR / f"{recipe.name}__{recipe_hash(recipe)}__{args.tf}{suffix}"
+    if out.name.endswith(HOLDOUT_SUFFIX) != args.open_holdout:
+        p.error(f"--out {out.as_posix()}: names ending in {HOLDOUT_SUFFIX!r} are reserved for --open-holdout runs "
+                f"(an opened run must use it, a masked run must not)")
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault(features.ENV, str(features.DEFAULT_ROOT))
     t0 = time.monotonic()
@@ -127,7 +134,10 @@ def cmd_backtest(args: argparse.Namespace) -> int:
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
-    a, b = load_recipe(Path(args.a)), load_recipe(Path(args.b))
+    try:
+        a, b = load_recipe(Path(args.a)), load_recipe(Path(args.b))
+    except (OSError, ValueError) as e:
+        args.parser.error(str(e))
     rows = diff_recipes(a, b)
     print(f"# {a.name} ({recipe_hash(a)}) vs {b.name} ({recipe_hash(b)}): {len(rows)} difference(s)")
     for path, x, y in rows:
@@ -135,10 +145,27 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_run(p: argparse.ArgumentParser, flag: str, path: str) -> dict:
+    """A run JSON object; a usage error (exit 2) when the file is missing, unreadable or not a JSON object."""
+    try:
+        run = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:          # ValueError: JSONDecodeError, UnicodeDecodeError
+        p.error(f"{flag} {path}: {e}")
+    if not isinstance(run, dict):
+        p.error(f"{flag} {path}: expected a run JSON object, got {type(run).__name__}")
+    return run
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
-    ch = json.loads(Path(args.challenger).read_text(encoding="utf-8"))
-    champ = json.loads(Path(args.champion).read_text(encoding="utf-8")) if args.champion else None
-    promote, reasons = gate.decide(ch, champ, args.auditor)
+    p = args.parser
+    ch = _read_run(p, "--challenger", args.challenger)
+    champ = _read_run(p, "--champion", args.champion) if args.champion else None
+    try:
+        promote, reasons = gate.decide(ch, champ, args.auditor)
+    except (KeyError, TypeError, ValueError) as e:     # a field the gate reads is missing or of the wrong type
+        files = " / ".join(f"{flag} {path}" for flag, path in (("--challenger", args.challenger),
+                                                               ("--champion", args.champion)) if path)
+        p.error(f"{files}: not a run result ({type(e).__name__}: {e})")
     print(json.dumps({"promote": promote, "reasons": reasons}))
     return 0
 

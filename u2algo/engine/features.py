@@ -1,8 +1,9 @@
 """Disk cache of LuxAlgo ``analyze`` results (spec §2.3: structure/OB/FVG features per (symbol, TF) computed once).
 
 ``cached_analyze`` pickles a ``LuxResult`` at ``root / f"{key}.pkl"``; ``feature_key`` = symbol, interval, first and
-last bar open time, bar count and ``config_hash`` (the ``LuxConfig`` fields plus a digest of the vendored ``luxalgo.py``
-source, so an edited port never reads stale features). The engine (``chart.build``) uses the cache only when the
+last bar open time, bar count, a digest of the frame content (``frame_digest``, so revised bars never read stale
+features) and ``config_hash`` (the ``LuxConfig`` fields plus a digest of the vendored ``luxalgo.py`` source, so an
+edited port never reads stale features). The engine (``chart.build``) uses the cache only when the
 ``U2ALGO_FEATURES`` environment variable names a directory and the caller passes symbol + interval; the backtest CLI
 sets it to ``data/features`` for its workers unless already set (empty = off). Unit runs stay uncached.
 """
@@ -17,6 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from u2algo.smc import luxalgo
@@ -33,6 +35,15 @@ def root() -> Optional[Path]:
     return Path(value) if value else None
 
 
+def frame_digest(df: pd.DataFrame) -> str:
+    """blake2b over the open times and OHLC of ``df`` (also the in-process chart memo key)."""
+    h = hashlib.blake2b(digest_size=20)
+    h.update(df.index.to_numpy(dtype=np.int64).tobytes())
+    for k in ("open", "high", "low", "close"):
+        h.update(df[k].to_numpy(dtype=float).tobytes())
+    return h.hexdigest()
+
+
 def config_hash(cfg: LuxConfig) -> str:
     blob = json.dumps({"cfg": asdict(cfg), "luxalgo": _LUX_SOURCE}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
@@ -40,12 +51,13 @@ def config_hash(cfg: LuxConfig) -> str:
 
 def feature_key(symbol: str, interval: str, df: pd.DataFrame, cfg: LuxConfig) -> str:
     t = df.index
-    return f"{symbol}_{interval}_{int(t[0])}_{int(t[-1])}_{len(df)}_{config_hash(cfg)}"
+    return f"{symbol}_{interval}_{int(t[0])}_{int(t[-1])}_{len(df)}_{frame_digest(df)[:16]}_{config_hash(cfg)}"
 
 
 def cached_analyze(df: pd.DataFrame, cfg: LuxConfig, key: str, root: Path) -> LuxResult:
     """``analyze(df, cfg)``, read from / written to ``root / f"{key}.pkl"`` (atomic write; an unreadable file is
-    recomputed with a warning)."""
+    recomputed with a warning; a write the OS denies — Windows: another process holds the entry open — leaves the cache
+    as it is and returns the in-memory result with a warning)."""
     path = Path(root) / f"{key}.pkl"
     if path.exists():
         try:
@@ -61,7 +73,12 @@ def cached_analyze(df: pd.DataFrame, cfg: LuxConfig, key: str, root: Path) -> Lu
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     with tmp.open("wb") as f:
         pickle.dump(lux, f, protocol=pickle.HIGHEST_PROTOCOL)
-    os.replace(tmp, path)
+    try:
+        os.replace(tmp, path)
+    except PermissionError as e:
+        tmp.unlink(missing_ok=True)
+        warnings.warn(f"feature cache: could not write {path} ({e!r}); using the in-memory result", RuntimeWarning,
+                      stacklevel=2)
     return lux
 
 

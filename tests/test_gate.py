@@ -68,9 +68,18 @@ def test_validation_needs_15_trades_against_a_champion():
     assert not ok and _has(reasons, "validation n")
 
 
-def test_champion_without_validation_trades_blocks_promotion():
-    ok, reasons = decide(_run(0.30, 40), _run(0.10, 40, val_n=0, val_net=None), "OK")
-    assert not ok and _has(reasons, "validation")
+def test_champion_without_validation_trades_counts_as_minus_infinity():
+    for undefined in (None, math.nan):                                   # null in run JSON, NaN in memory
+        ok, reasons = decide(_run(0.30, 40), _run(0.10, 40, val_n=0, val_net=undefined), "OK")
+        assert ok, reasons
+        assert _has(reasons, "-inf")
+    ok, reasons = decide(_run(0.08, 40), _run(0.10, 40, val_n=0, val_net=None), "OK")   # other rules still bind
+    assert not ok and _has(reasons, "margin") and not _has(reasons, "validation net")
+
+
+def test_challenger_without_validation_net_still_fails_against_a_champion():
+    ok, reasons = decide(_run(0.30, 40, val_net=None), _run(0.10, 40, val_net=0.1), "OK")
+    assert not ok and _has(reasons, "validation net")
 
 
 # --- (d) auditor ------------------------------------------------------------------------------------------------
