@@ -8,7 +8,8 @@ which remains under its own licence:
 1. Kronos
    - Source: https://github.com/shiyu-coder/Kronos (shiyu-coder)
    - Licence: MIT
-   - Location: git submodule `external/Kronos`
+   - Location: git submodule `external/Kronos` (not yet added to this
+     repository; pending operator action, first used by Plan B)
 
 2. Smart Money Concepts (SMC) [LuxAlgo]
    - Source: TradingView script "Smart Money Concepts (SMC) [LuxAlgo]" by LuxAlgo

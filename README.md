@@ -21,7 +21,9 @@ python -m venv .venv
   months are cached; the current month is re-fetched on every call.
 - `u2algo/data/legacy_csv.py` — reader for the legacy efloud-bot CSV kline cache (parity checks only).
 - `u2algo/smc/` — LuxAlgo Smart Money Concepts port (CC BY-NC-SA 4.0, non-commercial; see `NOTICE`).
-- `external/Kronos` — Kronos foundation model (git submodule, MIT).
+- `external/Kronos` — Kronos foundation model (git submodule, MIT). **Not yet added:**
+  `git submodule add https://github.com/shiyu-coder/Kronos external/Kronos` is pending operator action. Nothing in
+  Plan A imports it; Plan B is the first consumer.
 
 ## Licence
 
