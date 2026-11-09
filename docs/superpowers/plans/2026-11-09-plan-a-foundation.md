@@ -172,7 +172,7 @@ def test_golden_reproducible(recipe, symbol):
 
 **Files:**
 - Create: `u2algo/recipe.py`, `u2algo/parts/__init__.py`, `u2algo/parts/trigger.py`, `u2algo/parts/structure.py`, `u2algo/parts/entry.py`, `u2algo/parts/sl.py`, `u2algo/parts/tp.py`, `u2algo/parts/filters.py`, `u2algo/engine/__init__.py`, `u2algo/engine/chart.py`, `u2algo/engine/positions.py`, `u2algo/engine/core.py`, `recipes/wick_4h.yaml`, `recipes/sweep_1h.yaml`, `recipes/pin_fvg_touch.yaml`, `recipes/pin_fvg_ce.yaml`
-- Test: `tests/test_recipe.py`, `tests/test_engine_characterization.py`, `tests/test_lookahead.py`, `tests/test_entry_tfs.py`
+- Test: `tests/test_recipe.py`, `tests/test_engine_characterization.py`, `tests/test_engine_lifecycle.py`, `tests/test_lookahead.py`, `tests/test_entry_tfs.py`
 
 **Interfaces:**
 - Consumes: `u2algo.legacy.*` helpers may be imported by parts (e.g. `leg_changes`, `swing_trend`, `htf_sweeps`, `htf_wicks`, `pin_bars`, `fvg_displacement`, `pick_targets`, `tp_ob_bb`, `pine_fvg_threshold`, `keep_fvg`, `find_choch`) — reuse, do not re-implement.
@@ -181,6 +181,9 @@ def test_golden_reproducible(recipe, symbol):
   - `u2algo.engine.core.RunConfig(entry_tf: str, costs: str = "fills", fill_rule: str = "through")`.
   - `u2algo.engine.core.run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame]) -> SymbolResult` where `data` keys are interval strings (`"3m"`, `"5m"`, `"15m"`, `"1h"`, `"4h"`, `"1d"` as needed) and `SymbolResult(trades: list[Trade], funnel: dict[str, int])`.
   - `u2algo.engine.positions.Trade` dataclass: `symbol: str, dir: int, open_t: int, close_t: int, entry: float, sl: float, tp1: float, tp2: float, r: float, why: str, legs: list[tuple[float, str]]` (`legs` = (weight, "maker"|"taker") per exit leg; e.g. TP1 then BE → `[(0.5,"maker"),(0.5,"taker")]`), `src: str`.
+  - `u2algo.recipe.Lifecycle` — frozen dataclass for the YAML `lifecycle:` block, same field names: `expiry_h: float, max_hold_h: float, tp1_close_pct: float, move_sl_to_be: bool, max_pending: int` (`Recipe.lifecycle: Lifecycle`).
+  - `u2algo.engine.positions.Position(dir: int, entry: float, sl: float, tp1: float, tp2: float, open_t: int)` — mutable dataclass, port of legacy `Pos` without `open_i`/`src`/`close_i` (the caller knows the bar index). `tp2 = math.nan` means single target. `__post_init__` sets the state: `risk = abs(entry - sl)`, `sl_now = sl`, `tp1_hit = False`, `r: float | None = None`, `why = ""`.
+  - `u2algo.engine.positions.step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle, fill_rule: str) -> bool` — one closed entry-TF bar of an open position. Port of legacy `position_step`, with `Params.tp1_close_pct / move_sl_to_be / max_hold_hours` read from `lc.tp1_close_pct / move_sl_to_be / max_hold_h`. Order and arithmetic are the legacy ones, so `r` is bit-identical: (1) stop at `sl_now`, always on touch → `SL`, or `BE` if `tp1_hit and move_sl_to_be`; (2) `fill_bar` → return False; (3) TP1: single target → close `TP1`, else `tp1_hit = True` and `sl_now = entry if move_sl_to_be else sl`; (4) TP2 → `TP2`; (5) `t - open_t >= max_hold_h * 3_600_000` → `MAX_HOLD` at `close`. TP1/TP2 use `fill_rule` (`touch`: `>=` / `<=`; `through`: `>` / `<`). Returns True when the position closed, with `pos.r` and `pos.why` set. `run_symbol` calls it for every bar of the open position (`fill_bar=True` on the fill bar) and reads `pos.tp1_hit` to build `Trade.legs`.
   - `u2algo.engine.core.required_intervals(recipe: Recipe, entry_tf: str) -> list[str]`.
 
 Recipe YAML (all keys required unless marked optional; enums exhaustive):
@@ -265,9 +268,20 @@ def test_engine_equals_legacy(name, symbol):
 `tests/test_recipe.py`: load each of the 4 recipes OK; unknown key `foo: 1` → `ValueError` mentioning `foo`; bad enum `entry.price: half` → `ValueError`; `recipe_hash` stable across two loads and differs when `min_rr` changes; `diff_recipes(wick_4h, sweep_1h)` contains `("trigger.kind", "htf_wick", "htf_sweep")`.
 `tests/test_lookahead.py`: for each recipe at its legacy TF on SOLUSDT: run on full fixture data, and on data truncated at the entry-TF bar `k = len//2` (all intervals truncated to bars closed by `t[k] + tf_ms`); every trade of the truncated run with `close_t < t[k]` must appear identically in the full run.
 `tests/test_entry_tfs.py`: every recipe runs with `entry_tf` in `("5m", "15m")` on the fixture data (3m has no fixture — covered by a synthetic 3m frame resampled from nothing: build a 3m frame by linear split of each 15m bar into 5 sub-bars with o/h/l/c chosen so that the 15m OHLC is preserved; assert the run completes and every trade has `risk > 0` and `why` in `{"SL","BE","TP1","TP2","MAX_HOLD"}`).
-Lifecycle coverage (added by the Task 2 review, fix round 1). The real fixture slices give only short wick/sweep trades and no BE or TP1-only exit, so:
+Lifecycle coverage (added by the Task 2 review, fix rounds 1 and 2). The real fixture slices give only short wick/sweep trades and no BE or TP1-only exit, so:
 - Parametrize `test_engine_equals_legacy` over `scripts.make_golden.GOLDEN_CASES` (pairs `(name, symbol)`), not the two real symbols. This adds the price-mirrored `SOLUSDT-MIRROR` / `XRPUSDT-MIRROR` wick_4h and sweep_1h goldens, which have long trades and a TP1-only exit.
-- New `tests/test_engine_lifecycle.py`: replay every case in `tests/golden/lifecycle.json` through the engine position model with `fill_rule="touch"`. Each case gives `dir, entry, sl, tp1, tp2 (null = single target), tp1_close_pct, move_sl_to_be, max_hold_h` and `bars` as `[t, high, low, close]`; `bars[0]` is the fill bar (stop only) and its `t` is the open time. Assert that `r`, `why` and the closing bar index `close_k` equal `want`. The cases cover SL, BE, TP1, TP2 and MAX_HOLD for both long and short, same-bar SL first, and `move_sl_to_be: false`.
+- New `tests/test_engine_lifecycle.py`, parametrized over the cases of `tests/golden/lifecycle.json` (id = `name`). Each case gives `dir, entry, sl, tp1, tp2 (null = single target), tp1_close_pct, move_sl_to_be, max_hold_h`, `bars` as `[t, high, low, close]` (`bars[0]` = fill bar) and `want {r, why, close_k}`. Replay it through the `positions.step` interface above:
+
+  ```python
+  pos = Position(c["dir"], c["entry"], c["sl"], c["tp1"], math.nan if c["tp2"] is None else c["tp2"], c["bars"][0][0])
+  lc = Lifecycle(expiry_h=24, max_hold_h=c["max_hold_h"], tp1_close_pct=c["tp1_close_pct"],
+                 move_sl_to_be=c["move_sl_to_be"], max_pending=6)      # expiry_h / max_pending unused by step
+  close_k = next((k for k, (t, high, low, close) in enumerate(c["bars"])
+                  if step(pos, high, low, close, t, k == 0, lc, "touch")), None)
+  assert (pos.r, pos.why, close_k) == (c["want"]["r"], c["want"]["why"], c["want"]["close_k"])   # exact ==
+  ```
+
+  The cases cover SL, BE, TP1, TP2 and MAX_HOLD for both long and short, the fill bar checking the stop only, same-bar SL first, an exact-touch TP1 and `move_sl_to_be: false`. Every case closes on its last bar.
 - [ ] **Step 2:** run → FAIL. **Step 3:** implement parts + engine + recipes. **Step 4:** all tests PASS, and the legacy tests still PASS. **Step 5:** commit `feat: recipe engine with parts; ported recipes equal legacy trade-by-trade`.
 
 ---
