@@ -32,7 +32,15 @@ const NUM = { type: ['number', 'null'] }
 function call(name, prompt, opts) {
   if (!(name in MODELS)) throw new Error(`research-judge: ${name} is not an agent of this workflow`)
   if (!opts || !opts.schema) throw new Error(`research-judge: agent ${name} called without a schema`)
-  return agent(prompt, { ...opts, agentType: name, model: MODELS[name] })
+  // args.inline_agents: the session did not register this repo's .claude/agents (Claude Code started in another
+  // directory). The same model then runs with the agent file as its binding instructions (tools are not narrowed).
+  const inline = !!(args && args.inline_agents)
+  const p = inline ? `You are the \`${name}\` agent of this repository. Before anything else read .claude/agents/${name}.md`
+    + ` completely: its Role, Inputs, Output contract and Rules are your binding instructions, exactly as if it were your`
+    + ` system prompt (respect its tool limits yourself).
+
+${prompt}` : prompt
+  return agent(p, { ...opts, agentType: inline ? undefined : name, model: MODELS[name] })
 }
 
 // ------------------------------------------------------------------------------------------------------ arguments --

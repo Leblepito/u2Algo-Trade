@@ -101,7 +101,8 @@ def test_script_names_only_roster_agents_with_their_model_alias(script):
 def test_every_agent_call_goes_through_the_roster_helper(script):
     _, src = script
     assert len(re.findall(r"\bagent\(", src)) == 1
-    assert src.count("agentType:") == 1 and "agentType: name, model: MODELS[name]" in src
+    assert src.count("agentType:") == 1 and "agentType: inline ? undefined : name, model: MODELS[name]" in src
+    assert "read .claude/agents/${name}.md" in src                       # inline fallback keeps the agent file binding
     assert "without a schema" in src                                    # the helper refuses a call without schema
 
 

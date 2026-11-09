@@ -25,6 +25,9 @@ it). Spec: `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md` §2.4–§
   that returned nothing (it died or was skipped) is journaled as `failed`, not as a result, so on resume it runs
   again, and so does every agent call after it (each call's cache key chains on the one before; checked in the
   Claude Code 2.1.319 runtime). A wrong answer is a value, so a resume cannot fix it: step 4 says what to do then.
+- When Claude Code was started outside this repository, its `.claude/agents/` are not registered (`agent type
+  'orchestrator' not found`). Then pass `inline_agents: true` in both workflows' `args`: each agent runs on its model
+  (`fable` / `opus`) with its agent file read as binding instructions.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Stage paths explicitly.
 
 ## One iteration
