@@ -1,0 +1,690 @@
+{
+ "recipe": "pin_fvg_touch",
+ "hash": "4576b9ac17f4",
+ "entry_tf": "15m",
+ "costs": "fills",
+ "fill_rule": "through",
+ "uses_kronos": false,
+ "splits": {
+  "search": {
+   "n": 21,
+   "wins": 7,
+   "win_rate": 0.3333333333333333,
+   "total_r": 3.4216286992474556,
+   "avg_r": 0.16293469996416454,
+   "net_avg_r": 0.10576673929568788,
+   "net_total_r": 2.2211015252094453
+  },
+  "validation": {
+   "n": 4,
+   "wins": 2,
+   "win_rate": 0.5,
+   "total_r": 0.1605103494352228,
+   "avg_r": 0.0401275873588057,
+   "net_avg_r": -0.017562844414783063,
+   "net_total_r": -0.07025137765913225
+  }
+ },
+ "search_trades": [
+  {
+   "symbol": "DOGEUSDT",
+   "dir": -1,
+   "open_t": 1673602200000,
+   "close_t": 1673613900000,
+   "entry": 0.08099,
+   "sl": 0.08185338,
+   "tp1": 0.07906,
+   "tp2": 0.07881,
+   "r": 2.380180221918516,
+   "why": "TP2",
+   "legs": [
+    [
+     0.5,
+     "maker"
+    ],
+    [
+     0.5,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 2.342657925826413
+  },
+  {
+   "symbol": "BCHUSDT",
+   "dir": 1,
+   "open_t": 1675724400000,
+   "close_t": 1675724400000,
+   "entry": 132.7,
+   "sl": 131.36674,
+   "tp1": 135.48,
+   "tp2": 135.88,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.089577426758472
+  },
+  {
+   "symbol": "ADAUSDT",
+   "dir": 1,
+   "open_t": 1677272400000,
+   "close_t": 1677277800000,
+   "entry": 0.3657,
+   "sl": 0.35928,
+   "tp1": 0.3776,
+   "tp2": 0.3785,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0512663551401866
+  },
+  {
+   "symbol": "XRPUSDT",
+   "dir": -1,
+   "open_t": 1678303800000,
+   "close_t": 1678315500000,
+   "entry": 0.3951,
+   "sl": 0.3995976,
+   "tp1": 0.3847,
+   "tp2": 0.3846,
+   "r": 2.3234614016364366,
+   "why": "TP2",
+   "legs": [
+    [
+     0.5,
+     "maker"
+    ],
+    [
+     0.5,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 2.2883226609747505
+  },
+  {
+   "symbol": "ETHUSDT",
+   "dir": 1,
+   "open_t": 1697484600000,
+   "close_t": 1697547600000,
+   "entry": 1587.52,
+   "sl": 1569.1953199999998,
+   "tp1": 1626.66,
+   "tp2": null,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.077969601651979
+  },
+  {
+   "symbol": "ETHUSDT",
+   "dir": -1,
+   "open_t": 1706080500000,
+   "close_t": 1706093100000,
+   "entry": 2237.57,
+   "sl": 2259.51,
+   "tp1": 2194.12,
+   "tp2": null,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0917872835004556
+  },
+  {
+   "symbol": "DOGEUSDT",
+   "dir": 1,
+   "open_t": 1708317900000,
+   "close_t": 1708356600000,
+   "entry": 0.08579,
+   "sl": 0.08490984,
+   "tp1": 0.08744,
+   "tp2": null,
+   "r": 1.8746591528812826,
+   "why": "TP1",
+   "legs": [
+    [
+     1.0,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 1.8356707871296012
+  },
+  {
+   "symbol": "BCHUSDT",
+   "dir": -1,
+   "open_t": 1709364600000,
+   "close_t": 1709376300000,
+   "entry": 403.79,
+   "sl": 418.5354,
+   "tp1": 320.21,
+   "tp2": 316.0,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0246457200211592
+  },
+  {
+   "symbol": "ETHUSDT",
+   "dir": 1,
+   "open_t": 1712715300000,
+   "close_t": 1712717100000,
+   "entry": 3516.67,
+   "sl": 3468.6488,
+   "tp1": 3625.35,
+   "tp2": 3630.62,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0659084529332876
+  },
+  {
+   "symbol": "SOLUSDT",
+   "dir": -1,
+   "open_t": 1713131100000,
+   "close_t": 1713132000000,
+   "entry": 141.784,
+   "sl": 144.016458,
+   "tp1": 133.531,
+   "tp2": null,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0571592388300248
+  },
+  {
+   "symbol": "XRPUSDT",
+   "dir": 1,
+   "open_t": 1714177800000,
+   "close_t": 1714180500000,
+   "entry": 0.5189,
+   "sl": 0.5128722,
+   "tp1": 0.5306,
+   "tp2": 0.534,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0774760277381463
+  },
+  {
+   "symbol": "BNBUSDT",
+   "dir": 1,
+   "open_t": 1715171400000,
+   "close_t": 1715194800000,
+   "entry": 580.63,
+   "sl": 576.83402,
+   "tp1": 588.01,
+   "tp2": 589.05,
+   "r": 2.0811490050000283,
+   "why": "TP2",
+   "legs": [
+    [
+     0.5,
+     "maker"
+    ],
+    [
+     0.5,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 2.0199653317456905
+  },
+  {
+   "symbol": "ETHUSDT",
+   "dir": -1,
+   "open_t": 1716048900000,
+   "close_t": 1716178500000,
+   "entry": 3119.91,
+   "sl": 3152.65272,
+   "tp1": 3039.95,
+   "tp2": 3037.5,
+   "r": 0.8447679362007705,
+   "why": "MAX_HOLD",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 0.7590108885272729
+  },
+  {
+   "symbol": "DOGEUSDT",
+   "dir": 1,
+   "open_t": 1719183600000,
+   "close_t": 1719197100000,
+   "entry": 0.12341,
+   "sl": 0.12054841999999999,
+   "tp1": 0.12965,
+   "tp2": 0.13458,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0388138720566957
+  },
+  {
+   "symbol": "BTCUSDT",
+   "dir": 1,
+   "open_t": 1720135800000,
+   "close_t": 1720135800000,
+   "entry": 57726.4,
+   "sl": 56636.5,
+   "tp1": 59905.6,
+   "tp2": 60360.5,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0476683732452519
+  },
+  {
+   "symbol": "BCHUSDT",
+   "dir": 1,
+   "open_t": 1723245300000,
+   "close_t": 1723265100000,
+   "entry": 344.67,
+   "sl": 341.73516,
+   "tp1": 352.98,
+   "tp2": 353.79,
+   "r": 2.969497485382501,
+   "why": "TP2",
+   "legs": [
+    [
+     0.5,
+     "maker"
+    ],
+    [
+     0.5,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 2.9225211595862053
+  },
+  {
+   "symbol": "DOGEUSDT",
+   "dir": -1,
+   "open_t": 1729092600000,
+   "close_t": 1729099800000,
+   "entry": 0.12627,
+   "sl": 0.12817584,
+   "tp1": 0.11877,
+   "tp2": 0.11843,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0596288250850012
+  },
+  {
+   "symbol": "SOLUSDT",
+   "dir": -1,
+   "open_t": 1731892500000,
+   "close_t": 1731901500000,
+   "entry": 239.5,
+   "sl": 242.97498000000002,
+   "tp1": 225.37,
+   "tp2": 223.04,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.062029133980627
+  },
+  {
+   "symbol": "XRPUSDT",
+   "dir": -1,
+   "open_t": 1737090900000,
+   "close_t": 1737196200000,
+   "entry": 3.3492,
+   "sl": 3.3984834000000004,
+   "tp1": 3.1486,
+   "tp2": 3.0621,
+   "r": 4.947913496227921,
+   "why": "TP2",
+   "legs": [
+    [
+     0.5,
+     "maker"
+    ],
+    [
+     0.5,
+     "maker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": 4.920730306756416
+  },
+  {
+   "symbol": "BCHUSDT",
+   "dir": 1,
+   "open_t": 1737205200000,
+   "close_t": 1737261900000,
+   "entry": 464.58,
+   "sl": 456.86443999999995,
+   "tp1": 478.47,
+   "tp2": 479.74,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.0541920482764695
+  },
+  {
+   "symbol": "BNBUSDT",
+   "dir": -1,
+   "open_t": 1738593000000,
+   "close_t": 1738595700000,
+   "entry": 576.2,
+   "sl": 583.64496,
+   "tp1": 549.2,
+   "tp2": null,
+   "r": -1.0,
+   "why": "SL",
+   "legs": [
+    [
+     1.0,
+     "taker"
+    ]
+   ],
+   "src": "pre_choch_fvg",
+   "net_r": -1.069655176119147
+  }
+ ],
+ "per_symbol": {
+  "ADAUSDT": {
+   "search": {
+    "n": 1,
+    "wins": 0,
+    "win_rate": 0.0,
+    "total_r": -1.0,
+    "avg_r": -1.0,
+    "net_avg_r": -1.0512663551401866,
+    "net_total_r": -1.0512663551401866
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  },
+  "BCHUSDT": {
+   "search": {
+    "n": 4,
+    "wins": 1,
+    "win_rate": 0.25,
+    "total_r": -0.030502514617499088,
+    "avg_r": -0.007625628654374772,
+    "net_avg_r": -0.061473508867473825,
+    "net_total_r": -0.2458940354698953
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  },
+  "BNBUSDT": {
+   "search": {
+    "n": 2,
+    "wins": 1,
+    "win_rate": 0.5,
+    "total_r": 1.0811490050000283,
+    "avg_r": 0.5405745025000142,
+    "net_avg_r": 0.4751550778132717,
+    "net_total_r": 0.9503101556265434
+   },
+   "validation": {
+    "n": 1,
+    "wins": 1,
+    "win_rate": 1.0,
+    "total_r": 1.256401687245403,
+    "avg_r": 1.256401687245403,
+    "net_avg_r": 1.179460316313353,
+    "net_total_r": 1.179460316313353
+   }
+  },
+  "BTCUSDT": {
+   "search": {
+    "n": 1,
+    "wins": 0,
+    "win_rate": 0.0,
+    "total_r": -1.0,
+    "avg_r": -1.0,
+    "net_avg_r": -1.0476683732452519,
+    "net_total_r": -1.0476683732452519
+   },
+   "validation": {
+    "n": 1,
+    "wins": 0,
+    "win_rate": 0.0,
+    "total_r": -1.0,
+    "avg_r": -1.0,
+    "net_avg_r": -1.0608729721793393,
+    "net_total_r": -1.0608729721793393
+   }
+  },
+  "DOGEUSDT": {
+   "search": {
+    "n": 4,
+    "wins": 2,
+    "win_rate": 0.5,
+    "total_r": 2.254839374799799,
+    "avg_r": 0.5637098436999497,
+    "net_avg_r": 0.5199715039535793,
+    "net_total_r": 2.079886015814317
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  },
+  "ETHUSDT": {
+   "search": {
+    "n": 4,
+    "wins": 1,
+    "win_rate": 0.25,
+    "total_r": -2.1552320637992297,
+    "avg_r": -0.5388080159498074,
+    "net_avg_r": -0.6191636123896124,
+    "net_total_r": -2.4766544495584495
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  },
+  "LINKUSDT": {
+   "search": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   },
+   "validation": {
+    "n": 1,
+    "wins": 0,
+    "win_rate": 0.0,
+    "total_r": -1.0,
+    "avg_r": -1.0,
+    "net_avg_r": -1.0713448534936139,
+    "net_total_r": -1.0713448534936139
+   }
+  },
+  "SOLUSDT": {
+   "search": {
+    "n": 2,
+    "wins": 0,
+    "win_rate": 0.0,
+    "total_r": -2.0,
+    "avg_r": -1.0,
+    "net_avg_r": -1.059594186405326,
+    "net_total_r": -2.119188372810652
+   },
+   "validation": {
+    "n": 1,
+    "wins": 1,
+    "win_rate": 1.0,
+    "total_r": 0.9041086621898199,
+    "avg_r": 0.9041086621898199,
+    "net_avg_r": 0.8825061317004679,
+    "net_total_r": 0.8825061317004679
+   }
+  },
+  "TRXUSDT": {
+   "search": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  },
+  "XRPUSDT": {
+   "search": {
+    "n": 3,
+    "wins": 2,
+    "win_rate": 0.6666666666666666,
+    "total_r": 6.271374897864357,
+    "avg_r": 2.090458299288119,
+    "net_avg_r": 2.043858979997673,
+    "net_total_r": 6.131576939993019
+   },
+   "validation": {
+    "n": 0,
+    "wins": 0,
+    "win_rate": null,
+    "total_r": 0,
+    "avg_r": null,
+    "net_avg_r": null,
+    "net_total_r": 0
+   }
+  }
+ },
+ "funnel": {
+  "ARMED": 57,
+  "CHOCH_TIMEOUT": 1410,
+  "DISP_TAKEN": 2630,
+  "EXPIRED": 2,
+  "FILLED": 31,
+  "MISSED": 24,
+  "NO_15M_FVG": 5325,
+  "NO_FVG": 1330,
+  "NO_SWEEP": 120309,
+  "NO_TARGET": 39,
+  "PINS": 132910,
+  "REPLACED": 43,
+  "RR_LT_MIN": 311,
+  "SEEN": 12601,
+  "SKIPPED": 0,
+  "TAKEN": 1455
+ }
+}
