@@ -41,7 +41,8 @@ def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: li
 class Targets:
     """TP1/TP2 for a recipe on one symbol's entry chart."""
 
-    def __init__(self, recipe: Recipe, entry_chart: Chart, entry_tf: str, data: dict[str, pd.DataFrame]):
+    def __init__(self, recipe: Recipe, entry_chart: Chart, entry_tf: str, data: dict[str, pd.DataFrame],
+                 symbol: str = ""):
         cfg, trig = recipe.tp, recipe.trigger
         self.cfg, self.pool = cfg, set(cfg.pool)
         self.with_liq = bool(self.pool & LIQ_TAGS)
@@ -49,7 +50,7 @@ class Targets:
         if src_tf == entry_tf:
             self.src, self.j = entry_chart, None
         else:
-            self.src = chart.build(data[src_tf])
+            self.src = chart.build(data[src_tf], symbol, src_tf)
             self.j = chart.close_index(self.src.t, TF_MS[src_tf], entry_chart.t, TF_MS[entry_tf])
         n = len(entry_chart.t)
         self.bsl = self.ssl = np.full(n, math.nan)

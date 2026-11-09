@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Optional
 
 from u2algo.recipe import Lifecycle
@@ -96,3 +96,18 @@ class Trade:
     why: str
     legs: list
     src: str
+
+    def to_dict(self) -> dict:
+        """JSON-ready dict: ``tp2`` NaN → None, legs as [weight, kind] lists."""
+        d = asdict(self)
+        d["tp2"] = None if math.isnan(self.tp2) else self.tp2
+        d["legs"] = [[w, k] for w, k in self.legs]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Trade":
+        """Inverse of ``to_dict`` (extra keys, e.g. ``net_r``, are ignored)."""
+        kw = {f.name: d[f.name] for f in fields(cls)}
+        kw["tp2"] = math.nan if kw["tp2"] is None else kw["tp2"]
+        kw["legs"] = [(w, k) for w, k in kw["legs"]]
+        return cls(**kw)

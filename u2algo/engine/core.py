@@ -74,14 +74,14 @@ def required_intervals(recipe: Recipe, entry_tf: str) -> list[str]:
 class _Run:
     """State of one (recipe, symbol) replay."""
 
-    def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame]):
+    def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = ""):
         self.r, self.rule = recipe, cfg.fill_rule
-        self.ch = chart.build(data[cfg.entry_tf])
+        self.ch = chart.build(data[cfg.entry_tf], symbol, cfg.entry_tf)
         t = self.ch.t
         b = recipe.filters.bias_1d
         self.bias: Optional[np.ndarray] = bias_1d(data["1d"], b.len, t) if b else None
         self.setups, self.funnel = trigger.build_setups(recipe.trigger, cfg.entry_tf, t, data)
-        self.targets = Targets(recipe, self.ch, cfg.entry_tf, data)
+        self.targets = Targets(recipe, self.ch, cfg.entry_tf, data, symbol)
         self.expiry = hours_to_bars(recipe.lifecycle.expiry_h, cfg.entry_tf)
         self.window = hours_to_bars(recipe.structure.window_h, cfg.entry_tf) if recipe.structure.window_h else 0.0
         self.cands: list[Cand] = []
@@ -219,7 +219,8 @@ class _Run:
 
 def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "") -> SymbolResult:
     """Replay ``recipe`` on one symbol. ``data``: interval -> frame (index ``t`` = int64 open ms ascending; float
-    open/high/low/close), at least ``required_intervals(recipe, cfg.entry_tf)``."""
+    open/high/low/close), at least ``required_intervals(recipe, cfg.entry_tf)``. ``symbol`` names the trades and keys
+    the disk feature cache (``u2algo.engine.features``; used only when ``U2ALGO_FEATURES`` is set)."""
     missing = [iv for iv in required_intervals(recipe, cfg.entry_tf) if iv not in data]
     if missing:
         raise ValueError(f"run_symbol: data lacks interval(s) {missing} required by recipe {recipe.name!r}")
@@ -228,4 +229,4 @@ def run_symbol(recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], sy
         raise ValueError(f"run_symbol: trigger.tf {tr.tf} is not a multiple of entry TF {cfg.entry_tf}")
     if len(data[cfg.entry_tf]) == 0:
         return SymbolResult()
-    return _Run(recipe, cfg, data).run(symbol)
+    return _Run(recipe, cfg, data, symbol).run(symbol)

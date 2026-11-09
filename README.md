@@ -30,6 +30,13 @@ python -m venv .venv
   ported legacy setups (`wick_4h`, `sweep_1h`, `pin_fvg_touch`, `pin_fvg_ce`).
 - `u2algo/parts/`, `u2algo/engine/` — recipe parts (trigger / structure / entry / sl / tp / filters) and the
   bar-by-bar engine (`engine.core.run_symbol`); on the golden fixtures it equals the legacy evaluators trade-by-trade.
+- `u2algo/engine/{costs,metrics,features,worker}.py`, `u2algo/research/` — cost models (`flat`, `fills`), split
+  metrics and run JSON, the LuxAlgo feature cache (`U2ALGO_FEATURES`, default `data/features` for CLI backtests),
+  per-symbol worker processes, splits + holdout mask, bootstrap, promotion gate and JSONL ledgers.
+- CLI `python -m u2algo`: `backtest --recipe recipes/wick_4h.yaml --tf 15m` (run JSON under `research/runs/`; search
+  trades only, holdout metrics only with `--open-holdout --reason TEXT`, logged to `research/ledger/holdout.jsonl`),
+  `diff A.yaml B.yaml`, `gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]`,
+  `fetch --symbols BTCUSDT,ETHUSDT --intervals 15m,1h --start 2022-10-01 --end 2026-11-08`.
 - `external/Kronos` — Kronos foundation model (git submodule, MIT; `git submodule update --init` after cloning).
   Used by the Kronos filter part (Plan B).
 
