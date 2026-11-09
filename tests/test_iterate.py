@@ -199,8 +199,11 @@ def test_new_epoch_resets_the_iteration(lab):
     assert _read(root, "research/state.json") == {"epoch": 2, "iteration": 1}
 
 
-def test_committed_state_starts_epoch_1():
-    assert json.loads((ROOT / "research" / "state.json").read_text(encoding="utf-8")) == {"epoch": 1, "iteration": 0}
+def test_committed_state_is_a_valid_state():
+    """research/state.json is versioned and advances with every committed iteration: pin its shape, not its value."""
+    st = json.loads((ROOT / "research" / "state.json").read_text(encoding="utf-8"))
+    assert set(st) == {"epoch", "iteration"} and all(type(v) is int for v in st.values()), st
+    assert st["epoch"] >= 1 and st["iteration"] >= 0, st
 
 
 # ---- batch -----------------------------------------------------------------------------------------------------------
