@@ -7,10 +7,14 @@ Pool tags: OB (opposite unmitigated order block), BB (breaker), FVG, HTF_LIQ (un
 - ``nearest_strict`` (legacy pin ``tp_ob_bb``): TP1 = nearest level, rejected unless its R:R is strictly above min_rr.
 The source chart is the entry chart (``source_tf: entry``) or another interval, read as of its last bar closed by the
 entry bar's close.
+
+``fill_targets`` (``lifecycle.tp1_at_r``) turns the armed limit's picked pair into the open position's targets on the
+fill; arming and the resting limit keep the picked pair.
 """
 from __future__ import annotations
 
 import math
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -36,6 +40,16 @@ def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: li
         return math.nan, math.nan, "RR_LT_MIN"
     beyond = [p for p in lv if (p > tp1 if dir == 1 else p < tp1)]
     return tp1, (beyond[0] if beyond else math.nan), ""
+
+
+def fill_targets(tp1_at_r: Optional[float], dir: int, limit: float, stop: float, tp1: float,
+                 tp2: float) -> tuple[float, float]:
+    """The position's (TP1, TP2) on the fill of a limit armed with the picked ``tp1`` / ``tp2`` (nan = single target):
+    the picked pair when ``tp1_at_r`` is None; else TP1 = limit + dir · tp1_at_r · |limit − stop| (R of the original
+    risk) and TP2 = the picked TP1 (the picked TP2 is dropped)."""
+    if tp1_at_r is None:
+        return tp1, tp2
+    return limit + dir * tp1_at_r * abs(limit - stop), tp1
 
 
 class Targets:

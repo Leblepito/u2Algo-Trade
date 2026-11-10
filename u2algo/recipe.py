@@ -11,7 +11,10 @@ of the hash, so recipe hashes from before it existed are unchanged. The same hol
 from the bar after a closed post-fill bar trades that many R in favour, before TP1; ``u2algo.engine.positions.step``),
 which may be absent from the lifecycle block (= null = off), and for the scalar ``entry.fvg_body_min`` (a number in
 (0, 1], only with ``entry.zone`` 'pre_choch_fvg': the picked FVG's middle candle needs |close - open| >= that share of
-its high - low, ``u2algo.parts.entry``), which may be absent from the entry block (= null = off).
+its high - low, ``u2algo.parts.entry``), which may be absent from the entry block (= null = off), and for the scalar
+``lifecycle.tp1_at_r`` (a number in (0, tp.min_rr): on the fill the position's TP1 leg rests at the limit +/- that
+many R of the original risk and the picked TP1 becomes its TP2, the picked TP2 is dropped; arming keeps the picked
+pair, ``u2algo.parts.tp.fill_targets``), which may be absent from the lifecycle block (= null = off).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -110,6 +113,7 @@ class Lifecycle:
     move_sl_to_be: bool
     max_pending: int
     be_at_r: Optional[float] = None
+    tp1_at_r: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -178,9 +182,10 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
-                "max_pending": _int, "be_at_r": _opt(_float)},
+                "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float)},
 }
-_OPTIONAL = {Entry: {"fvg_body_min"}, Lifecycle: {"be_at_r"}}   # keys that may be absent (= null = the default, off)
+# keys that may be absent (= null = the default, off)
+_OPTIONAL = {Entry: {"fvg_body_min"}, Lifecycle: {"be_at_r", "tp1_at_r"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -249,9 +254,13 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
                     ("filters.kronos.sample_count", k.sample_count if k else None),
-                    ("filters.min_risk_pct", r.filters.min_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r)]:
+                    ("filters.min_risk_pct", r.filters.min_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r),
+                    ("lifecycle.tp1_at_r", r.lifecycle.tp1_at_r)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
+    v = r.lifecycle.tp1_at_r
+    if v is not None and v >= r.tp.min_rr:               # the picked TP1 (reward >= / > min_rr) lies beyond the leg
+        e.append(f"lifecycle.tp1_at_r: must be < tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
         e.append(f"filters.kronos.lookback: must be <= {KRONOS_MAX_CONTEXT} (Kronos max_context), got {k.lookback!r}")
     for path, v in (("filters.kronos.min_move_pct", k.min_move_pct if k else None),
@@ -322,11 +331,11 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``lifecycle.be_at_r`` / ``entry.fvg_body_min`` is left out, as before it existed)."""
+    ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` is left out, as before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("lifecycle", "be_at_r"),
-                   ("entry", "fvg_body_min")):
+                   ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min")):
         if d[sec][k] is None:
             del d[sec][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]

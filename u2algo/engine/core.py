@@ -6,7 +6,10 @@ Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → M
 the structure stage and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
 (the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
 ``positions.step``: not a veto, so no funnel key and no event kind of its own; its exits are ``CLOSED``, why ``BE``).
-Only data closed by bar i's close is used.
+``lifecycle.tp1_at_r`` acts on the fill only (``u2algo.parts.tp.fill_targets``): the position's TP1 is the limit ±
+tp1_at_r · |limit − stop| and its TP2 the picked TP1 (the picked TP2 is dropped); arming (RR_LT_MIN / NO_TARGET) and
+the resting limit (MISSED, EXPIRED, BIAS_FLIP) keep the picked pair. Not a veto: no funnel key, no event kind of its
+own. Only data closed by bar i's close is used.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
@@ -21,7 +24,8 @@ max_pending never binds (Task 3 report).
 
 ``SymbolResult.events`` logs the lifecycle for the paper runner (``u2algo.runner.paper``), in engine order, each at the
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
-``sl``, ``tp1``, ``tp2``, ``src``), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``, ``tp2``, ``src``),
+``sl``, ``tp1``, ``tp2``, ``src``: the picked pair), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``,
+``tp2``, ``src``: the position's targets, as ``TP1`` / ``CLOSED`` and ``Trade.tp1`` / ``Trade.tp2``),
 ``TP1`` (partial at ``tp1``, stop now ``sl``) and ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``).
 A position still open at the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision
 reads it. Prices are floats, ``tp2`` None for a single target (JSON-ready).
@@ -42,7 +46,7 @@ from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d, min_risk
 from u2algo.parts.kronos_filter import KronosFilter
-from u2algo.parts.tp import Targets
+from u2algo.parts.tp import Targets, fill_targets
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe
 from u2algo.timeframes import TF_MS
@@ -257,10 +261,11 @@ class _Run:
                 continue
             for cd in fired:
                 if pos is None or pos.r is not None:
-                    pos, src, open_i = Position(cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2, ti), cd.src, i
+                    tp1, tp2 = fill_targets(lc.tp1_at_r, cd.dir, cd.limit, cd.sl, cd.tp1, cd.tp2)
+                    pos, src, open_i = Position(cd.dir, cd.limit, cd.sl, tp1, tp2, ti), cd.src, i
                     self.events.append({"kind": "FILLED", "t": ti, "dir": int(cd.dir), "open_t": ti,
-                                        "entry": float(cd.limit), "sl": float(cd.sl), "tp1": float(cd.tp1),
-                                        "tp2": _px(cd.tp2), "src": cd.src})
+                                        "entry": float(cd.limit), "sl": float(cd.sl), "tp1": float(tp1),
+                                        "tp2": _px(tp2), "src": cd.src})
                     excursion(pos, hi, lo, True)
                     if step(pos, hi, lo, cl, ti, True, lc, self.rule):
                         done(pos, i)
