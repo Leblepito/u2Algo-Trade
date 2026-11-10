@@ -1,0 +1,54 @@
+# e1-i5 e2-trade-mgmt challenger, 15m, base = old (15m champion wick_4h, 2f7ff8bf04e4). Hypothesis H-e1-i5-15m-1:
+# TP1 partial leg at a fixed 1R -> new lifecycle part `lifecycle.tp1_at_r` (part request tp1_at_r; waits for it:
+# unknown key until built). On the fill the TP1 leg (tp1_close_pct 50, then move_sl_to_be) rests at entry +/- 1.0 x
+# risk; the picked TP1 becomes the runner's TP2 and the picked TP2 is dropped. Arming, RR_LT_MIN and the MISSED cancel
+# keep the picked TP1, so the filled set equals the base's. Only change vs wick_4h: lifecycle.tp1_at_r null -> 1.0
+# (reference rule, not a fit: efloud_reference_videos_analysis.md:190 "TP1 (50% at 1R / First Target)").
+# Evidence (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`):
+#   reached_1r_then_lost 44 losers, loss_share 0.3333333333333333; by_why TP2 n 34 avg_net_r 2.719951874195848.
+#   search_trades of that run, losers (r <= 0.05) with mfe_r >= 1.0: n 44, why SL 43 / MAX_HOLD 1, median mfe_r
+#   1.4553026381577134, mfe_r >= 1.25: 30, >= 1.5: 20, >= 2.0: 9; median TP1 R:R 2.6073736870897486 (winners
+#   1.9368713729000295). Single-target trades (tp2 None) n 39, avg net_r -0.427106672231703, 15 of them losers with
+#   mfe_r >= 1.0. TP1 R:R buckets avg net_r: [0,2) 0.15262336278461006 (n 64), [2,3) -0.2597877793190857 (n 58),
+#   >= 3 -0.29237809592718383 (n 64). Min TP1 R:R of the 186 trades 1.5003872337066546 (> 1.0: the 1R leg always lies
+#   inside the picked TP1). net_r pstdev 1.7098937786268098 (controller direction (b): narrower R spread).
+# Risk: winners' first leg falls from a median TP1 R:R 1.94 to 1.0R; the runner then needs the old TP1.
+name: e1-i5-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e1-i5-15m-1
+  base: wick_4h
+  agent: e2-trade-mgmt
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0              # H-e1-i5-15m-1: TP1 leg at entry +/- 1.0R; picked TP1 -> runner TP2, picked TP2 dropped

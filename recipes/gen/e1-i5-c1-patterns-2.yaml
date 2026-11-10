@@ -1,0 +1,49 @@
+# c1-patterns challenger (H-e1-i5-5m-1), new base e1-i4-c2-fvg-ob-1 (481751f933ec): reclaim speed.
+# pin_sweep displacement window (u2algo/legacy/ict_pin_fvg_eval.py fvg_displacement, n_bars = trigger.disp_bars):
+# after the sweep candle s on sweep_tf (15m), the FVG's middle candle k-1 must lie in s+1..s+disp_bars, so the
+# FVG-completing candle k in s+2..s+disp_bars+1; outcome known only when candle k has closed. disp_bars 4 -> 2 narrows
+# k to s+2..s+3: a sweep that needs 3-4 more closed 15m candles to displace is a weak reclaim and becomes NO_15M_FVG
+# (price beyond the pin extreme inside the shorter window is still DISP_TAKEN).
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): all n 318, losers 232,
+# never_worked (losers with mfe_r < 0.3) 91, loss_share 0.3922413793103448. Funnel of the new base's 5m run
+# (research/runs/e1-i4-c2-fvg-ob-1__481751f933ec__5m.json): NO_15M_FVG 5325, DISP_TAKEN 2630, ARMED 594.
+# Change (one field): trigger.disp_bars 4 -> 2. Everything else = e1-i4-c2-fvg-ob-1.
+name: e1-i5-c1-patterns-2
+meta:
+  hypothesis: H-e1-i5-5m-1
+  base: e1-i4-c2-fvg-ob-1
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2           # CHANGED 4 -> 2: displacement FVG must complete within 2 sweep_tf candles after the sweep candle
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

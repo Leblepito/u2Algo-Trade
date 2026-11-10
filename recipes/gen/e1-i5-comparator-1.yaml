@@ -1,0 +1,58 @@
+# e1-i5 comparator merge, 3m (H-e1-i5-merge-3m). Reference = 3m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json), search net avg R -0.5298068786747617 (n 76).
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e1-i5-c1-patterns-2 -0.1536146406181946 (n 284), e1-i5-e2-trade-mgmt-2 -0.1624117695372398 (n 400),
+#   e1-i5-c1-patterns-1 -0.16372476524193844 (n 304), e1-i5-e2-trade-mgmt-1 -0.33131303704465703 (n 76)
+#   (all four are above the reference).
+# Base = e1-i5-c1-patterns-2 (highest): its 18 diff fields vs wick_4h are taken (trigger kind/tf/sweep_tf/disp_bars/
+#   wait_bars, structure kind/window_h, entry zone/fvg_body_min, sl anchor/buffer_pct/buffer_atr, tp pick/pool/
+#   source_tf/min_rr, filters bias_1d/min_risk_pct).
+# Added one at a time, in search net avg R order:
+#   e1-i5-e2-trade-mgmt-2: its diff vs wick_4h includes taken fields (trigger.disp_bars 4 vs the base's 2, entry.zone,
+#     trigger.kind, ...) -> skipped. (`python -m u2algo diff recipes/gen/e1-i5-c1-patterns-2.yaml
+#     recipes/gen/e1-i5-e2-trade-mgmt-2.yaml` -> lifecycle.tp1_at_r null -> 1.0, trigger.disp_bars 2 -> 4.)
+#   e1-i5-c1-patterns-1: its diff vs wick_4h includes taken fields (trigger.disp_bars, entry.zone, ...) -> skipped.
+#   e1-i5-e2-trade-mgmt-1: only change lifecycle.tp1_at_r null -> 1.0, no taken field -> adopted (validate passes).
+# Result: e1-i5-c1-patterns-2 + lifecycle.tp1_at_r 1.0 (H-e1-i5-15m-1). This is e1-i5-e2-trade-mgmt-2 with
+#   trigger.disp_bars 2 (H-e1-i5-5m-1) instead of 4, a combination no e1-i5 run tested.
+name: e1-i5-comparator-1
+meta:
+  hypothesis: H-e1-i5-merge-3m
+  base: e1-i5-c1-patterns-2
+  agent: comparator
+  merges: [e1-i5-c1-patterns-2, e1-i5-e2-trade-mgmt-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2               # from e1-i5-c1-patterns-2 (base, H-e1-i5-5m-1)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6          # from e1-i5-c1-patterns-2 (base; e1-i4-c2-fvg-ob-1 lineage)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0              # from e1-i5-e2-trade-mgmt-1 (H-e1-i5-15m-1)

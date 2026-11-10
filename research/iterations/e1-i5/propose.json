@@ -1,0 +1,41 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i5-c1-patterns-1.yaml",
+  "recipes/gen/e1-i5-c1-patterns-2.yaml",
+  "recipes/gen/e1-i5-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e1-i5-e2-trade-mgmt-2.yaml"
+ ],
+ "parts": [
+  "tp1_at_r"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i5-5m-1",
+   "change": "trigger.disp_bars 4 -> 2: the 15m displacement FVG must complete within 2 sweep_tf candles after the sweep candle (k in s+2..s+3 instead of s+2..s+5 in fvg_displacement). Otherwise the setup counts as NO_15M_FVG. Everything else = the base recipe (e1-i2-e1-sizing-2 on the old base; e1-i4-c2-fvg-ob-1 on the new base). No new part: disp_bars is an existing optional pin_sweep trigger key (u2algo/recipe.py _TRIGGER_OPTIONAL).",
+   "loss_share": 0.3922413793103448,
+   "rationale": "never_worked is 91 of 232 losers (0.3922413793103448) and these trades stop out fast: bars_held p10/25/50/75/90 = 1/4/12/27/45, mfe_r p50 0.0868. No pre-trade fact separates them: long 49 / short 42, hour buckets 26/32/33, never_worked count 39 / 44 / 8 across the risk buckets 0.5-1 / 1-2 / >=2. Three ledgered levers aimed at this bucket each moved the share by less than 0.02: bias_1d {len 25} 0.3922 -> 0.3902 (e1-i3 report item 2), wick_mult 2.0 -> 0.3757 (item 4), fvg_body_min 0.6 -> 0.3780 (e1-i4 item 1). None changed the reclaim leg's timing; disp_bars is 4 in every pin_sweep recipe in recipes/gen. The e1-i4 report (Next 1) and controller note (a) name disp_bars as the next pre-arm lever. Rule on closed bars: a sweep that needs 3-4 more 15m candles to displace is a weak reclaim. Expected effect: the champion funnel's NO_15M_FVG 5325 rises, ARMED 655 falls, and the never_worked share drops below 0.3922. Caveat: the trade facts do not record displacement timing, so the link between displacement speed and never_worked is untested. A pure subset must also clear a high 5m gate bar: a constant-0 challenger's bootstrap lb against the champion is -0.1587.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i4-c2-fvg-ob-1.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i5-15m-1",
+   "change": "New lifecycle part `lifecycle.tp1_at_r` (null = off) -> 1.0. The TP1 partial leg (tp1_close_pct, then move_sl_to_be) becomes a limit at entry +/- 1.0 x risk. The picked TP1 level becomes the runner's TP2 target and the picked TP2 is dropped. Arming, RR_LT_MIN and the MISSED cancel keep using the picked TP1 level, so the set of filled trades stays the same as the base. This single part also serves the folded duplicates H-e1-i5-5m-2 (tp.tp1_max_rr 1.0: identical behaviour here, because a picked TP1 under min_rr 1.5 / 1.8 always lies beyond 1.0R) and H-e1-i5-3m-2 (tp.pick fixed_rr at min_rr: same mechanism, different R value; the reference value 1R is used). Applied to both bases with everything else unchanged.",
+   "loss_share": 0.3333,
+   "rationale": "L1: 44 losers reached >= 1R and 43 of them then stopped out. mfe_r >= 1.25 for 30 of them, >= 1.5 for 20, >= 2.0 for 9 (median 1.434). Their picked TP1 sat at a median R:R of 2.598 (TP1 R:R minus mfe_r: median 0.874), against 1.929 for winners. Picked TP1 R:R buckets: <2 is +0.1526 avg net (n 64); 2-3 is -0.2598; >=3 is -0.2924. With no TP2 the whole position closes at the far TP1: n 39, avg net -0.4271, 15 reached-1R losers. The 1.0R value is the reference rule, not a fit (efloud_reference_videos_analysis.md:190 'TP1 (50% at 1R / First Target)', :506 'TP1@1R/OB/FVG -> BE. TP2@2R/Level').\n\nThis is new evidence vs the ledger. Line 60 (be_at_r 1.0, 65fe21c4b30d, 15m n 186, -0.0074, not promoted): u2algo losses on that run shows BE 58 (4 winners / 54 losers, net total -4.8759), i.e. paths that traded 1R and came back to entry banked about 0. This part banks the first leg on the same paths, which be_at_r cannot. Line 69 (min_rr 1.0, 153e3790e1e5, n 178, -0.0537) only changes which level is picked; e1-i4 reports reached_1r_then_lost still 32 (0.2759) there.\n\nIt also follows controller direction (b): champion search net_r pstdev is 1.7099, and the champion bootstrapped against itself gives lb -0.2812, so the gate needs a narrower R spread.\n\nFlagged risks: winners' first leg falls from TP1 R:R ~1.929 to 1.0, and runners now target the old TP1 (TP2 34 trades, avg net 2.7200). On e1-i4-c2-fvg-ob-1 15m the category is small (10, 0.1695) and MAX_HOLD runners carry the base (16 trades, net total +35.0789), so the part may cost there.",
+   "needs_part": true,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i4-c2-fvg-ob-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

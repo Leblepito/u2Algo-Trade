@@ -1,0 +1,13 @@
+e1-i5-c1-patterns-1 b469f0baeb63 3m: search n 304 win 25% net avg R -0.1637 | validation n 104 net avg R -0.3184 | 175 s -> research/runs/e1-i5-c1-patterns-1__b469f0baeb63__3m.json
+e1-i5-c1-patterns-1 b469f0baeb63 5m: search n 219 win 25% net avg R -0.0726 | validation n 76 net avg R +0.1190 | 91 s -> research/runs/e1-i5-c1-patterns-1__b469f0baeb63__5m.json
+e1-i5-c1-patterns-1 b469f0baeb63 15m: search n 61 win 31% net avg R +0.0575 | validation n 15 net avg R +0.2586 | 31 s -> research/runs/e1-i5-c1-patterns-1__b469f0baeb63__15m.json
+e1-i5-c1-patterns-2 65f345641ff0 3m: search n 284 win 25% net avg R -0.1536 | validation n 93 net avg R -0.2789 | 167 s -> research/runs/e1-i5-c1-patterns-2__65f345641ff0__3m.json
+e1-i5-c1-patterns-2 65f345641ff0 5m: search n 198 win 26% net avg R -0.0197 | validation n 68 net avg R +0.0658 | 88 s -> research/runs/e1-i5-c1-patterns-2__65f345641ff0__5m.json
+e1-i5-c1-patterns-2 65f345641ff0 15m: search n 55 win 33% net avg R +0.1216 | validation n 14 net avg R +0.1928 | 30 s -> research/runs/e1-i5-c1-patterns-2__65f345641ff0__15m.json
+e1-i5-e2-trade-mgmt-1 1f04b6c7c7f3 3m: search n 76 win 50% net avg R -0.3313 | validation n 15 net avg R +0.0519 | 169 s -> research/runs/e1-i5-e2-trade-mgmt-1__1f04b6c7c7f3__3m.json
+e1-i5-e2-trade-mgmt-1 1f04b6c7c7f3 5m: search n 113 win 50% net avg R -0.2730 | validation n 27 net avg R +0.0405 | 81 s -> research/runs/e1-i5-e2-trade-mgmt-1__1f04b6c7c7f3__5m.json
+e1-i5-e2-trade-mgmt-1 1f04b6c7c7f3 15m: search n 186 win 52% net avg R -0.0449 | validation n 62 net avg R -0.1875 | 31 s -> research/runs/e1-i5-e2-trade-mgmt-1__1f04b6c7c7f3__15m.json
+e1-i5-e2-trade-mgmt-2 5760103b9dab 3m: search n 400 win 47% net avg R -0.1624 | validation n 128 net avg R -0.0404 | 169 s -> research/runs/e1-i5-e2-trade-mgmt-2__5760103b9dab__3m.json
+e1-i5-e2-trade-mgmt-2 5760103b9dab 5m: search n 291 win 52% net avg R -0.0614 | validation n 92 net avg R +0.0268 | 90 s -> research/runs/e1-i5-e2-trade-mgmt-2__5760103b9dab__5m.json
+e1-i5-e2-trade-mgmt-2 5760103b9dab 15m: search n 89 win 45% net avg R -0.0753 | validation n 21 net avg R +0.4723 | 34 s -> research/runs/e1-i5-e2-trade-mgmt-2__5760103b9dab__15m.json
+batch: 12 run(s) written, 0 failed -> research/runs/batch-e1-i5-c1-patterns-1-12.json

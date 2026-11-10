@@ -1,0 +1,55 @@
+# e1-i5 e2-trade-mgmt challenger, 15m, base = new (best 15m search recipe e1-i4-c2-fvg-ob-1, 481751f933ec; no merge).
+# Hypothesis H-e1-i5-15m-1: TP1 partial leg at a fixed 1R -> new lifecycle part `lifecycle.tp1_at_r` (part request
+# tp1_at_r; waits for it: unknown key until built). On the fill the TP1 leg (tp1_close_pct 50, then move_sl_to_be)
+# rests at entry +/- 1.0 x risk; the picked TP1 becomes the runner's TP2 and the picked TP2 is dropped. Arming,
+# RR_LT_MIN and the MISSED cancel keep the picked TP1, so the filled set equals the base's. Only change vs
+# e1-i4-c2-fvg-ob-1: lifecycle.tp1_at_r null -> 1.0 (reference rule: efloud_reference_videos_analysis.md:190).
+# Evidence (`python -m u2algo losses research/runs/e1-i4-c2-fvg-ob-1__481751f933ec__15m.json`): n 89, avg_net_r
+#   0.12314643833853334; reached_1r_then_lost 10 losers, loss_share 0.1694915254237288; by_why MAX_HOLD n 16
+#   net_total_r 35.07890964399675, TP2 n 8, TP1 n 5, BE n 2.
+#   search_trades of that run, losers (r <= 0.05) with mfe_r >= 1.0: n 10, why SL 9 / MAX_HOLD 1, median mfe_r
+#   1.5915626031663148, median TP1 R:R 4.3048976247071415 (winners 2.9094707975983627). Min TP1 R:R of the 89 trades
+#   1.8011289503585126 (> 1.0: the 1R leg always lies inside the picked TP1). net_r pstdev 1.7801541495399644
+#   (controller: the lineage fails the bootstrap on a wide R spread; this part aims at it).
+# Risk: the category is small here (10 losers) and MAX_HOLD runners carry the base; banking 50 % at 1R and moving the
+#   stop to entry may cut those runners (a BE exit where the base held to MAX_HOLD).
+name: e1-i5-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e1-i5-15m-1
+  base: e1-i4-c2-fvg-ob-1
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0              # H-e1-i5-15m-1: TP1 leg at entry +/- 1.0R; picked TP1 -> runner TP2, picked TP2 dropped
