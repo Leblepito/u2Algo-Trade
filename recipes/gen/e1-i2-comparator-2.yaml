@@ -1,0 +1,48 @@
+# comparator merge, 5m (H-e1-i2-merge-5m). Reference = 5m champion wick_4h (search net avg R -0.3946, n 113).
+# Challengers above the reference by search net avg R: e1-i2-e1-sizing-1 +0.3198 (n 40), e1-i2-e1-sizing-2 -0.0198
+# (n 318), e1-i2-c1-patterns-2 -0.0896 (n 271). Below: e1-i2-c1-patterns-1 -0.4346, e1-i2-s2-levels-1 -0.4857.
+# Base = e1-i2-e1-sizing-1 (filters.min_risk_pct null -> 0.5).
+# e1-i2-e1-sizing-2 skipped: its diff includes filters.min_risk_pct, already taken from the base.
+# e1-i2-c1-patterns-2 adopted (no field overlap): trigger pin_sweep 1h / 15m sweep / disp_bars 4 / wick_mult 2.0,
+# structure choch 4 h, entry pre_choch_fvg, sl ext + 0.20 %, tp nearest_strict [HTF_LIQ, LIQ, EQ] 15m min_rr 1.8,
+# filters.bias_1d removed.
+# Result = e1-i2-c1-patterns-2 + filters.min_risk_pct 0.5 (= e1-i2-e1-sizing-2 with wick_mult 2.0).
+name: e1-i2-comparator-2
+meta:
+  hypothesis: H-e1-i2-merge-5m
+  base: e1-i2-e1-sizing-1
+  agent: comparator
+  merges: [e1-i2-e1-sizing-1, e1-i2-c1-patterns-2]
+trigger:
+  kind: pin_sweep            # from e1-i2-c1-patterns-2
+  tf: 1h                     # from e1-i2-c1-patterns-2
+  swing_len: 5
+  wait_bars: null            # from e1-i2-c1-patterns-2
+  body_max: 0.40
+  wick_mult: 2.0             # from e1-i2-c1-patterns-2
+  wick_min: 0.40
+  sweep_tf: 15m              # from e1-i2-c1-patterns-2
+  disp_bars: 4               # from e1-i2-c1-patterns-2
+structure:
+  kind: choch                # from e1-i2-c1-patterns-2
+  window_h: 4                # from e1-i2-c1-patterns-2
+entry:
+  zone: pre_choch_fvg        # from e1-i2-c1-patterns-2
+  price: touch
+sl:
+  anchor: ext                # from e1-i2-c1-patterns-2
+  buffer_pct: 0.20           # from e1-i2-c1-patterns-2
+  buffer_atr: null           # from e1-i2-c1-patterns-2
+tp:
+  pick: nearest_strict       # from e1-i2-c1-patterns-2
+  pool: [HTF_LIQ, LIQ, EQ]   # from e1-i2-c1-patterns-2
+  source_tf: 15m             # from e1-i2-c1-patterns-2
+  min_rr: 1.8                # from e1-i2-c1-patterns-2
+filters:                     # bias_1d removed (from e1-i2-c1-patterns-2)
+  min_risk_pct: 0.5          # from e1-i2-e1-sizing-1 (base)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

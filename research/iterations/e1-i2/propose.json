@@ -1,0 +1,55 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i2-c1-patterns-1.yaml",
+  "recipes/gen/e1-i2-c1-patterns-2.yaml",
+  "recipes/gen/e1-i2-s2-levels-1.yaml",
+  "recipes/gen/e1-i2-e1-sizing-1.yaml",
+  "recipes/gen/e1-i2-e1-sizing-2.yaml"
+ ],
+ "parts": [
+  "min_risk_pct"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i2-5m-1",
+   "change": "New filter part min_risk_pct (default null = off): at arming, skip the setup when |entry - sl| * 100 / entry < min_risk_pct. Entry and sl are both fixed on the closed arming bar. Funnel key RISK_LT_MIN. Recipe value 0.5: the stop-out fee of 0.09 % of entry costs 0.18 R at that risk.",
+   "loss_share": 0.7011,
+   "rationale": "Champion by_risk_pct: <0.25 n 20, avg_cost_r 0.6252, net avg -1.2372; 0.25-0.5 n 53, -0.6159; 0.5-1 +0.0053; 1-2 +0.9180. The far-target losses are mostly the same trades: risk<0.5 with TP1 R:R>=3 has n 39, 38 losers, avg net -1.2945, while risk>=0.5 with TP1>=3R is +0.7607 (n 18). New evidence against ledger e1-i1-e1-sizing-1/-2 (buffer_pct 1.0, not promoted; 5m bootstrap -0.1529 / -0.0954): widening every stop left gross unchanged (sizing-1 5m avg_r -0.1325 vs champion -0.1392). Only avg_cost_r fell (0.2555 -> 0.0594), and losers were held longer (median bars_held 6 -> 40) with RR_LT_MIN 324 -> 644. Even a zero-cost champion bootstraps only to lb -0.1204 (champion vs itself -0.3782). So the gate needs a change in gross edge, and skipping small stops gives one where widening them does not: the in-sample risk>=0.5 subset has avg_r 0.4253, net 0.3198, lb +0.1246 (n 40). Caveat 1: on wick_4h the floor keeps only 40/113 search trades; validation n 27 at the same keep rate is 9.56, below 15. The lb only crosses 0 between 0.40 (-0.1366) and 0.45 (+0.0343), so the result is fragile on the old base. On the new base e1-i1-c2-fvg-ob-2 5m it drops 37 of 354 trades (0.25-0.5 bucket net -0.8299), leaving n 317, avg -0.0162, lb +0.0402 vs the champion (validation n 109). Caveat 2: the in-sample subsets ignore slot effects.",
+   "needs_part": true,
+   "domain_agent": "e1-sizing",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i1-c2-fvg-ob-2.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i2-5m-3",
+   "change": "trigger.wick_mult 1.5 -> 2.0, the reference 2:1 rejection wick/body ratio named in c1-patterns.md.",
+   "loss_share": 0.4253,
+   "rationale": "The 37 never-worked losers (0.4253) have median mfe_r 0.0 and median bars_held 1. 22 stopped within <= 1 bar of the fill, 17 of them on the fill bar: price ran through the zone and the stop together, so the rejection did not hold. wick_4h arms on the closed 4h rejection candle alone (structure none) and accepts a wick of only 1.5x the body, below the reference 2:1. Median bars_held is 31 for winners vs 6 for losers. The ledger has no trigger change on wick_4h. Applies to both bases (htf_wick on wick_4h; the pin_sweep pin bar on e1-i1-c2-fvg-ob-2, also wick_mult 1.5, never_worked 96 losers, 0.365). Expected: SEEN/ARMED down and never_worked loss_share down from 0.4253. Risk: fewer trades on the champion base (validation n 27 vs the floor of 15).",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i1-c2-fvg-ob-2.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i2-5m-2",
+   "change": "tp.pick first_meeting_rr -> nearest_strict, min_rr 1.5 unchanged. TP1 becomes the nearest opposite OB/BB/FVG, and the setup is rejected (RR_LT_MIN) when that level is <= 1.5R, instead of reaching past it to a farther level. Old base only: the new base, e1-i1-c2-fvg-ob-2 (from pin_fvg_touch), already uses nearest_strict.",
+   "loss_share": 0.5747,
+   "rationale": "Champion avg net R falls as TP1 R:R rises: 1.5-2 n 25 -0.0334; 2-3 n 31 -0.2247; 3-5 n 27 -0.5384; >=5 n 30 -0.7418. 22 of the 30 losers that reached 1R had TP1 >= 3R. Median TP1 R:R is 2.221 for winners, 4.6309 for reached-1R losers and 3.48 for never-worked losers. Under first_meeting_rr a far TP1 means every nearer opposite level was skipped. nearest_strict tests the claim that those skipped levels are where price turns. Ledger: s2-levels-1/-2 changed tp.pool / tp.source_tf, not tp.pick, and were not promoted. Limits: keeping only TP1<3R trades in-sample gives n 56, avg -0.1393, lb -0.175. Far TP1 hurts only at risk<0.5 (n 39, -1.2945), not at risk>=0.5 (n 18, +0.7607), so this overlaps H-e1-i2-5m-1 and is unlikely to pass alone. Expected: RR_LT_MIN up from 324, search n down, smaller std (TP1<3R subset std 1.5607 vs 1.7795).",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i1-c2-fvg-ob-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

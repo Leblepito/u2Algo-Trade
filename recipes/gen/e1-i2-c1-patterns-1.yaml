@@ -1,0 +1,52 @@
+# e1-i2 improve, H-e1-i2-5m-3 (C1 confirmation quality): the HTF rejection candle must carry the reference 2:1
+# wick/body ratio (c1-patterns.md: "the reference 2:1 wick/body is wick_mult: 2.0"; mpa_youtube_analysis §3 / §11,
+# efloud_reference_videos_analysis §2) before the setup arms.
+# Base wick_4h (5m TF champion): 4h structure break -> within wait_bars a closed 4h candle with body <= 0.40 range,
+# rejection wick >= wick_mult * body and >= 0.40 range -> limit in the break-window OB/BB. structure none, so the
+# closed 4h wick candle is the only confirmation.
+# Change (one field): trigger.wick_mult 1.5 -> 2.0. body_max / wick_min / wait_bars unchanged. In htf_wicks the scan
+# keeps looking until wait_bars when a candle fails the ratio, so a later, cleaner rejection can still arm.
+# Evidence (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__5m.json`, search split):
+# n 113, 26 winners / 87 losers, avg_net_r -0.3946; never_worked 37 losers, loss_share 0.4253; reached_1r_then_lost
+# 30 losers, loss_share 0.3448; median_bars_held winners 31 vs losers 6; funnel SEEN 3190, ARMED 888, FILLED 162,
+# MISSED 714.
+# Funnel keys this should move: SEEN / ARMED down (fewer qualifying wick candles); never_worked loss_share down.
+# Risk: fewer trades (search n 113 at base).
+name: e1-i2-c1-patterns-1
+meta:
+  hypothesis: H-e1-i2-5m-3
+  base: wick_4h
+  agent: c1-patterns
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 2.0         # was 1.5: reference 2:1 rejection wick / body
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

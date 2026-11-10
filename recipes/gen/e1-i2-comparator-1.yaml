@@ -1,0 +1,54 @@
+# e1-i2 comparator merge, 3m (H-e1-i2-merge-3m). Reference = 3m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json), search net avg R -0.5298068786747617.
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e1-i2-c1-patterns-2 -0.15910839008863414, e1-i2-e1-sizing-2 -0.21829125601025193,
+#   e1-i2-c1-patterns-1 -0.34360766900063355, e1-i2-s2-levels-1 -0.4648895277175999
+#   (e1-i2-e1-sizing-1 -0.6144328589398946 is below the reference: not a component).
+# Base = e1-i2-c1-patterns-2 (highest): e1-i1-c2-fvg-ob-2 logic with trigger.wick_mult 2.0.
+# Added one at a time, in search net avg R order:
+#   e1-i2-e1-sizing-2: its 16 diff fields vs wick_4h shared with the base carry the base's values unchanged
+#     (`python -m u2algo diff recipes/gen/e1-i2-c1-patterns-2.yaml recipes/gen/e1-i2-e1-sizing-2.yaml` shows only
+#     filters.min_risk_pct null -> 0.5 and trigger.wick_mult 2.0 -> 1.5, where 1.5 is the reference value, not a
+#     sizing-2 change); its one new field filters.min_risk_pct 0.5 does not touch a taken field -> adopted.
+#   e1-i2-c1-patterns-1: its only change trigger.wick_mult 2.0 is already the base's value -> nothing to add.
+#   e1-i2-s2-levels-1: its only change tp.pick nearest_strict is already the base's value -> nothing to add.
+# Result: e1-i1-c2-fvg-ob-2 + trigger.wick_mult 2.0 (H-e1-i2-5m-3) + filters.min_risk_pct 0.5 (H-e1-i2-5m-1).
+name: e1-i2-comparator-1
+meta:
+  hypothesis: H-e1-i2-merge-3m
+  base: e1-i2-c1-patterns-2
+  agent: comparator
+  merges: [e1-i2-c1-patterns-2, e1-i2-e1-sizing-2]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0             # from e1-i2-c1-patterns-2 (H-e1-i2-5m-3)
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5          # from e1-i2-e1-sizing-2 (H-e1-i2-5m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

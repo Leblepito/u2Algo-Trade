@@ -1,0 +1,49 @@
+# e1-i2 improve, H-e1-i2-5m-3 (C1 confirmation quality): the 1h pin bar must carry the reference 2:1 wick/body
+# ratio (c1-patterns.md: "the reference 2:1 wick/body is wick_mult: 2.0"; mpa_youtube_analysis §3 / §11,
+# efloud_reference_videos_analysis §2) before a sweep inside it can arm the setup.
+# Base e1-i1-c2-fvg-ob-2 (latest merged recipe): 1h pin (body <= 0.40 range, rejection wick >= wick_mult * body and
+# >= 0.40 range) -> 15m sweep inside the pin's hour -> 15m FVG displacement within disp_bars -> entry-TF CHoCH ->
+# limit at the near edge of the pre-CHoCH FVG; TP1 = opposite liquidity (HTF_LIQ, LIQ, EQ).
+# Change (one field): trigger.wick_mult 1.5 -> 2.0. body_max / wick_min / sweep_tf / disp_bars / structure unchanged.
+# Evidence (`python -m u2algo losses research/runs/e1-i1-c2-fvg-ob-2__1280269ec1f5__5m.json`, search split):
+# n 354, 91 winners / 263 losers, avg_net_r -0.1012; never_worked 96 losers, loss_share 0.3650; reached_1r_then_lost
+# 89 losers, loss_share 0.3384; median_bars_held winners 318 vs losers 33; funnel PINS 132910, SEEN 12601,
+# ARMED 741, FILLED 566.
+# Funnel keys this should move: PINS / SEEN / ARMED down (fewer qualifying pin bars); never_worked loss_share down.
+name: e1-i2-c1-patterns-2
+meta:
+  hypothesis: H-e1-i2-5m-3
+  base: e1-i1-c2-fvg-ob-2
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0             # was 1.5: reference 2:1 rejection wick / body
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters: {}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

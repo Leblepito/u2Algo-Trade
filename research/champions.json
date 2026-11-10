@@ -5,9 +5,9 @@
   "run": "docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json"
  },
  "5m": {
-  "recipe": "recipes/wick_4h.yaml",
-  "hash": "2f7ff8bf04e4",
-  "run": "docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__5m.json"
+  "recipe": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+  "hash": "39b39faeef6a",
+  "run": "research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json"
  },
  "15m": {
   "recipe": "recipes/wick_4h.yaml",

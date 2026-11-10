@@ -1,0 +1,46 @@
+# e1-sizing challenger (H-e1-i2-5m-1), new base e1-i1-c2-fvg-ob-2: skip setups whose stop is too tight for the
+# fixed costs. New filter part min_risk_pct (requested this iteration; default null = off): at arming, after
+# SL_INVALID, skip when |entry - sl| * 100 / entry < 0.5 (funnel key RISK_LT_MIN). entry (limit) and sl are both fixed
+# on the closed arming bar. At 0.5 % risk the stop-out fee of 0.09 % of entry costs 0.18 R.
+# Search evidence (research/runs/e1-i1-c2-fvg-ob-2__1280269ec1f5__5m.json search_trades): base n 354, avg_r -0.0076,
+# net avg -0.1012, bootstrap lb vs the 5m champion -0.0353. In-sample subset risk >= 0.5: n 317, avg_r 0.0643,
+# net avg -0.0162, lb vs champion +0.0402 (risk >= 0.45: lb -0.0136; >= 0.60: lb +0.0070) -> ignores slot effects.
+# Change (one field): filters.min_risk_pct null -> 0.5. Everything else = e1-i1-c2-fvg-ob-2.
+name: e1-i2-e1-sizing-2
+meta:
+  hypothesis: H-e1-i2-5m-1
+  base: e1-i1-c2-fvg-ob-2
+  agent: e1-sizing
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # NEW (part request min_risk_pct): skip at arming when |entry - sl| * 100 / entry < 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

@@ -1,0 +1,48 @@
+# e1-i2 improve, H-e1-i2-5m-2 (S2 target choice): challenger of the 5m champion wick_4h (old base only; the new base
+# e1-i1-c2-fvg-ob-2 already uses nearest_strict).
+# Only change: tp.pick first_meeting_rr -> nearest_strict; tp.pool / tp.source_tf / tp.min_rr (1.5) unchanged.
+# TP1 = the nearest opposite entry-chart OB / BB / FVG; the setup is rejected (RR_LT_MIN) when that level is <= 1.5R,
+# instead of reaching past it to a farther level >= 1.5R. TP2 = next level beyond TP1, as before.
+# Evidence (champion 5m search_trades, docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__5m.json): avg net R by TP1 R:R
+# 1.5-2 n 25 -0.0334 / 2-3 n 31 -0.2247 / 3-5 n 27 -0.5384 / >=5 n 30 -0.7418; TP1 R:R median 3.0251; 22 of the
+# 30 losers that reached 1R had TP1 >= 3R.
+# Keys expected to move: funnel RR_LT_MIN (324) up, search n (113) down, reached_1r_then_lost loss_share (0.3448)
+# down; NO_TARGET can now appear (nearest_strict reports an empty pool separately).
+name: e1-i2-s2-levels-1
+meta:
+  hypothesis: H-e1-i2-5m-2
+  base: wick_4h
+  agent: s2-levels
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: nearest_strict     # was first_meeting_rr: nearest opposite level, rejected unless R:R > min_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
