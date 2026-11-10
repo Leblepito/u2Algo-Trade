@@ -1,0 +1,63 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i6-e1-sizing-1.yaml",
+  "recipes/gen/e1-i6-e1-sizing-2.yaml",
+  "recipes/gen/e1-i6-c3-po3-1.yaml",
+  "recipes/gen/e1-i6-c3-po3-2.yaml",
+  "recipes/gen/e1-i6-s3-regime-1.yaml",
+  "recipes/gen/e1-i6-s3-regime-2.yaml",
+  "recipes/gen/e1-i5-comparator-1.yaml"
+ ],
+ "parts": [
+  "session_utc",
+  "session_utc"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i6-15m-1",
+   "change": "filters.min_risk_pct null -> 1.0 on wick_4h (existing filter part: at arming, skip when |entry - sl| * 100 / entry < 1.0, funnel RISK_LT_MIN); on the new base the same key goes 0.5 -> 1.0. Everything else = base. No new part.",
+   "loss_share": 0.696969696969697,
+   "rationale": "Targets L1: 92 of 132 losers have risk_pct < 1.0 (0.696969696969697). risk < 1.0 trades: n 125, avg_r -0.10794284071669055, avg_net_r -0.25748197913715226, avg_cost_r 0.1495391384204617. risk >= 1.0: n 61, avg_r 0.19003590027882727, avg_net_r 0.13398775853298914, avg_cost_r 0.05604814174583813 (C:/tmp/la_e1i6/risk.py). The threshold comes from the cost model, not from the bucket: the e1-i1-e1-sizing-1 header says 'SL-exit fees 0.09 % of entry -> <= 0.09 R once risk >= 1 %'. New evidence against ledger line 42 (e1-i2-e1-sizing-1, min_risk_pct 0.5 on wick_4h 15m: search -0.0891936827510078, lb -0.2703, not promoted). The in-sample risk >= 0.5 subset reproduces that run exactly (avg_net_r -0.0891936827510078), so the subset numbers are a faithful preview. The >= 1.0 subset is n 61, avg_net_r +0.13398775853298914, in-sample bootstrap lb vs champion -0.19346099640923192 (the champion against itself gives -0.2811571623341007). Same sign on wick_4h 5m (risk >= 1.0 n 8, avg_net_r 1.5779723030730497), but 3m has only n 1. Overlap warning: the loss sits in L4 (outside London and risk < 1: n 70, 58 losers, avg_net_r -0.660789568173839). London with risk < 1 is +0.25581858872772173 (n 55), and London with risk >= 1 is only +0.05605201108390705 (n 25). So H-1 and H-2 are substitutes; merging them should not beat either one alone. Risks: thin n 61; slot effects ignored; e1-sizing was already active in e1-i1..i3.",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i5-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i6-15m-2",
+   "change": "New filter part session_utc {start_h: 8, end_h: 17} (absent = off): a resting limit may fill only on an entry bar whose open time is 08:00-16:59 UTC (London session); a touch on a bar that opens outside the window cancels the limit (funnel key OFF_SESSION). A clock rule known before the bar; arming, expiry and MISSED unchanged. Everything else = base. This is the iteration's single new part; H-e1-i6-3m-3 reuses it with another value.",
+   "loss_share": 0.5984848484848485,
+   "rationale": "Targets L3: 79 of 132 losers fill outside 08-17 UTC (0.5984848484848485). hour_utc is the fill bar's open hour (u2algo/research/losses.py). The window is fixed by the reference, not taken from the losses: efloud_reference_videos_analysis.md:470-471 'Asian (00:00-08:00): Range, false breakouts, AVOID trend entries' / 'London (08:00-17:00): True breakouts, BEST for trend entries'; :391 'London Close (17:00 UTC): Profit taking, range bound'; efloud_trade_agents_team.md:159-160. Outside the window: n 106, 27 winners, avg_net_r -0.37248412055428365, net_total_r -39.483316778754066. Inside: n 80, 27 winners, avg_net_r +0.19339153321402966, net_total_r +15.471322657122371 (C:/tmp/la_e1i6/facts.py). The window also separates never_worked, which is the trade fact the e1-i5 report asked for: never_worked rate is 33/106 (0.3113207547169811) outside vs 10/80 (0.125) inside. losses buckets: 16-24 avg_net_r -0.3160906836624225, 00-08 -0.2626765478693005, 08-16 +0.19923066863666497. The in-sample kept-set lb vs champion is -0.09659076661324746, better than every 15m wick_4h challenger in the ledger (line 60 -0.1389, line 90 -0.1549), but still <= 0. Caveat: the effect does not hold across TFs. On wick_4h 3m London is -0.7104297644688292 vs outside -0.33942059364858235; on 5m it is -0.31939796689155003 vs -0.463442792406938 (C:/tmp/la_e1i6/xtf.py). This hypothesis is a substitute for H-1 (shared cell L4).",
+   "needs_part": true,
+   "domain_agent": "c3-po3",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i5-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i6-3m-3",
+   "change": "No fills from the London close 17:00 UTC to the Asia open 00:00 UTC: a resting limit touched on an entry bar that opens 17:00-23:59 UTC is cancelled (funnel key OFF_SESSION). Expressed with the part built for H-e1-i6-15m-2 as filters.session_utc {start_h: 0, end_h: 17} (the loss-analyst's `skip_fill_utc {from_h: 17, to_h: 24}`; same semantics: cancel on touch outside the window, arming / expiry / MISSED unchanged). Everything else = base. No separate part request: s3-regime's challengers list the session_utc part and wait for its build.",
+   "loss_share": 0.12903225806451613,
+   "rationale": "Champion: 9 fills in 17-24, 1 winner / 8 losers (8/62 = 0.1290), avg net -0.9173 against -0.4778 for the other 67. Of the windows checked, this is the only one that does worse than the rest on all six runs, across both lineages and all three TFs. New-base entries (c1-patterns-2 3m): 79 fills, 60 losers (0.2817 of its losers), avg net -0.3379 vs rest -0.0826 (n 205). trade-mgmt-2 3m: -0.3012 vs -0.1091 (n 289). e1-i4-c2-fvg-ob-1 3m: -0.3902 vs -0.1591. 5m champion: -0.2058 vs +0.0503 (n 231). wick_4h 15m: -0.4823 vs +0.0117 (n 133). The losses 16-24 bucket is negative on each run as well (champion -0.5368, c1-patterns-2 -0.2463, 5m -0.2485, 15m -0.3161), and the e1-i5 report (Next 6) says it 'survives every lever of e1-i3..i5'. The edge used here is the reference boundary 17:00, not the bucket edge, so the same rule can come from the 5m and 15m analysts (orchestrator rule 2). Caveat: the champion share is small (9 search trades). On the old base the validation floor applies (champion validation n 15 = floor, ledger line 0); the new base is where it can show. s3-regime has not been active in epoch 1; not in the ledger. If H-e1-i6-3m-1 builds the part first, this one needs no new part.",
+   "needs_part": true,
+   "domain_agent": "s3-regime",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i5-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [
+  {
+   "path": "recipes/gen/e1-i5-comparator-3.yaml",
+   "reason": "controller: duplicate of recipes/gen/e1-i5-comparator-1.yaml (same hash 9d695ebed141); run once"
+  }
+ ],
+ "families": null
+}

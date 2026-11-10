@@ -1,0 +1,52 @@
+# e1-i6 c3-po3, improve, 15m (H-e1-i6-15m-2). Base = latest merge e1-i5-comparator-3 (9d695ebed141), unchanged except
+# one new filter part: filters.session_utc {start_h: 8, end_h: 17} (WAITS FOR THE PART, request `session_utc`). A
+# resting limit may fill only on an entry bar whose open time is 08:00-16:59 UTC (London session); a touch on a bar that
+# opens outside the window cancels the limit (funnel OFF_SESSION). Arming, expiry and MISSED unchanged.
+# Window from the reference (efloud_reference_videos_analysis.md "SESSION TIME RULES": "London (08:00-17:00): True
+# breakouts, BEST for trend entries"), the same value as e1-i6-c3-po3-1.
+# CAVEAT (this base has no run yet; closest run = e1-i5-c1-patterns-2 15m, 65f345641ff0, = this base without
+# lifecycle.tp1_at_r): its search_trades split the other way (printed by C:/tmp/c3po3_e1i6_split.py): in 08-17 n 19,
+# winners 6, avg_net_r -0.13880259166679115, net_total_r -2.637249241669032; out n 36, winners 12, avg_net_r
+# 0.2590638995353486, net_total_r 9.32630038327255. `losses` by_hour_utc: 00-08 avg_net_r 0.3706808443187949,
+# 08-16 -0.13880259166679115, 16-24 0.08366584344707591. The window is kept fixed (reference rule, not fitted).
+name: e1-i6-c3-po3-2
+meta:
+  hypothesis: H-e1-i6-15m-2
+  base: e1-i5-comparator-3
+  agent: c3-po3
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 8, end_h: 17}   # H-e1-i6-15m-2: fill only on entry bars opening 08:00-16:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

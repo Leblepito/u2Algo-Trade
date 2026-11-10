@@ -1,0 +1,55 @@
+# s3-regime challenger (H-e1-i6-3m-3), new base e1-i5-comparator-1 (hash 9d695ebed141): session regime skip - no
+# fills from the London close 17:00 UTC to the Asia open 00:00 UTC. Filter part filters.session_utc {start_h, end_h}
+# (the part requested for H-e1-i6-15m-2; funnel key OFF_SESSION): a resting limit touched on an entry bar whose open
+# hour (UTC) lies outside [start_h, end_h) is cancelled instead of filled; arming / expiry / MISSED / BIAS_FLIP
+# unchanged. Waits for that part (not valid until it is built).
+# Search evidence (comparator-1 has no run yet; it is e1-i5-c1-patterns-2 + lifecycle.tp1_at_r 1.0), search_trades by
+# hour_utc of open_t:
+#   research/runs/e1-i5-c1-patterns-2__65f345641ff0__3m.json: 17-24 n 79, 19 winners / 60 losers (loss_share
+#     0.28169014084507044), avg_net_r -0.3379221792044138; 00-17 n 205, avg_net_r -0.08258880867521257.
+#   research/runs/e1-i5-e2-trade-mgmt-2__5760103b9dab__3m.json (tp1_at_r 1.0, disp_bars 4): 17-24 n 111, avg_net_r
+#     -0.30119855561670644; 00-17 n 289, avg_net_r -0.10910611813647576.
+# The boundary is the calendar session edge (London close / Asia open), not a search-split regime boundary.
+# Slot effects (a cancelled fill frees the one-position slot) ignored.
+# Change (one field): filters.session_utc null -> {start_h: 0, end_h: 17}. Everything else = e1-i5-comparator-1.
+name: e1-i6-s3-regime-2
+meta:
+  hypothesis: H-e1-i6-3m-3
+  base: e1-i5-comparator-1
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}   # H-e1-i6-3m-3: fills only on entry bars opening 00:00-16:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

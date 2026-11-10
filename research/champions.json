@@ -1,8 +1,8 @@
 {
  "3m": {
-  "recipe": "recipes/wick_4h.yaml",
-  "hash": "2f7ff8bf04e4",
-  "run": "docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json"
+  "recipe": "recipes/gen/e1-i6-s3-regime-2.yaml",
+  "hash": "de3f5dd33897",
+  "run": "research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json"
  },
  "5m": {
   "recipe": "recipes/gen/e1-i2-e1-sizing-2.yaml",
