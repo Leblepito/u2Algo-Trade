@@ -70,7 +70,8 @@ Loss signatures you own: losses concentrated in ≤ 2 symbols, same-direction lo
   has a `holdout` key is one of them: stop and report it.
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/` (never `tests/golden/` or `tests/data/`: legacy characterization fixtures), `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
-  in `research/runs/`, the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  in `research/runs/` and `research/runs-kronos/` (same keys; a Kronos run has no `search_trades` and no
+  `per_symbol.*.search`), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
   champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); choices rest on search-split evidence,
@@ -79,5 +80,6 @@ Loss signatures you own: losses concentrated in ≤ 2 symbols, same-direction lo
   command you show; no estimates, no mental arithmetic.
 - One hypothesis per challenger: every field `diff` lists traces to `meta.hypothesis`; `meta` is the only free-form
   recipe key. Skip a recipe whose hash (header of `diff`) already appears in the ledger.
+- `filters.kronos`: `lookback: 256`, `sample_count: 1` unless the hypothesis argues otherwise (forecast run time).
 - Write only your own `recipes/gen/` files; never edit `recipes/*.yaml`, `u2algo/`, `tests/` or another agent's files.
 - Never propose dropping symbols that lost in the search split: the symbol set is fixed by the spec (§2.1).

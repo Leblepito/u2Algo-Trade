@@ -12,7 +12,9 @@ export const meta = {
 
 // Controller glue and what happens with the result: docs/research/RUNBOOK.md. Agent contracts: .claude/agents/.
 // args: epoch E, iteration I, batch = path of the batch JSON written by `python -m u2algo batch`, champions =
-// research/champions.json ({tf: {recipe, hash, run} | null}) at the start of the iteration.
+// research/champions.json ({track: {recipe, hash, run} | null}; track = an entry TF or its optional <tf>-kronos track)
+// at the start of the iteration. A run is gated and audited against its track's champion (<tf>-kronos when its
+// uses_kronos is true); comparators get the plain runs only (Kronos runs carry no search trades to overlap).
 // Returns {verdicts, rationale, merged, unaudited, audits, runs, failures, comparisons}: `verdicts` becomes
 // VERDICTS.json and `rationale` RATIONALE.md for `python -m u2algo finish-iteration`; `merged` (the comparator merges)
 // goes into the next iteration's batch. Compare and Audit run concurrently; the gate itself is code (finish-iteration).
@@ -24,6 +26,7 @@ const MODELS = {
   'overfit-auditor': 'opus',
 }
 const TFS = ['3m', '5m', '15m']
+const KRONOS_TRACKS = TFS.map(tf => `${tf}-kronos`)       // docs/research/RUNBOOK.md "Kronos recipes"
 const PY = '.venv/Scripts/python'
 const STR = { type: 'string' }
 const NUM = { type: ['number', 'null'] }
@@ -53,9 +56,18 @@ if (typeof BATCH !== 'string' || !BATCH.endsWith('.json')) {
 }
 const CHAMPIONS = A.champions
 if (!CHAMPIONS || typeof CHAMPIONS !== 'object' || Array.isArray(CHAMPIONS)) {
-  throw new Error('args.champions must be the research/champions.json object ({tf: {recipe, hash, run} | null})')
+  throw new Error('args.champions must be the research/champions.json object ({track: {recipe, hash, run} | null})')
+}
+for (const [tf, c] of Object.entries(CHAMPIONS)) {
+  if (![...TFS, ...KRONOS_TRACKS].includes(tf)) {
+    throw new Error(`args.champions.${tf}: a track is one of ${[...TFS, ...KRONOS_TRACKS].join(', ')}`)
+  }
+  if (c !== null && !(c && typeof c.recipe === 'string' && typeof c.run === 'string' && typeof c.hash === 'string')) {
+    throw new Error(`args.champions.${tf} must be null or {recipe, hash, run}`)
+  }
 }
 const champ = tf => CHAMPIONS[tf] || null
+const trackOf = r => r.uses_kronos ? `${r.tf}-kronos` : r.tf
 const json = x => JSON.stringify(x, null, 1)
 
 const CTX = [
@@ -64,8 +76,8 @@ const CTX = [
     `\`python -m u2algo ...\`, and \`${PY} -m pytest ...\` for tests.`,
   'Your agent file (Role, Inputs, Output contract, Rules) governs; your final answer is its Output contract JSON.',
 ].join('\n')
-const CHAMP_TEXT = TFS.map(tf => champ(tf) ? `- ${tf}: recipe ${champ(tf).recipe} (hash ${champ(tf).hash}), run ${champ(tf).run}`
-                                           : `- ${tf}: no champion`).join('\n')
+const CHAMP_TEXT = [...TFS, ...KRONOS_TRACKS].map(t => champ(t)
+  ? `- ${t}: recipe ${champ(t).recipe} (hash ${champ(t).hash}), run ${champ(t).run}` : `- ${t}: no champion`).join('\n')
 
 // -------------------------------------------------------------------------------------------------------- schemas --
 const GATE_OUT = { type: 'object', required: ['promote', 'reasons'],
@@ -77,7 +89,8 @@ const VALIDATION = { type: 'object', required: ['n', 'net_avg_r'], properties: {
 const GATE_SCHEMA = {
   type: 'object', required: ['runs', 'failures'],
   properties: {
-    runs: { type: 'array', items: { type: 'object', required: ['recipe', 'tf', 'path', 'hash', 'search', 'validation', 'gate'],
+    runs: { type: 'array', items: { type: 'object',
+      required: ['recipe', 'tf', 'path', 'hash', 'uses_kronos', 'search', 'validation', 'gate'],
       properties: { recipe: STR, tf: { type: 'string', enum: TFS }, path: STR, hash: STR, costs: STR, fill_rule: STR,
                     uses_kronos: { type: 'boolean' }, search: SEARCH, validation: VALIDATION,
                     gate: { ...GATE_OUT, type: ['object', 'null'] } } } },
@@ -133,9 +146,11 @@ const table = await call('backtest-analyst', [
   '',
   `The controller has already run the batch; its batch JSON is ${BATCH}. Do not run validate, batch or backtest ` +
     '(your Inputs steps 1-2): run only step 3, once for every entry of the batch JSON\'s `runs`:',
-  `\`${PY} -m u2algo gate --challenger <run> --champion <champion run of its tf>\` — without --champion for a TF that ` +
-    'has no champion, and without --auditor (it defaults to OK: this is the numeric gate).',
-  `Champions at the start of the iteration:\n${CHAMP_TEXT}`,
+  `\`${PY} -m u2algo gate --challenger <run> --champion <champion run of its track>\` — the track is <tf>-kronos ` +
+    'when the run JSON\'s `uses_kronos` is true (a Kronos recipe, run JSON in research/runs-kronos/), else its tf; ' +
+    'without --champion for a track that has no champion, and without --auditor (it defaults to OK: this is the ' +
+    'numeric gate).',
+  `Champions per track at the start of the iteration:\n${CHAMP_TEXT}`,
   'Report one `runs` item per batch entry, in batch order: `path` = the entry\'s `run` value exactly as written in the ' +
     'batch JSON, `recipe` = the entry\'s `recipe` (the recipe file path), `tf` = its tf; `hash`, `costs`, `fill_rule`, ' +
     '`uses_kronos`, `search` and `validation` copied from the run JSON; `gate` = the printed JSON. Copy the batch ' +
@@ -149,10 +164,17 @@ for (const r of table.runs) {
   else runs.push(r)
 }
 if (table.failures.length) log(`Gate: ${table.failures.length} failed batch run(s), not gated: ${json(table.failures)}`)
-const tfs = TFS.filter(tf => runs.some(r => r.tf === tf))
+const tracks = [...TFS, ...KRONOS_TRACKS].filter(t => runs.some(r => trackOf(r) === t))
+const plain = runs.filter(r => !r.uses_kronos)
+const tfs = TFS.filter(tf => plain.some(r => r.tf === tf))
 const auditees = runs.filter(r => r.gate === null || r.gate.promote)
-log(`Gate: ${runs.length} run(s) on ${tfs.join(', ') || 'no TF'}; ${auditees.length} pass the numeric gate (or have ` +
-    'no gate output) and go to the overfit-auditor')
+log(`Gate: ${runs.length} run(s) on ${tracks.join(', ') || 'no track'}; ${auditees.length} pass the numeric gate (or ` +
+    'have no gate output) and go to the overfit-auditor')
+const kronosRuns = runs.filter(r => r.uses_kronos)
+if (kronosRuns.length) {
+  log(`Compare: no comparator for the Kronos run(s) ${kronosRuns.map(r => r.path).join(', ')} (no search trades ` +
+      'to overlap)')
+}
 
 // --------------------------------------------------------------------------------------------- Compare and Audit --
 function comparePrompt(tf) {
@@ -160,8 +182,9 @@ function comparePrompt(tf) {
   return [
     CTX,
     '',
-    `Compare the ${tf} runs of batch ${BATCH} (the challengers):`,
-    runs.filter(r => r.tf === tf).map(r => `- ${r.recipe} -> ${r.path}`).join('\n'),
+    `Compare the ${tf} runs of batch ${BATCH} (the challengers; its Kronos runs are gated in their own track and are ` +
+      'not yours):',
+    plain.filter(r => r.tf === tf).map(r => `- ${r.recipe} -> ${r.path}`).join('\n'),
     c ? `The reference is the ${tf} champion: recipe ${c.recipe}, run ${c.run} (reference_is_champion true; your Role).`
       : `No ${tf} champion: the reference is the epoch-0 run of the 4 ported recipes with the highest search net avg R ` +
         `on ${tf} (reference_is_champion false; your Role).`,
@@ -176,7 +199,7 @@ function comparePrompt(tf) {
 }
 
 function auditPrompt(r) {
-  const c = champ(r.tf)
+  const t = trackOf(r), c = champ(t)
   return [
     CTX,
     '',
@@ -184,7 +207,7 @@ function auditPrompt(r) {
     `- run: ${r.path}`,
     `- challenger recipe: ${r.recipe}`,
     `- tf: ${r.tf}`,
-    `- champion run of ${r.tf}: ${c ? c.run : 'none (first champion of this TF: only criteria 1-2 apply)'}`,
+    `- champion run of ${t}: ${c ? c.run : 'none (first champion of this track: only criteria 1-2 apply)'}`,
     `- champion recipe: ${c ? c.recipe : 'none'}`,
     `- numeric gate output: ${r.gate ? JSON.stringify(r.gate) : 'none reported (audited to be safe)'}`,
   ].join('\n')
@@ -235,7 +258,8 @@ const rationale = await call('orchestrator', [
   `- overfit-auditor verdicts:\n${json(audits)}`,
   unaudited.length ? `- runs without a verdict (auditor failed): ${unaudited.join(', ')}` : '',
   `For each audited run quote \`${PY} -m u2algo gate --challenger <run> --champion <champion run> --auditor <verdict>\` ` +
-    '(without --champion when its TF has none) in ## Decision; for the other runs quote their numeric gate reasons.',
+    '(the champion of its track, <tf>-kronos for a run with uses_kronos true; without --champion when its track has ' +
+    'none) in ## Decision; for the other runs quote their numeric gate reasons.',
 ].filter(Boolean).join('\n'), { label: 'orchestrator rationale', phase: 'Rationale', schema: RATIONALE_SCHEMA })
 if (!rationale) throw new Error('Rationale: the orchestrator returned no rationale; resume this workflow')
 

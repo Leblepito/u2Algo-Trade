@@ -150,5 +150,5 @@ with the old ones (it would also skip its own baseline). So each champion gets a
 - A downtime longer than 30 days loses the events in between: the window is 30 days.
 - The paper events equal a full replay on the test fixtures, but the sliding window can drift on live data. The drift
   report measures this; nothing reconciles it automatically.
-- A Kronos recipe would call Kronos at every wake, and over the whole history in the drift replay. Kronos recipes are
-  on hold anyway (`docs/research/RUNBOOK.md`).
+- A Kronos recipe would call Kronos at every wake, and over the whole history in the drift replay (the research loop
+  runs Kronos recipes in their own champion tracks: `docs/research/RUNBOOK.md`, "Kronos recipes").

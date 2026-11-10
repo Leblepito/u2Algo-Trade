@@ -4,17 +4,20 @@
 ``finish(E, I, batch, verdicts, rationale)`` accepts only the next iteration (same epoch, I = state + 1) and, after every
 input has been checked (nothing is written when one check fails):
 
-1. gates each run of the batch JSON (``python -m u2algo batch``) with ``u2algo.research.gate.decide`` against its TF's
-   champion at the start of the iteration (``research/champions.json``), with the overfit-auditor verdict from
-   VERDICTS.json (``{"<run path>": "OK" | "WARN" | "BLOCK"}``). A run without a verdict is gated as ``OK`` only to find
+1. gates each run of the batch JSON (``python -m u2algo batch``) with ``u2algo.research.gate.decide`` against its
+   track's champion at the start of the iteration (``research/champions.json``), with the overfit-auditor verdict from
+   VERDICTS.json (``{"<run path>": "OK" | "WARN" | "BLOCK"}``). The track is the entry TF, or ``<tf>-kronos`` for a
+   recipe with ``filters.kronos`` (scored on other split windows: never gated against the plain TF champion; the first
+   such run with search n >= 30 becomes that track's champion). A run without a verdict is gated as ``OK`` only to find
    out whether it passes: if it does, the auditor never saw it and the iteration is refused;
-2. per TF, of the promoted runs the one with the highest search net avg R becomes champion (the first one on a tie);
+2. per track, of the promoted runs the one with the highest search net avg R becomes champion (the first one on a tie);
 3. appends one record per run to ``research/ledger/iterations.jsonl``: epoch, iteration, recipe, hash, entry_tf, costs,
-   fill_rule, splits (search and pooled validation, as in the run), champion (the compared champion's recipe name or
-   null), auditor (verdict or null when not audited), gate {promote, reasons}, selected (became champion), run,
-   recipe_path, meta (the recipe's ``meta``), rationale (path of the iteration report holding the orchestrator's
-   rationale — the text lives there once, not in every ledger line);
-4. updates ``research/champions.json`` (``{tf: {"recipe": path, "hash": h, "run": path} | null}``) for the new champions;
+   fill_rule, uses_kronos, splits (search and pooled validation, as in the run), champion (the compared champion's
+   recipe name or null), auditor (verdict or null when not audited), gate {promote, reasons}, selected (became
+   champion), run, recipe_path, meta (the recipe's ``meta``), rationale (path of the iteration report holding the
+   orchestrator's rationale — the text lives there once, not in every ledger line);
+4. updates ``research/champions.json`` (``{track: {"recipe": path, "hash": h, "run": path} | null}``; a ``<tf>-kronos``
+   key appears with its first champion) for the new champions;
 5. writes ``docs/reports/research/e{E}-i{I}.md`` (run table, champions, the rationale text);
 6. advances the state to (E, I).
 
@@ -29,6 +32,7 @@ from pathlib import Path
 
 from u2algo.recipe import load_recipe, recipe_hash
 from u2algo.research import gate, ledger
+from u2algo.research.splits import recipe_uses_kronos
 
 STATE = Path("research/state.json")
 CHAMPIONS = Path("research/champions.json")
@@ -38,6 +42,11 @@ REPORTS = Path("docs/reports/research")
 
 class Refused(ValueError):
     """A precondition of ``finish`` / ``new_epoch`` failed; nothing was written."""
+
+
+def track(tf: str, uses_kronos: bool) -> str:
+    """The champion track of a run: its entry TF, or ``<tf>-kronos`` for a Kronos recipe (RUNBOOK "Kronos recipes")."""
+    return f"{tf}-kronos" if uses_kronos else tf
 
 
 def _read_json(path: Path, what: str):
@@ -104,7 +113,7 @@ def _load_inputs(batch_path: Path, verdicts_path: Path) -> tuple[list, dict, lis
 
 
 def _evaluate(entries: list, verdicts: dict, champions: dict) -> list[dict]:
-    """One row per batch run: the run, its recipe, the champion compared against and the gate decision."""
+    """One row per batch run: the run, its recipe, its track, the champion compared against and the gate decision."""
     champ_runs: dict = {}
     rows, unaudited = [], []
     for e in entries:
@@ -120,10 +129,11 @@ def _evaluate(entries: list, verdicts: dict, champions: dict) -> list[dict]:
             raise Refused(f"run {path}: recipe / hash / entry_tf {run.get('recipe')!r} / {run.get('hash')!r} / "
                           f"{run.get('entry_tf')!r} do not match {e['recipe']} now ({recipe.name!r} / "
                           f"{recipe_hash(recipe)!r} / {tf!r}): the recipe changed after the run, or the batch is stale")
-        if tf not in champ_runs:
-            c = champions.get(tf)
-            champ_runs[tf] = None if c is None else _read_json(Path(c["run"]), f"champion run of {tf}")
-        champ = champ_runs[tf]
+        trk = track(tf, recipe_uses_kronos(recipe))
+        if trk not in champ_runs:
+            c = champions.get(trk)
+            champ_runs[trk] = None if c is None else _read_json(Path(c["run"]), f"champion run of {trk}")
+        champ = champ_runs[trk]
         verdict = verdicts.get(path)
         try:
             promote, reasons = gate.decide(run, champ, verdict or "OK")
@@ -131,27 +141,27 @@ def _evaluate(entries: list, verdicts: dict, champions: dict) -> list[dict]:
             raise Refused(f"run {path}: not a run result ({type(err).__name__}: {err})") from None
         if promote and verdict is None:
             unaudited.append(path)
-        rows.append({"entry": e, "path": path, "tf": tf, "run": run, "recipe": recipe, "verdict": verdict,
-                     "champion": None if champ is None else champ.get("recipe"), "promote": promote,
-                     "reasons": reasons, "selected": False})
+        rows.append({"entry": e, "path": path, "tf": tf, "track": trk, "run": run, "recipe": recipe,
+                     "verdict": verdict, "champion": None if champ is None else champ.get("recipe"),
+                     "promote": promote, "reasons": reasons, "selected": False})
     if unaudited:
         raise Refused(f"run(s) {unaudited} pass the numeric gate but have no overfit-auditor verdict in VERDICTS")
     return rows
 
 
 def _select(rows: list, champions: dict) -> dict:
-    """New champions: per TF the promoted run with the highest search net avg R (first on a tie)."""
+    """New champions: per track the promoted run with the highest search net avg R (first on a tie)."""
     new = dict(champions)
-    for tf in dict.fromkeys(r["tf"] for r in rows):
+    for trk in dict.fromkeys(r["track"] for r in rows):
         best = None
         for r in rows:
-            if r["tf"] == tf and r["promote"] and (
+            if r["track"] == trk and r["promote"] and (
                     best is None or r["run"]["splits"]["search"]["net_avg_r"] > best["run"]["splits"]["search"]["net_avg_r"]):
                 best = r
         if best is not None:
             best["selected"] = True
-            new[tf] = {"recipe": Path(best["entry"]["recipe"]).as_posix(), "hash": best["run"]["hash"],
-                       "run": best["path"]}
+            new[trk] = {"recipe": Path(best["entry"]["recipe"]).as_posix(), "hash": best["run"]["hash"],
+                        "run": best["path"]}
     return new
 
 
@@ -162,17 +172,17 @@ def _report(epoch: int, iteration: int, batch_path: Path, rows: list, champions:
 
     lines = [f"# Research iteration e{epoch}-i{iteration}", "",
              f"Written by `python -m u2algo finish-iteration` from batch `{Path(batch_path).as_posix()}` "
-             f"({len(rows)} run(s)). Gate: `u2algo.research.gate.decide` against each TF's champion at the start of the "
-             "iteration, with the overfit-auditor verdict (`-` = not audited: the run fails the numeric gate). "
-             "When several runs of a TF pass, the highest search net avg R becomes champion. Validation numbers are "
-             "pooled.", "",
+             f"({len(rows)} run(s)). Gate: `u2algo.research.gate.decide` against each track's champion at the start of "
+             "the iteration (track = entry TF, `<tf>-kronos` for a Kronos recipe), with the overfit-auditor verdict "
+             "(`-` = not audited: the run fails the numeric gate). When several runs of a track pass, the highest "
+             "search net avg R becomes champion. Validation numbers are pooled.", "",
              "## Runs", "",
              "| Recipe | TF | Search n | Search win | Search net avg R | Validation n | Validation net avg R | "
              "Verdict | Promote | Reasons |", "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         s, v = r["run"]["splits"]["search"], r["run"]["splits"]["validation"]
         promote = ("yes, new champion" if r["selected"] else "yes") if r["promote"] else "no"
-        lines.append(f"| {r['recipe'].name} | {r['tf']} | {s['n']} | {_pct(s.get('win_rate'))} | "
+        lines.append(f"| {r['recipe'].name} | {r['track']} | {s['n']} | {_pct(s.get('win_rate'))} | "
                      f"{_fmt(s['net_avg_r'])} | {v['n']} | {_fmt(v['net_avg_r'])} | {r['verdict'] or '-'} | {promote} | "
                      f"{cell('; '.join(r['reasons']))} |")
     if failures:
@@ -190,8 +200,8 @@ def champion_table(champions: dict, old: dict, markdown: bool = False) -> list[s
         cols = [tf, "none" if c is None else Path(c["recipe"]).stem, "-" if c is None else c["hash"],
                 "-" if c is None else c["run"], status]
         rows.append("| " + " | ".join(cols) + " |" if markdown else "  ".join(f"{x:<{w}}" for x, w in
-                                                                              zip(cols, (4, 28, 13, 60, 4))).rstrip())
-    head = ["| TF | Champion | Hash | Run | Status |", "|---|---|---|---|---|"] if markdown else []
+                                                                              zip(cols, (10, 28, 13, 60, 4))).rstrip())
+    head = ["| Track | Champion | Hash | Run | Status |", "|---|---|---|---|---|"] if markdown else []
     return head + rows
 
 
@@ -219,6 +229,7 @@ def finish(epoch: int, iteration: int, batch_path: Path, verdicts_path: Path, ra
         run, meta = r["run"], json.loads(json.dumps(r["recipe"].meta, default=str))
         ledger.append(LEDGER, {"epoch": epoch, "iteration": iteration, "recipe": run["recipe"], "hash": run["hash"],
                                "entry_tf": r["tf"], "costs": run["costs"], "fill_rule": run["fill_rule"],
+                               "uses_kronos": recipe_uses_kronos(r["recipe"]),
                                "splits": run["splits"], "champion": r["champion"], "auditor": r["verdict"],
                                "gate": {"promote": r["promote"], "reasons": r["reasons"]}, "selected": r["selected"],
                                "run": r["path"], "recipe_path": Path(r["entry"]["recipe"]).as_posix(), "meta": meta,

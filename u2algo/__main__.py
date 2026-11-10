@@ -3,25 +3,28 @@
 - ``backtest --recipe PATH --tf {3m,5m,15m} [--symbols CSV] [--costs fills|flat] [--fill-rule through|touch]
   [--out PATH] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--open-holdout --reason TEXT]``: one worker subprocess per
   symbol (``python -m u2algo.engine.worker``, at most 4 at a time), pooled into the run JSON (default
-  ``research/runs/<recipe>__<hash>__<tf>.json``). Validation trades are never written; holdout metrics only with
-  ``--open-holdout``, which also appends the opening to ``research/ledger/holdout.jsonl`` and writes to its own file
-  (default ``...__<tf>__holdout.json``; the ``__holdout.json`` suffix is reserved for such runs, so an opened run
-  never overwrites the masked one). A recipe with ``filters.kronos`` is refused (exit 2, ``KRONOS_HOLD``) when the
-  run file would land under ``research/runs/``, which agents read: the default, or an explicit ``--out`` there.
+  ``research/runs/<recipe>__<hash>__<tf>.json``; ``research/runs-kronos/...`` for a recipe with ``filters.kronos``).
+  Validation trades are never written; holdout metrics only with ``--open-holdout``, which also appends the opening
+  to ``research/ledger/holdout.jsonl`` and writes to its own file (default ``...__<tf>__holdout.json``; the
+  ``__holdout.json`` suffix is reserved for such runs, so an opened run never overwrites the masked one). A masked
+  Kronos run loads bars only up to the holdout start (``--end`` is cut there), so no forecast reads a holdout bar; a
+  holdout opening runs the window asked for.
 - ``validate PATH...``: load each recipe (``name`` must equal the file stem); prints ``ok <path> <name> <hash>`` per
   valid file, every error on stderr, exit 1 when one is invalid.
-- ``batch --recipes CSV --tfs CSV [--out-dir research/runs]``: each (recipe, TF), recipes in order, through the
-  backtest's worker stage with the gate model (costs ``fills``, fill rule ``through``), all ``SYMBOLS``, the default
-  window, holdout masked; one summary line per run; run JSONs ``<out-dir>/<recipe>__<hash>__<tf>.json`` and the batch
-  JSON ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes, tfs, costs, fill_rule, symbols, start,
-  end, runs: [{recipe (path), name, hash, tf, run (path)}], failures: [{recipe, name, hash, tf, failed_symbols}]}``.
-  Invalid recipes, and recipes with ``filters.kronos`` until the operator decides (``KRONOS_HOLD``): exit 2 before
-  any run; a failed run is listed under ``failures`` (exit 1, the others still run).
+- ``batch --recipes CSV --tfs CSV [--out-dir research/runs] [--kronos-out-dir research/runs-kronos]``: each (recipe,
+  TF), recipes in order, through the backtest's worker stage with the gate model (costs ``fills``, fill rule
+  ``through``), all ``SYMBOLS``, the default window (a Kronos recipe's ends at the holdout start), holdout masked; one
+  summary line per run; run JSONs ``<out-dir>/<recipe>__<hash>__<tf>.json`` (a Kronos recipe's in
+  ``<kronos-out-dir>``) and the batch JSON ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes,
+  tfs, costs, fill_rule, symbols, start, end, runs: [{recipe (path), name, hash, tf, run (path), end (the run's
+  exclusive end day)}], failures: [{recipe, name, hash, tf, failed_symbols}]}``. Invalid recipes: exit 2 before any
+  run; a failed run is listed under ``failures`` (exit 1, the others still run).
 - ``finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json --rationale RATIONALE.md``:
   gate, ledger, champions, report ``docs/reports/research/e{E}-i{I}.md``, state (``u2algo.research.iterate``); exit 2
   without writing anything when (E, I) is not the iteration after ``research/state.json`` or an input is invalid.
 - ``new-epoch``: ``research/state.json`` → ``{"epoch": E + 1, "iteration": 0}``.
-- ``losses RUN.json``: loss facts of the run's search trades as JSON (``u2algo.research.losses``).
+- ``losses RUN.json``: loss facts of the run's search trades as JSON (``u2algo.research.losses``; a Kronos run has
+  none, ``u2algo.engine.metrics``).
 - ``diff A.yaml B.yaml``: differing recipe fields.
 - ``gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]``: prints
   ``{"promote": bool, "reasons": [...]}``.
@@ -49,7 +52,7 @@ from u2algo.engine.positions import FILL_RULES
 from u2algo.recipe import diff_recipes, load_recipe, recipe_hash
 from u2algo.research import gate, iterate, ledger, losses
 from u2algo.research.bootstrap import lower_bound
-from u2algo.research.splits import assign, recipe_uses_kronos
+from u2algo.research.splits import SPLITS, assign, recipe_uses_kronos
 from u2algo.timeframes import TF_MS
 
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "XRPUSDT", "DOGEUSDT", "SOLUSDT", "BNBUSDT", "TRXUSDT", "LINKUSDT", "BCHUSDT",
@@ -57,10 +60,22 @@ SYMBOLS = ("BTCUSDT", "ETHUSDT", "XRPUSDT", "DOGEUSDT", "SOLUSDT", "BNBUSDT", "T
 DEFAULT_START = "2022-10-01"     # three months of warm-up before the search split (spec: >= 10 days)
 DEFAULT_END = "2026-11-08"       # end of the holdout split
 RUNS_DIR = Path("research/runs")
+RUNS_KRONOS_DIR = Path("research/runs-kronos")   # Kronos runs: pooled numbers only (u2algo.engine.metrics)
 HOLDOUT_SUFFIX = "__holdout.json"   # reserved for --open-holdout runs; masked runs never use it
 HOLDOUT_LEDGER = Path("research/ledger/holdout.jsonl")
 HOLDOUT_ALPHA = 0.10             # spec §2.6: holdout lower bound at confidence 1 - 0.10 / k
-KRONOS_HOLD = "docs/research/RUNBOOK.md, 'Kronos recipes'"     # why batch / backtest refuse them for now
+
+
+def _day(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat()
+
+
+def _data_end(recipe, end_ms: int, open_holdout: bool) -> int:
+    """Exclusive end of the bars a run loads: a masked Kronos run stops at the holdout start, so no forecast reads a
+    holdout bar (RUNBOOK "Kronos recipes"); any other run, and a holdout opening, keeps ``end_ms``."""
+    if recipe_uses_kronos(recipe) and not open_holdout:
+        return min(end_ms, SPLITS["holdout"][0])
+    return end_ms
 
 
 def _date_ms(s: str) -> int:
@@ -139,15 +154,16 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         p.error(str(e))
     cfg = RunConfig(entry_tf=args.tf, costs=args.costs, fill_rule=args.fill_rule)
     suffix = HOLDOUT_SUFFIX if args.open_holdout else ".json"
-    out = Path(args.out) if args.out else RUNS_DIR / f"{recipe.name}__{recipe_hash(recipe)}__{args.tf}{suffix}"
+    runs_dir = RUNS_KRONOS_DIR if recipe_uses_kronos(recipe) else RUNS_DIR
+    out = Path(args.out) if args.out else runs_dir / f"{recipe.name}__{recipe_hash(recipe)}__{args.tf}{suffix}"
     if out.name.endswith(HOLDOUT_SUFFIX) != args.open_holdout:
         p.error(f"--out {out.as_posix()}: names ending in {HOLDOUT_SUFFIX!r} are reserved for --open-holdout runs "
                 f"(an opened run must use it, a masked run must not)")
-    if recipe_uses_kronos(recipe) and out.resolve().is_relative_to(RUNS_DIR.resolve()):     # agents read RUNS_DIR
-        p.error(f"{args.recipe}: filters.kronos: Kronos recipes wait for the operator ({KRONOS_HOLD}); no Kronos "
-                f"run is written under {RUNS_DIR.as_posix()}/ (an operator timing run takes --out outside it)")
+    end = _data_end(recipe, args.end, args.open_holdout)
+    if end <= args.start:
+        p.error(f"--start {_day(args.start)}: a masked Kronos run ends at the holdout start {_day(end)}")
     t0 = time.monotonic()
-    results, failed = _run_symbols(args.recipe, args.tf, args.symbols, args.fill_rule, args.start, args.end)
+    results, failed = _run_symbols(args.recipe, args.tf, args.symbols, args.fill_rule, args.start, end)
     if failed:
         print(f"backtest aborted: {len(failed)} worker(s) failed ({', '.join(failed)}); no run written",
               file=sys.stderr)
@@ -157,7 +173,8 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         rec = _record_holdout_opening(recipe, cfg, args.symbols, results, res, out, args.reason)
     _write_json(out, res)
     print(f"{recipe.name} {res['hash']} {args.tf} {cfg.costs}/{cfg.fill_rule}: {len(args.symbols)} symbol(s) in "
-          f"{time.monotonic() - t0:.1f} s -> {out.as_posix()}")
+          f"{time.monotonic() - t0:.1f} s -> {out.as_posix()}"
+          + (f" (masked Kronos run: bars end at the holdout start {_day(end)})" if end != args.end else ""))
     for name, s in res["splits"].items():
         print(f"  {name:<10} n {s['n']:>5}  avg R {_r(s['avg_r'])}  net avg R {_r(s['net_avg_r'])}")
     if args.open_holdout:
@@ -203,17 +220,16 @@ def cmd_batch(args: argparse.Namespace) -> int:
             recipes.append((Path(raw), _load_named(Path(raw))))
         except (OSError, ValueError) as e:
             errors.append(str(e))
-            continue
-        if recipe_uses_kronos(recipes[-1][1]):
-            errors.append(f"{raw}: filters.kronos: Kronos recipes wait for the operator ({KRONOS_HOLD})")
     if errors:
-        p.error("invalid or refused recipe(s), nothing run:\n" + "\n".join(errors))
+        p.error("invalid recipe(s), nothing run:\n" + "\n".join(errors))
     cfg_of = {tf: RunConfig(entry_tf=tf, costs=gate.GATE_COSTS, fill_rule=gate.GATE_FILL_RULE) for tf in args.tfs}
-    start, end, symbols = _date_ms(DEFAULT_START), _date_ms(DEFAULT_END), list(SYMBOLS)
+    start, symbols = _date_ms(DEFAULT_START), list(SYMBOLS)
     out_dir = Path(args.out_dir)
     runs, failures = [], []
     for path, recipe in recipes:                       # sequential over recipes; per-symbol workers inside
         h = recipe_hash(recipe)
+        end = _data_end(recipe, _date_ms(DEFAULT_END), False)
+        run_dir = Path(args.kronos_out_dir) if recipe_uses_kronos(recipe) else out_dir
         for tf in args.tfs:
             cfg, t0 = cfg_of[tf], time.monotonic()
             results, failed = _run_symbols(path, tf, symbols, cfg.fill_rule, start, end)
@@ -223,13 +239,14 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 print(f"{recipe.name} {h} {tf}: FAILED ({len(failed)} worker(s): {', '.join(failed)}); no run written")
                 continue
             res = run_result(recipe, cfg, results)
-            out = out_dir / f"{recipe.name}__{h}__{tf}.json"
+            out = run_dir / f"{recipe.name}__{h}__{tf}.json"
             _write_json(out, res)
             s, v = res["splits"]["search"], res["splits"]["validation"]
             print(f"{recipe.name} {h} {tf}: search n {s['n']} win {_pct(s['win_rate'])} net avg R {_r(s['net_avg_r'])} "
                   f"| validation n {v['n']} net avg R {_r(v['net_avg_r'])} | {time.monotonic() - t0:.0f} s "
                   f"-> {out.as_posix()}", flush=True)
-            runs.append({"recipe": path.as_posix(), "name": recipe.name, "hash": h, "tf": tf, "run": out.as_posix()})
+            runs.append({"recipe": path.as_posix(), "name": recipe.name, "hash": h, "tf": tf, "run": out.as_posix(),
+                         "end": _day(end)})
     batch = out_dir / f"batch-{recipes[0][1].name}-{len(recipes) * len(args.tfs)}.json"
     _write_json(batch, {"recipes": [p_.as_posix() for p_, _ in recipes], "tfs": args.tfs, "costs": gate.GATE_COSTS,
                         "fill_rule": gate.GATE_FILL_RULE, "symbols": symbols, "start": DEFAULT_START,
@@ -244,7 +261,7 @@ def cmd_finish_iteration(args: argparse.Namespace) -> int:
     except iterate.Refused as e:
         args.parser.error(str(e))
     for r in out["rows"]:
-        print(f"{r['recipe'].name} {r['tf']}: auditor {r['verdict'] or '-'} promote {r['promote']}"
+        print(f"{r['recipe'].name} {r['track']}: auditor {r['verdict'] or '-'} promote {r['promote']}"
               + (" (new champion)" if r["selected"] else ""))
     print(f"report {out['report'].as_posix()}; champions after e{args.epoch}-i{args.iteration}:")
     print("\n".join(iterate.champion_table(out["champions"], out["old"])))
@@ -357,6 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
     ba.add_argument("--recipes", type=_csv, required=True, metavar="CSV")
     ba.add_argument("--tfs", type=_csv, required=True, metavar="CSV")
     ba.add_argument("--out-dir", default=RUNS_DIR.as_posix())
+    ba.add_argument("--kronos-out-dir", default=RUNS_KRONOS_DIR.as_posix(), help="run JSONs of Kronos recipes")
     ba.set_defaults(func=cmd_batch, parser=ba)
 
     fi = sub.add_parser("finish-iteration", help="gate a batch, append the ledger, update champions, write the report")

@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from u2algo.__main__ import DEFAULT_END, HOLDOUT_SUFFIX, KRONOS_HOLD, RUNS_DIR, SYMBOLS, build_parser
+import u2algo.__main__ as cli
+from u2algo.__main__ import DEFAULT_END, HOLDOUT_SUFFIX, SYMBOLS, build_parser
 from u2algo.research.splits import KRONOS_SPLITS, SPLITS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,31 +236,44 @@ def test_runbook_kronos_context_ends_before_the_holdout():
             < epoch.index('mode: "seed"'))
 
 
-def test_runbook_holds_kronos_recipes_for_the_operator():
-    """Task 4 review, round 1: `batch` refuses Kronos recipes and its message points at the runbook section that lists
-    the open operator questions (run time, gate windows, validation trades); step 2 drops such recipes."""
+def _kronos_section() -> str:
+    text = re.sub(r"\s+", " ", _runbook())
+    return text[text.index("## Kronos recipes"):text.index("## After iteration 10")]
+
+
+def test_runbook_no_longer_holds_kronos_recipes():
+    """Epoch-2 rule (4): the KRONOS_HOLD refusal is gone from the CLI and the runbook's step 2 drops no Kronos recipe;
+    the hold survives only as the section's history note."""
+    assert not hasattr(cli, "KRONOS_HOLD")
     text = _runbook()
-    path, title = KRONOS_HOLD.split(", ")
-    assert ROOT / path == RUNBOOK and f"## {title.strip(chr(39))}\n" in text
-    section = text[text.index("## Kronos recipes"):text.index("## After iteration 10")]
-    for needle in ("**Run time.**", "**Gate windows.**", "**Validation trades.**", "KRONOS_EARLY", "uses_kronos",
-                   "Controller decision", "epoch 1 runs WITHOUT Kronos recipes"):
-        assert needle in section, needle
     step2 = text[text.index("### 2. Validate"):text.index("### 3. Batch")]
-    assert "filters.kronos" in step2 and "Kronos recipes wait for the operator" in step2
+    assert "kronos" not in step2.lower()
+    assert "wait for the operator" not in text
+    section = _kronos_section()
+    assert section.count("KRONOS_HOLD") <= 1 and "History" in section
+    assert section.index("History") > section.index("**Masked trades.**")      # the live rules come first
 
 
-def test_runbook_kronos_hold_covers_backtest_and_the_holdout_forecasts():
-    """Task 4 review, round 2: `backtest` refuses Kronos runs under research/runs/ as `batch` does; the part is not in
-    the research loop until the operator answers; the run-time question counts the holdout forecasts of a masked run
-    (research runs end at DEFAULT_END) and offers ending masked Kronos runs at the holdout start."""
-    section = re.sub(r"\s+", " ", _runbook())
-    section = section[section.index("## Kronos recipes"):section.index("## After iteration 10")]
-    holdout = f"holdout ({HOLDOUT_START.isoformat()} → {DEFAULT_END})"
-    for needle in ("`python -m u2algo backtest` refuses", f"`{RUNS_DIR.as_posix()}/`", "not in the research loop",
-                   '"Gate ... as Plan A"', f"`DEFAULT_END` ({DEFAULT_END})", holdout,
-                   "end masked Kronos runs at the holdout start", "no Kronos challenger can be promoted"):
+def test_runbook_kronos_section_states_the_live_rules():
+    """Epoch-2 rules (1)-(3) as the controller runs them: a separate champion track per TF, masked runs ending at the
+    holdout start, masked trades in research/runs-kronos/, no loss-analyst on a Kronos champion, and what masked
+    trades do to the bootstrap criterion of an unchanged gate."""
+    section = _kronos_section()
+    holdout = HOLDOUT_START.isoformat()
+    for needle in ("**Separate track per TF.**", "`3m-kronos`", "`5m-kronos`", "`15m-kronos`", "search n ≥ 30",
+                   "uses_kronos", "never against the plain", "six tracks",
+                   "**Masked runs end at the holdout start.**", f"holdout start ({holdout}", "holdout opening",
+                   "full window", "`lookback: 256`", "`sample_count: 1`", "KRONOS_EARLY",
+                   "**Masked trades.**", "`research/runs-kronos/`", "`search_trades`", "pooled", "loss-analyst",
+                   "`-kronos`", "bootstrap", "`research/holdout/e<E>-selection.md`, E = 1"):
         assert needle in section, needle
+    text = _runbook()
+    step0 = text[text.index("### 0. Preconditions"):text.index("### 1. Propose")]
+    assert "-kronos" in step0 and "research/runs-kronos/" in step0                # no loss facts there; gitignored
+    step6 = text[text.index("### 6. Finish"):text.index("### 7. Commit")]
+    assert "<tf>-kronos" in step6
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "research/runs-kronos/" in ignored
 
 
 def test_runbook_resume_reruns_dead_agents_and_a_wrong_gate_table_needs_a_fresh_judge_run():
@@ -313,12 +327,13 @@ def _fake_run(name, tf, val_n, val_net):
 
 
 YES, NO = "open: yes", "open: no, cannot be positive"
+TRACKS = ("3m", "5m", "15m", "3m-kronos", "5m-kronos", "15m-kronos")
 
 
 @pytest.mark.parametrize("val, opened, selected, decision, reason", [
     ({"3m": (15, 0.02), "5m": (14, 0.5), "15m": (40, -0.01)}, [], "3m", YES, ""),   # 5m: too few validation trades
     ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": (40, None)}, [], "5m", YES, ""),
-    ({"3m": (3, 0.2), "5m": (14, 0.5), "15m": None}, [], None, NO, "no TF selected"),   # 15m: no champion
+    ({"3m": (3, 0.2), "5m": (14, 0.5), "15m": None}, [], None, NO, "no track selected"),   # 15m: no champion
     # review finding 2 (a): the best validation net avg R is <= 0, so S3's first check fails whatever the holdout holds
     ({"3m": (20, -0.01), "5m": (27, -0.0063), "15m": (40, -0.02)}, [], "5m", NO, "validation net avg R -0.0063"),
     ({"3m": (20, 0.0), "5m": (10, 0.4), "15m": None}, [], "3m", NO, "validation net avg R 0.0 "),
@@ -327,16 +342,24 @@ YES, NO = "open: yes", "open: no, cannot be positive"
      "already opened as opening #1"),
     ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": None},
      [("rec5m", "hash-rec5m", "3m"), ("other", "hash-other", "5m")], "5m", YES, ""),
+    # epoch-2 rule (1): the Kronos tracks compete too; the selection names the entry TF and the track
+    ({"3m": (15, 0.02), "5m": (30, 0.03), "15m": None, "5m-kronos": (16, 0.2), "15m-kronos": (14, 0.9)}, [],
+     "5m-kronos", YES, ""),                                                  # 15m-kronos: too few validation trades
+    ({"3m": (15, 0.02), "5m": (30, 0.2), "3m-kronos": (40, 0.2)}, [], "5m", YES, ""),   # a tie: the earlier track
+    ({"3m": (3, 0.2), "3m-kronos": (3, 0.3), "15m-kronos": (20, -0.1)}, [], "15m-kronos", NO,
+     "validation net avg R -0.1"),
+    ({"5m": (30, 0.03), "5m-kronos": (16, 0.2)}, [("rec5m-kronos", "hash-rec5m-kronos", "5m")], "5m-kronos", NO,
+     "already opened as opening #1"),
 ])
 def test_runbook_selection_snippet(tmp_path, val, opened, selected, decision, reason):
     champs = {}
-    for tf, v in val.items():
+    for track, v in val.items():
         if v is None:
-            champs[tf] = None
+            champs[track] = None
             continue
-        name = f"rec{tf}"
-        _write(tmp_path / f"runs/{name}.json", _fake_run(name, tf, *v))
-        champs[tf] = {"recipe": f"recipes/gen/{name}.yaml", "hash": "h", "run": f"runs/{name}.json"}
+        name = f"rec{track}"
+        _write(tmp_path / f"runs/{name}.json", _fake_run(name, track.split("-")[0], *v))
+        champs[track] = {"recipe": f"recipes/gen/{name}.yaml", "hash": "h", "run": f"runs/{name}.json"}
     _write(tmp_path / "research/champions.json", champs)
     if opened:
         led = tmp_path / "research/ledger/holdout.jsonl"
@@ -346,11 +369,13 @@ def test_runbook_selection_snippet(tmp_path, val, opened, selected, decision, re
                                            "run": f"research/holdout/{n}__{h}__{tf}__holdout.json"}) + "\n"
                                for k, (n, h, tf) in enumerate(opened, 1)), encoding="utf-8")
     out = _py(_snippet("select-tf"), tmp_path).splitlines()
-    assert len([line for line in out if line.startswith("| ") and "---" not in line]) == 4     # header + 3 TFs
+    rows = [line for line in out if line.startswith("| ") and "---" not in line]
+    assert [r.split(" | ")[0][2:] for r in rows] == ["Track", *TRACKS]          # header + 6 tracks, in order
     if selected is None:
         assert out[-2].startswith("selected: none")
     else:
-        assert out[-2].startswith(f"selected: --recipe recipes/gen/rec{selected}.yaml --tf {selected} ")
+        tf = selected.split("-")[0]
+        assert out[-2].startswith(f"selected: --recipe recipes/gen/rec{selected}.yaml --tf {tf} (track {selected}, ")
     if decision == YES:
         assert out[-1] == YES
     else:

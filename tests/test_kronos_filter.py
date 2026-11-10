@@ -337,9 +337,27 @@ def test_run_json_flags_kronos_and_scores_on_the_kronos_splits():
     assert (rk["splits"]["search"]["n"], rk["splits"]["validation"]["n"]) == (1, 1)
     assert (rb["splits"]["search"]["n"], rb["splits"]["validation"]["n"]) == (1, 2)
     lo, hi = KRONOS_SPLITS["search"]
-    assert [t["open_t"] for t in rk["search_trades"]] == [opens[1]] and lo <= opens[1] < hi
+    assert lo <= opens[1] < hi
+    assert [t["open_t"] for t in rb["search_trades"]] == [opens[0]] and list(rb["per_symbol"]) == ["SOLUSDT"]
     _, cfg, _, sym = _engine(Fake(1.01))
     assert run_result(kr, cfg, {"SOLUSDT": sym})["uses_kronos"] is True
+
+
+def test_kronos_run_json_masks_its_trades_and_per_symbol_numbers():
+    """Epoch-2 rule (3): the Kronos search split lies inside every other recipe's validation split (spec §2.1), so a
+    Kronos run JSON carries pooled numbers only, like validation: no search trades, no per-symbol summaries — masked
+    and opened alike (the controller's holdout record pools the trades in memory)."""
+    kr = parse_recipe(_raw())
+    opens = [1759276800000, 1769904000000, 1780272000000]           # 2025-10-01, 2026-02-01, 2026-06-01
+    res = {"SOLUSDT": SymbolResult([_trade(t) for t in opens], {"ARMED": 3})}
+    for opened in (False, True):
+        rk = run_result(kr, RunConfig("15m"), res, open_holdout=opened)
+        assert list(rk) == ["recipe", "hash", "entry_tf", "costs", "fill_rule", "uses_kronos", "splits",
+                            "search_trades", "per_symbol", "funnel"]
+        assert rk["search_trades"] == [] and rk["per_symbol"] == {} and rk["funnel"] == {"ARMED": 3}
+        assert (rk["splits"]["search"]["n"], rk["splits"]["validation"]["n"]) == (1, 1)
+        assert ("holdout" in rk["splits"]) is opened and (not opened or rk["splits"]["holdout"]["n"] == 1)
+        assert not any(str(t) in json.dumps(rk) for t in opens)
 
 
 # ---- the real model ------------------------------------------------------------------------------------------------

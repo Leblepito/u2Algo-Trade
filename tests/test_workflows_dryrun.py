@@ -25,6 +25,8 @@ CH = {"3m": {"recipe": "recipes/wick_4h.yaml", "hash": "2f7ff8bf04e4",
       "15m": {"recipe": "recipes/wick_4h.yaml", "hash": "2f7ff8bf04e4",
               "run": "docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json"}}
 MERGED_PREV = "recipes/gen/e1-i2-comparator-2.yaml"
+KCH = {"5m-kronos": {"recipe": "recipes/gen/e1-i2-s3-regime-1.yaml", "hash": "cccccccccccc",
+                     "run": "research/runs-kronos/e1-i2-s3-regime-1__cccccccccccc__5m.json"}}
 
 
 def dry_run(script, args, responses, tmp_path, allow_harness_errors=False):
@@ -293,9 +295,30 @@ def test_propose_seed_new_epoch_brainstorms_first(tmp_path):
     assert out["result"]["families"] == families["families"]
 
 
+def test_propose_skips_kronos_tracks_in_analyze_and_shows_them_to_the_plan(tmp_path):
+    """Epoch-2 rules (3) and (5): args.champions may hold the <tf>-kronos tracks; their runs carry no search trades, so
+    no loss-analyst reads one, while the orchestrator still sees every track (it may assign a Kronos hypothesis on any
+    TF) and the domain agents are told which champion a Kronos challenger meets."""
+    args = {**IMPROVE_ARGS, "champions": {**CH, **KCH, "3m-kronos": None}}
+    out = dry_run(PROPOSE, args, improve_responses(), tmp_path)
+    assert out["error"] is None
+    assert labels(out, "loss-analyst") == ["loss-analyst 3m", "loss-analyst 5m", "loss-analyst 15m"]
+    assert any("5m-kronos" in m and "loss-analyst" in m for m in out["logs"])
+    plan = re.sub(r"\s+", " ", call(out, "orchestrator plan")["prompt"])
+    assert f"- 5m-kronos: recipe {KCH['5m-kronos']['recipe']}" in plan and KCH["5m-kronos"]["run"] in plan
+    assert "- 3m-kronos: no champion" in plan and "- 15m-kronos: no champion" in plan
+    assert "filters.kronos" in plan and "any TF" in plan
+    assert "filters.kronos" in call(out, "c2-fvg-ob H-e1-i3-5m-1")["prompt"]
+    seed = dry_run(PROPOSE, {"epoch": 1, "iteration": 1, "mode": "seed", "champions": {**CH, **KCH}},
+                   seed_responses(1), tmp_path)
+    assert seed["error"] is None and KCH["5m-kronos"]["run"] in call(seed, "orchestrator plan")["prompt"]
+
+
 @pytest.mark.parametrize("bad", [{"mode": "seed", "iteration": 3}, {"mode": "improve", "iteration": 1},
                                  {"mode": "tune"}, {"epoch": 0}, {"iteration": "3"}, {"champions": None},
-                                 {"merged": "recipes/gen/x.yaml"}])
+                                 {"merged": "recipes/gen/x.yaml"}, {"champions": {**CH, "1h": None}},
+                                 {"champions": {**CH, "5m_kronos": None}},
+                                 {"champions": {**CH, "5m-kronos": {"recipe": "x.yaml"}}}])
 def test_propose_rejects_bad_args(tmp_path, bad):
     out = dry_run(PROPOSE, {**IMPROVE_ARGS, **bad}, {}, tmp_path)
     assert out["error"] and out["calls"] == []
@@ -462,8 +485,62 @@ def test_judge_fails_without_gate_table_or_rationale(tmp_path, dead):
     assert out["error"] and out["result"] is None
 
 
+def kronos_row(name, tf, promote):
+    return {**gate_row(name, tf, promote), "path": f"research/runs-kronos/{name}__{'d' * 12}__{tf}.json",
+            "hash": "d" * 12, "uses_kronos": True}
+
+
+def test_judge_gates_and_audits_each_run_against_its_track_champion(tmp_path):
+    """Epoch-2 rule (5): with <tf>-kronos tracks in args.champions, the Gate phase tells the backtest-analyst to gate a
+    run whose uses_kronos is true against its TF's Kronos champion (none: no --champion), every auditor gets the champion
+    of the run's track, and the comparators (trade overlap needs search trades) get the plain runs only."""
+    k5, k15 = kronos_row("e1-i3-s3-regime-1", "5m", False), kronos_row("e1-i3-s3-regime-1", "15m", True)
+    r = judge_responses()
+    r["backtest-analyst gate"]["runs"] = [A, B, C, k5, k15]
+    r[f"overfit-auditor {k15['path']}"] = audit(k15, "OK")
+    args = {**JUDGE_ARGS, "champions": {**CH, **KCH, "15m-kronos": None}}
+    out = dry_run(JUDGE, args, r, tmp_path)
+    assert out["error"] is None
+    g = re.sub(r"\s+", " ", call(out, "backtest-analyst gate")["prompt"])
+    assert f"- 5m-kronos: recipe {KCH['5m-kronos']['recipe']}" in g and KCH["5m-kronos"]["run"] in g
+    assert "- 15m-kronos: no champion" in g and "`uses_kronos`" in g and "<tf>-kronos" in g
+    item = call(out, "backtest-analyst gate")["schema"]["properties"]["runs"]["items"]
+    assert "uses_kronos" in item["required"]
+    for tf in ("5m", "15m"):
+        prompt = call(out, f"comparator {tf}")["prompt"]
+        assert k5["path"] not in prompt and k15["path"] not in prompt
+    assert any("Kronos" in m and k15["path"] in m and "comparator" in m for m in out["logs"])
+    au = re.sub(r"\s+", " ", call(out, f"overfit-auditor {k15['path']}")["prompt"])
+    assert "champion run of 15m-kronos: none (first champion of this track" in au
+    assert CH["15m"]["run"] not in au and CH["15m"]["recipe"] not in au
+    assert CH["15m"]["run"] in call(out, f"overfit-auditor {C['path']}")["prompt"]
+    assert out["result"]["verdicts"] == {A["path"]: "OK", C["path"]: "BLOCK", k15["path"]: "OK"}
+    ra = re.sub(r"\s+", " ", call(out, "orchestrator rationale")["prompt"])
+    assert "its track has none" in ra and "- 5m-kronos: recipe" in ra
+
+    r = judge_responses()
+    r["backtest-analyst gate"]["runs"] = [A, kronos_row("e1-i3-s3-regime-1", "5m", True)]
+    del r["comparator 15m"], r[f"overfit-auditor {C['path']}"]
+    k = r["backtest-analyst gate"]["runs"][1]
+    r[f"overfit-auditor {k['path']}"] = audit(k, "WARN")
+    out = dry_run(JUDGE, {**JUDGE_ARGS, "champions": {**CH, **KCH}}, r, tmp_path)
+    au = call(out, f"overfit-auditor {k['path']}")["prompt"]
+    assert f"champion run of 5m-kronos: {KCH['5m-kronos']['run']}" in au and KCH["5m-kronos"]["recipe"] in au
+    assert CH["5m"]["run"] not in au
+
+
+def test_judge_without_plain_runs_calls_no_comparator(tmp_path):
+    r = judge_responses()
+    r["backtest-analyst gate"]["runs"] = [kronos_row("e1-i3-s3-regime-1", "5m", False)]
+    for k in ("comparator 5m", "comparator 15m", f"overfit-auditor {A['path']}", f"overfit-auditor {C['path']}"):
+        del r[k]
+    out = dry_run(JUDGE, {**JUDGE_ARGS, "champions": {**CH, **KCH}}, r, tmp_path)
+    assert out["error"] is None and labels(out) == ["backtest-analyst gate", "orchestrator rationale"]
+
+
 @pytest.mark.parametrize("bad", [{"epoch": 0}, {"iteration": None}, {"batch": 3}, {"batch": "runs.txt"},
-                                 {"champions": []}])
+                                 {"champions": []}, {"champions": {**CH, "1h": None}},
+                                 {"champions": {**CH, "15m-kronos": {"recipe": "x.yaml", "run": "x.json"}}}])
 def test_judge_rejects_bad_args(tmp_path, bad):
     out = dry_run(JUDGE, {**JUDGE_ARGS, **bad}, {}, tmp_path)
     assert out["error"] and out["calls"] == []

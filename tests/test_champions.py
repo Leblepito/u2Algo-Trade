@@ -52,3 +52,22 @@ def test_champion_run_numbers_equal_its_ledger_record(tf):
     recs = [r for r in LEDGER if r["run"] == champ["run"] and r["entry_tf"] == tf and r["hash"] == champ["hash"]]
     assert recs, f"no ledger record for the champion run of {tf}"
     assert run["splits"] == recs[-1]["splits"]
+
+
+def test_champion_tracks():
+    """Epoch-2 rule (1): besides the TF keys, champions.json holds only the optional ``<tf>-kronos`` tracks. A plain
+    champion is a non-Kronos run; a Kronos champion is a masked Kronos gate run of its recipe on its TF in
+    research/runs-kronos/ with no search trades (rule 3; never given to a loss-analyst), recorded in the ledger."""
+    assert set(CHAMPIONS) <= {*ENTRY_TFS, *(f"{tf}-kronos" for tf in ENTRY_TFS)}, sorted(CHAMPIONS)
+    for tf in ENTRY_TFS:
+        assert _champion(tf)[1]["uses_kronos"] is False, tf
+    for track in sorted(t for t in CHAMPIONS if t.endswith("-kronos") and CHAMPIONS[t] is not None):
+        champ, run, tf = CHAMPIONS[track], _champion(track)[1], track.split("-")[0]
+        recipe = load_recipe(ROOT / champ["recipe"])
+        assert (run["recipe"], run["hash"], run["entry_tf"], run["uses_kronos"]) == (recipe.name, champ["hash"], tf,
+                                                                                     True), track
+        assert run["hash"] == recipe_hash(recipe) and champ["run"].startswith("research/runs-kronos/"), track
+        assert (run["costs"], run["fill_rule"]) == (gate.GATE_COSTS, gate.GATE_FILL_RULE), track
+        assert "holdout" not in run["splits"] and run["search_trades"] == [] and run["per_symbol"] == {}, track
+        recs = [r for r in LEDGER if r["run"] == champ["run"] and r["entry_tf"] == tf and r["hash"] == champ["hash"]]
+        assert recs and run["splits"] == recs[-1]["splits"], track

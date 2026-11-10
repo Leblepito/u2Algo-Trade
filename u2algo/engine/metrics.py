@@ -3,6 +3,8 @@
 ``summarize`` mirrors legacy ``summarize`` (wins = gross r > 0.05; ``total_r`` 0 and averages NaN when empty) with the
 cost model of ``u2algo.engine.costs``. ``run_result`` is the run JSON: pooled and per-symbol summaries per split and the
 SEARCH trades only — validation and holdout trades never leave memory; holdout summaries appear only when opened.
+A Kronos run (``uses_kronos``) keeps pooled numbers only: ``search_trades`` and ``per_symbol`` are empty, because its
+search split lies inside every other recipe's validation split (spec §2.1), which agents see pooled only.
 """
 from __future__ import annotations
 
@@ -39,9 +41,9 @@ def run_result(recipe: Recipe, cfg: RunConfig, results: dict, open_holdout: bool
         for k, v in parts.items():
             pooled[k].extend(v)
         funnel.update(results[sym].funnel)
-    search = sorted(pooled["search"], key=lambda t: (t.open_t, t.symbol))
+    search = [] if kronos else sorted(pooled["search"], key=lambda t: (t.open_t, t.symbol))
     return {"recipe": recipe.name, "hash": recipe_hash(recipe), "entry_tf": cfg.entry_tf, "costs": cfg.costs,
             "fill_rule": cfg.fill_rule, "uses_kronos": kronos,
             "splits": {k: summarize(v, cfg.costs) for k, v in pooled.items()},
             "search_trades": [{**t.to_dict(), "net_r": t.r - cost_r(t, cfg.costs)} for t in search],
-            "per_symbol": per_symbol, "funnel": dict(sorted(funnel.items()))}
+            "per_symbol": {} if kronos else per_symbol, "funnel": dict(sorted(funnel.items()))}

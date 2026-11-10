@@ -13,7 +13,8 @@ export const meta = {
 // Controller glue, argument meanings and what happens with the result: docs/research/RUNBOOK.md.
 // Agent contracts: .claude/agents/<name>.md (spec docs/superpowers/specs/2026-11-09-u2algo-trade-design.md §2.4).
 // args: epoch E >= 1; iteration I >= 1 (iteration 1 = "seed", 2+ = "improve"); champions = research/champions.json
-// ({tf: {recipe, hash, run} | null}); merged = the judge's `merged` paths of iteration I-1 (batched again in this
+// ({track: {recipe, hash, run} | null}; track = an entry TF or its optional <tf>-kronos track, which no loss-analyst
+// reads: Kronos runs carry no search trades); merged = the judge's `merged` paths of iteration I-1 (batched again in this
 // iteration, and the "new" base); notes = free text from the controller (e.g. the /kronos summary of a new epoch).
 // Returns {recipes, parts, hypotheses, dropped, families}: `recipes` is the list for `python -m u2algo batch`.
 
@@ -34,6 +35,7 @@ const MODELS = {
 const DOMAIN = ['s1-structure', 's2-levels', 's3-regime', 'c1-patterns', 'c2-fvg-ob', 'c3-po3', 'e1-sizing',
                 'e2-trade-mgmt', 'e3-guardian']
 const TFS = ['3m', '5m', '15m']
+const KRONOS_TRACKS = TFS.map(tf => `${tf}-kronos`)       // docs/research/RUNBOOK.md "Kronos recipes"
 const ANCHORS = ['recipes/wick_4h.yaml', 'recipes/sweep_1h.yaml', 'recipes/pin_fvg_touch.yaml', 'recipes/pin_fvg_ce.yaml']
 const PY = '.venv/Scripts/python'
 const STR = { type: 'string' }
@@ -65,9 +67,12 @@ if ((MODE === 'seed') !== (I === 1)) {
 }
 const CHAMPIONS = A.champions
 if (!CHAMPIONS || typeof CHAMPIONS !== 'object' || Array.isArray(CHAMPIONS)) {
-  throw new Error('args.champions must be the research/champions.json object ({tf: {recipe, hash, run} | null})')
+  throw new Error('args.champions must be the research/champions.json object ({track: {recipe, hash, run} | null})')
 }
 for (const [tf, c] of Object.entries(CHAMPIONS)) {
+  if (![...TFS, ...KRONOS_TRACKS].includes(tf)) {
+    throw new Error(`args.champions.${tf}: a track is one of ${[...TFS, ...KRONOS_TRACKS].join(', ')}`)
+  }
   if (c !== null && !(c && typeof c.recipe === 'string' && typeof c.run === 'string' && typeof c.hash === 'string')) {
     throw new Error(`args.champions.${tf} must be null or {recipe, hash, run}`)
   }
@@ -86,8 +91,13 @@ const CTX = [
     `\`python -m u2algo ...\`, and \`${PY} -m pytest ...\` for tests.`,
   'Your agent file (Role, Inputs, Output contract, Rules) governs; your final answer is its Output contract JSON.',
 ].join('\n')
-const CHAMP_TEXT = TFS.map(tf => champ(tf) ? `- ${tf}: recipe ${champ(tf).recipe} (hash ${champ(tf).hash}), run ${champ(tf).run}`
-                                           : `- ${tf}: no champion`).join('\n')
+const champLine = t => champ(t) ? `- ${t}: recipe ${champ(t).recipe} (hash ${champ(t).hash}), run ${champ(t).run}`
+                                 : `- ${t}: no champion`
+const KRONOS_TEXT = 'Kronos tracks: a recipe with filters.kronos is scored on the Kronos splits and gated only against ' +
+  'its TF\'s <tf>-kronos champion (none: its first run with search n >= 30 becomes it); its runs carry no search ' +
+  'trades, so no loss-analyst reads them, but a Kronos hypothesis may be assigned on any TF:\n' +
+  KRONOS_TRACKS.map(champLine).join('\n')
+const CHAMP_TEXT = TFS.map(champLine).join('\n') + '\n' + KRONOS_TEXT
 const NOTES_TEXT = NOTES ? `\n\nController notes:\n${NOTES}` : ''
 
 // -------------------------------------------------------------------------------------------------------- schemas --
@@ -183,6 +193,8 @@ if (MODE === 'improve') {
   const tfs = TFS.filter(tf => champ(tf))
   const missing = TFS.filter(tf => !champ(tf))
   if (missing.length) log(`Analyze: no champion on ${missing.join(', ')}, so no loss-analyst there`)
+  const kronos = KRONOS_TRACKS.filter(t => champ(t))
+  if (kronos.length) log(`Analyze: no loss-analyst on the Kronos track(s) ${kronos.join(', ')} (no search trades)`)
   if (!tfs.length) throw new Error('improve mode needs at least one TF champion in args.champions')
   const got = await parallel(tfs.map(tf => () => call('loss-analyst', [
     CTX,
@@ -290,7 +302,8 @@ for (const a of plan.assignments) {
 phase('Propose')
 function proposePrompt(j) {
   const head = [CTX, '', `- epoch E = ${E}, iteration I = ${I}, mode ${MODE}`,
-                `- your files, in this order: ${j.paths.join(', ')} (name = file stem; use only as many as you need)`]
+                `- your files, in this order: ${j.paths.join(', ')} (name = file stem; use only as many as you need)`,
+                `- ${KRONOS_TEXT}`]
   if (MODE === 'seed') {
     return [...head, 'Write 1-2 fresh recipes for this seed brief:',
             json({ hypothesis: j.hypothesis, brief: j.brief, anchors: j.anchors })].join('\n') + NOTES_TEXT

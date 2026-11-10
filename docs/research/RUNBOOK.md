@@ -34,10 +34,12 @@ it). Spec: `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md` §2.4–§
 
 ### 0. Preconditions
 
-1. `git status --short`: no tracked changes left over (untracked `research/runs/` is gitignored).
+1. `git status --short`: no tracked changes left over (untracked `research/runs/` and `research/runs-kronos/` are
+   gitignored).
 2. Read `research/state.json` and `research/champions.json`: `<E>` = `epoch`, `<I>` = `iteration` + 1. When
    `iteration` is 10, run "After iteration 10" first. Mode: `"seed"` when `<I>` = 1, else `"improve"`.
-3. Improve mode: every champion run must give loss facts (the loss-analysts start there); once per TF champion:
+3. Improve mode: every champion run must give loss facts (the loss-analysts start there); once per TF champion
+   (`3m`, `5m`, `15m`; the `-kronos` tracks have no loss facts and no loss-analyst, see "Kronos recipes"):
 
    ```bash
    .venv/Scripts/python -m u2algo losses <champion run> > /dev/null
@@ -55,7 +57,8 @@ Workflow({scriptPath: ".claude/workflows/research-propose.js",
                  notes: "<controller notes, e.g. 3m dropped last iteration; '' when none>"}})
 ```
 
-Phases: Analyze (improve: one `loss-analyst` per TF champion) → Plan (`orchestrator`, Fable) → Propose (assigned domain
+Phases: Analyze (improve: one `loss-analyst` per TF champion, none on a `-kronos` track) → Plan (`orchestrator`,
+Fable; it sees all six tracks and may assign a Kronos hypothesis on any TF) → Propose (assigned domain
 agents in parallel, files `recipes/gen/e<E>-i<I>-<agent>-<k>.yaml`) → Build (one `part-engineer` per part request,
 strictly sequential; each commits its own part). Write the result as `research/iterations/e<E>-i<I>/propose.json`.
 Its `recipes` list is the batch input: this iteration's validated challengers plus the previous iteration's comparator
@@ -72,9 +75,8 @@ operator if unsure), then resume. The dead part-engineer runs again; the ones be
 ```
 
 Exit 0 is required. A recipe that fails is removed from the batch list and added to `propose.json` `dropped` with the
-printed error; never edit an agent's recipe. A valid recipe with a `filters.kronos` block is removed the same way, with
-the reason `Kronos recipes wait for the operator`: `batch` refuses it (see "Kronos recipes" below). When `parts` is
-non-empty, `.venv/Scripts/python -m pytest -q` must be green before the batch.
+printed error; never edit an agent's recipe. When `parts` is non-empty, `.venv/Scripts/python -m pytest -q` must be
+green before the batch.
 
 ### 3. Batch (background)
 
@@ -86,7 +88,9 @@ Bash tool with `run_in_background: true`:
 
 Wait for the completion notification (do not poll). The last line of `batch.log` reads `batch: <n> run(s) written,
 <m> failed -> <batch>`. Exit 1: some runs failed (listed under `failures` in the batch JSON; the others ran). Exit 2:
-an invalid or refused (Kronos) recipe, nothing ran — back to step 2. When 3m does not fit the time budget (spec §4),
+an invalid recipe, nothing ran — back to step 2. The run JSONs of Kronos recipes land in `research/runs-kronos/`, their
+bars ending at the holdout start ("Kronos recipes"); the batch JSON lists them with the others and each run's `end`.
+When 3m does not fit the time budget (spec §4),
 decide it before starting and use `--tfs 5m,15m` instead; say so in the commit message and in the next propose
 `notes` — never silently.
 
@@ -98,10 +102,11 @@ Workflow({scriptPath: ".claude/workflows/research-judge.js",
                  champions: <the research/champions.json object, unchanged since step 0>}})
 ```
 
-Phases: Gate (`backtest-analyst` runs `python -m u2algo gate` per batch run, auditor at its default) → Compare (one
-`comparator` per TF; merged recipe `recipes/gen/e<E>-i<I>-comparator-<k>.yaml`, k = 1 / 2 / 3 for 3m / 5m / 15m) and
-Audit (one `overfit-auditor` per run that passes the numeric gate) concurrently → Rationale (`orchestrator`). Each
-comparator's reference is its TF champion. In iteration 1 the four ported recipes' epoch-0 runs (from the ledger) are
+Phases: Gate (`backtest-analyst` runs `python -m u2algo gate` per batch run against its track's champion: `<tf>`, or
+`<tf>-kronos` for a run with `uses_kronos` true; auditor at its default) → Compare (one `comparator` per TF over its
+non-Kronos runs; merged recipe `recipes/gen/e<E>-i<I>-comparator-<k>.yaml`, k = 1 / 2 / 3 for 3m / 5m / 15m) and
+Audit (one `overfit-auditor` per run that passes the numeric gate, against its track's champion) concurrently →
+Rationale (`orchestrator`). Each comparator's reference is its TF champion. In iteration 1 the four ported recipes' epoch-0 runs (from the ledger) are
 extra anchors, and the reference stays the TF champion. Write the result as
 `research/iterations/e<E>-i<I>/judge.json`. When `unaudited` is not empty, resume the workflow until it is: a dead
 auditor runs again on resume, and `finish-iteration` refuses a run that passes the numeric gate without a verdict.
@@ -131,7 +136,8 @@ The controller never edits a verdict or the rationale.
 .venv/Scripts/python -m u2algo finish-iteration --epoch <E> --iteration <I> --batch <batch> --verdicts research/iterations/e<E>-i<I>/VERDICTS.json --rationale research/iterations/e<E>-i<I>/RATIONALE.md
 ```
 
-It gates every run against the champion of its TF (spec §2.5), appends `research/ledger/iterations.jsonl`, updates
+It gates every run against the champion of its track (spec §2.5): `<tf>`, or `<tf>-kronos` for a recipe with
+`filters.kronos` (a Kronos run never meets the plain champion), appends `research/ledger/iterations.jsonl`, updates
 `research/champions.json`, writes `docs/reports/research/e<E>-i<I>.md` and advances `research/state.json`, then prints
 the champion table (`new` / `kept`). Exit 2 writes nothing: read the message, fix the input (never the gate) and rerun.
 For the two verdict refusals named in step 4, that fix is the fresh judge run described there; the controller never
@@ -139,8 +145,9 @@ edits `VERDICTS.json` itself.
 
 ### 7. Commit
 
-1. Version each new champion run (`new` in the printed table). `research/runs/` is gitignored, but the champion run is
-   what `tests/test_champions.py` and the next loss-analyst read, and its path is the one in the ledger:
+1. Version each new champion run (`new` in the printed table). `research/runs/` and `research/runs-kronos/` are
+   gitignored, but the champion run is what `tests/test_champions.py` and the next loss-analyst read, and its path is
+   the one in the ledger:
 
    ```bash
    git add -f <run path of each new champion>
@@ -158,51 +165,46 @@ Then start the next iteration at step 0.
 
 ## Kronos recipes
 
-**Controller decision (2026-11-10, operator-delegated via /goal):** epoch 1 runs WITHOUT Kronos recipes — the
-`KRONOS_HOLD` refusal stays. Reason: the only clean Kronos window (search 2025-09 → 2026-01, 4 months) lies inside the
-other recipes' validation split and is too short for search n ≥ 30. If epoch 1 ends without a positive result, epoch 2
-(spec §2.7) lifts the hold with: (1) a separate Kronos champion track per TF (`<tf>-kronos` keys; the §2.6 selection
-compares both tracks), (2) masked Kronos runs end at the holdout start (no holdout forecasts), lookback 256 /
-sample_count 1 unless a hypothesis argues otherwise, (3) Kronos run JSONs go to `research/runs-kronos/` with
-`search_trades` masked (agents see pooled numbers only, like validation). Those changes land as a reviewed code change
-before epoch 2.
+**Controller decision (2026-11-10, operator-delegated via /goal):** epoch 1 ran without Kronos recipes and ended not
+positive (its S4 record `research/holdout/e<E>-selection.md`, E = 1), so from epoch 2 on Kronos recipes run in the
+loop under these rules (code: `u2algo/__main__.py`, `u2algo/engine/metrics.py`, `u2algo/research/iterate.py` and the
+two workflows):
 
-History (Plan B Task 4 review, 2026-11-10): `python -m u2algo batch` refuses every recipe with a
-`filters.kronos` block (exit 2, nothing runs), so no Kronos run reaches `research/runs/`, the judge workflow or
-`finish-iteration`. `python -m u2algo backtest` refuses such a recipe too when its run file would land under
-`research/runs/` (its default, or an explicit `--out` there), since agents read every run JSON there; an operator
-timing run takes `--out` outside `research/runs/`. Three questions are open; the refusal (`KRONOS_HOLD` in
-`u2algo/__main__.py`) is lifted only by a code change that carries the operator's answers. Until then the Kronos part
-exists and is tested but is not in the research loop. The hold and the `uses_kronos` gate key (question 2) are
-deviations from Plan B, which says "Gate ... as Plan A" and names no hold; both fail closed.
+1. **Separate track per TF.** A recipe with a `filters.kronos` block is scored on `KRONOS_SPLITS` (search 2025-09-01 →
+   2026-01-01, validation 2026-01-01 → 2026-05-01), any other on `SPLITS` (spec §2.1), so their numbers cover
+   different windows. `research/champions.json` holds, besides `3m` / `5m` / `15m`, the optional keys `3m-kronos`,
+   `5m-kronos` and `15m-kronos` (same `{recipe, hash, run}` value; a key appears with its first champion).
+   `finish-iteration` gates a Kronos run only against its TF's `-kronos` champion, never against the plain one
+   (`gate.decide` is unchanged: its `uses_kronos` check still fails a mixed pair), and the first Kronos run with
+   search n ≥ 30 becomes that track's champion. The judge's Gate and Audit phases use the run's track champion the
+   same way. The §2.6 selection (S1) compares all six tracks.
+2. **Masked runs end at the holdout start.** `batch`, and a masked `backtest` (every run but a holdout opening), load
+   a Kronos recipe's bars only up to the holdout start (2026-05-01, `SPLITS["holdout"][0]`; an earlier `--end` stays),
+   so no forecast reads a holdout bar; the batch JSON records each run's `end`. A position still open at that instant
+   is not a trade (at most one per symbol: one position per symbol at a time). A holdout opening of a Kronos recipe
+   (S2) runs the full window and so forecasts the holdout months once. Kronos parameters are whatever the
+   recipe says; agents start from `lookback: 256` and `sample_count: 1` unless a hypothesis argues otherwise
+   (`docs/agents.md` and the domain agents' Rules). Plan B Task 4 estimate per recipe × TF, uncached: about 510–710
+   forecasts, 9–12 min at (256, 1) and 35–50 min at (512, 3). Forecasts start at 2025-08-22 (the Kronos search start
+   minus the 10-day warm-up; earlier setups do not arm, funnel `KRONOS_EARLY`), and the cache `data/kronos/` serves a
+   forecast again to the other entry TFs and to every recipe with the same Kronos parameters.
+3. **Masked trades.** Kronos run JSONs go to `research/runs-kronos/` (the `backtest` default; `batch --kronos-out-dir`)
+   with `search_trades` and `per_symbol` empty: the Kronos search split lies inside the other recipes' validation
+   split, so agents see a Kronos run's pooled numbers only, like validation. The agents' read allowlist names
+   `research/runs-kronos/` with the same key rules. No loss-analyst runs on a `-kronos` champion (the propose
+   workflow's Analyze skips those tracks; its Plan may still assign a Kronos hypothesis on any TF), and the judge's
+   comparators leave Kronos runs out (no trades to overlap).
+4. **What masked trades do to the gate.** The bootstrap criterion resamples both runs' `search_trades`; for two Kronos
+   runs both lists are empty, so the bound is undefined (`n/a`) and the criterion fails. As the gate stands, a Kronos
+   challenger is never promoted over an existing Kronos champion: each `-kronos` track keeps its first champion.
+   Changing that is an operator decision (for example, keeping the Kronos trades' net R where only the gate reads it).
 
-1. **Run time.** Spec §2.3 targets ≤ 10 min per recipe × TF. A Kronos recipe asks the model once per setup that would
-   otherwise arm. Forecasts now start at 2025-08-22 (the Kronos search split start minus the 10-day warm-up; earlier
-   setups do not arm, funnel `KRONOS_EARLY`): every split drops those trades and the bars may be in Kronos' training
-   data. That leaves about 29 % of the 3,000–4,200 forecasts per recipe × TF the Task 4 report counted over the full
-   window, so roughly 900–1,250. Each of the 4 symbol processes runs torch on 3 threads (torch's 14 shared 4 ways):
-   3.9 s per forecast at lookback 256 / sample_count 1, against 5.9 s at 14 threads each, so about one forecast per
-   second over the four. That is an estimated 15–20 min uncached at (256, 1) and about 1–1.5 h at (512, 3) (7.9 s per
-   forecast in one process against 1.9 s). Research runs end at `DEFAULT_END` (2026-11-08), so a masked run also
-   forecasts every setup of the holdout (2026-05-01 → 2026-11-08), whose trades it never scores: about 6.2 of the
-   14.6 months from 2025-08-22, some 43 % of that estimate. Ending masked Kronos runs at the holdout start would leave
-   roughly 510–710 forecasts, about 9–12 min at (256, 1) and 35–50 min at (512, 3); a holdout opening would then
-   forecast those months once. A forecast is computed once: the cache `data/kronos/` serves it again to the other
-   entry TFs and to every recipe with the same Kronos parameters. Options: accept the time, end masked Kronos runs at
-   the holdout start, pre-warm the cache, limit `lookback` / `sample_count`, or run Kronos recipes on fewer TFs.
-2. **Gate windows.** A Kronos run is scored on `KRONOS_SPLITS` (search 2025-09-01 → 2026-01-01, validation 2026-01-01 →
-   2026-05-01), any other on `SPLITS` (2023-01-01 → 2025-07-01, 2025-07-01 → 2026-05-01). `gate` now fails a
-   challenger whose `uses_kronos` differs from the champion's, so a Kronos run never replaces a non-Kronos champion
-   (and, where a TF has no champion, a first Kronos champion would block every non-Kronos challenger). Every TF in
-   `research/champions.json` holds a non-Kronos champion (the epoch-0 baselines, and the hold keeps it so), so no
-   Kronos challenger can be promoted at all until this is answered. Search n ≥ 30
-   within 4 months is also hard for a filtered recipe. Options: keep it so, or keep a separate Kronos champion per
-   TF.
-3. **Validation trades.** The Kronos search split lies inside the validation split of every other recipe. A Kronos
-   run's `search_trades`, `per_symbol.*.search` and `losses` output are per-trade facts of that validation window,
-   which agents may see only pooled (spec §2.1); a Kronos-gated variant of a champion trades roughly a subset of the
-   champion's trades there. Options: keep Kronos run JSON away from the agents (masked `search_trades`, or a
-   directory they do not read), accept and document the leak, or move the Kronos splits (a spec change).
+History (Plan B Task 4 review to 2026-11-10): `batch` and `backtest` refused every Kronos recipe (`KRONOS_HOLD`, exit
+2) while three operator questions were open: run time (a masked run also forecast the holdout months), gate windows (a
+Kronos run cannot be compared with a champion scored on `SPLITS`, and every TF held one) and validation trades (a
+Kronos run's search trades are per-trade facts of the other recipes' validation window). Epoch 1 ran under that hold.
+The rules above are the controller's answers: a separate track per TF, masked runs that end at the holdout start, and
+masked trades in a directory of their own.
 
 ## After iteration 10: selection and holdout (spec §2.6)
 
@@ -211,8 +213,9 @@ the controller alone.
 
 ### S1. Side by side and selection
 
-Report the three TF champions side by side and select the TF whose champion has the best validation net avg R with at
-least 15 validation trades (ties: the first in 3m, 5m, 15m order):
+Report the six track champions side by side (`3m`, `5m`, `15m`, `3m-kronos`, `5m-kronos`, `15m-kronos`; see "Kronos
+recipes") and select the track whose champion has the best validation net avg R with at least 15 validation trades
+(ties: the first in that order). The selection names the champion's entry TF for S2:
 
 ```bash
 .venv/Scripts/python - <<'EOF'
@@ -220,25 +223,25 @@ least 15 validation trades (ties: the first in 3m, 5m, 15m order):
 import json
 from pathlib import Path
 champs = json.load(open("research/champions.json", encoding="utf-8"))
-print("| TF | Champion | Hash | Search n | Search net avg R | Validation n | Validation net avg R |")
+print("| Track | Champion | Hash | Search n | Search net avg R | Validation n | Validation net avg R |")
 print("|---|---|---|---|---|---|---|")
 best = None
-for tf in ("3m", "5m", "15m"):
-    c = champs.get(tf)
+for track in ("3m", "5m", "15m", "3m-kronos", "5m-kronos", "15m-kronos"):
+    c = champs.get(track)
     if c is None:
-        print(f"| {tf} | none | | | | | |")
+        print(f"| {track} | none | | | | | |")
         continue
     run = json.load(open(c["run"], encoding="utf-8"))
     s, v = run["splits"]["search"], run["splits"]["validation"]
-    print(f"| {tf} | {run['recipe']} | {run['hash']} | {s['n']} | {s['net_avg_r']} | {v['n']} | {v['net_avg_r']} |")
+    print(f"| {track} | {run['recipe']} | {run['hash']} | {s['n']} | {s['net_avg_r']} | {v['n']} | {v['net_avg_r']} |")
     if v["n"] >= 15 and v["net_avg_r"] is not None and (best is None or v["net_avg_r"] > best[1]):
-        best = (tf, v["net_avg_r"], c["recipe"], run["recipe"], run["hash"])
+        best = (track, v["net_avg_r"], c["recipe"], run["recipe"], run["hash"], run["entry_tf"])
 if best is None:
     print("selected: none (no champion with >= 15 validation trades)")
-    print("open: no, cannot be positive (no TF selected)")
+    print("open: no, cannot be positive (no track selected)")
 else:
-    tf, val, recipe, name, h = best
-    print(f"selected: --recipe {recipe} --tf {tf} (name {name}, hash {h}, validation net avg R {val})")
+    track, val, recipe, name, h, tf = best
+    print(f"selected: --recipe {recipe} --tf {tf} (track {track}, name {name}, hash {h}, validation net avg R {val})")
     led = Path("research/ledger/holdout.jsonl")
     seen = [json.loads(line) for line in led.read_text(encoding="utf-8").splitlines()] if led.exists() else []
     prior = [r["opening"] for r in seen if r["hash"] == h and r["entry_tf"] == tf]
@@ -257,9 +260,9 @@ The last line decides whether the holdout is opened:
 - `open: yes`: go to S2.
 - `open: no, cannot be positive (<reason>)`: §2.6 is not positive and the holdout stays shut. S3 could not pass, yet
   an opening would still count in k and tighten q = 0.10 / k for every later epoch. The reasons:
-  - no TF selected;
+  - no track selected;
   - the selected validation net avg R is ≤ 0. S3's first check needs > 0, and it is the best eligible one, so no other
-    TF could pass either;
+    track could pass either;
   - the same logic (hash; the name does not count) was already opened on this TF. That gives the same trades, and at
     a larger k the bootstrap bound can only drop.
 
@@ -270,9 +273,10 @@ opening cannot be undone, so the runbook keeps the holdout shut in these cases u
 
 ### S2. Open the holdout
 
-Only on `open: yes`. Open the holdout of the selected recipe on the selected TF. One line; `--out` is mandatory:
-without it the opened run would land in `research/runs/`, which agents read (the CLI accepts only names ending in
-`__holdout.json` for it):
+Only on `open: yes`. Open the holdout of the selected recipe on the selected TF (for a `-kronos` track: its entry TF;
+the opening runs the full window, holdout forecasts included). One line; `--out` is mandatory: without it the opened
+run would land in `research/runs/` (a Kronos recipe's in `research/runs-kronos/`), which agents read (the CLI accepts
+only names ending in `__holdout.json` for it):
 
 ```bash
 .venv/Scripts/python -m u2algo backtest --recipe <recipe> --tf <tf> --open-holdout --reason "e<E> spec 2.6 selection: <tf> champion <name>" --out research/holdout/<name>__<hash>__<tf>__holdout.json
@@ -306,7 +310,7 @@ EOF
 
 ### S4. Record and commit
 
-Write `research/holdout/e<E>-selection.md`: the side-by-side table and the selected TF / recipe / hash. After an
+Write `research/holdout/e<E>-selection.md`: the side-by-side table and the selected track / TF / recipe / hash. After an
 opening, add the opening (k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Without one,
 add the `open: no` line and "not positive". Then:
 

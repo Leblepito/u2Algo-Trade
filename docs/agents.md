@@ -36,17 +36,17 @@ Steps 1–4 are the workflow `.claude/workflows/research-propose.js`, step 6 is 
 the controller runs them and the glue between them as written in `docs/research/RUNBOOK.md` (exact commands, the
 §2.6 selection after iteration 10, the §2.7 epoch procedure).
 
-1. **Analyze** (improve mode): one `loss-analyst` per TF champion reads `python -m u2algo losses <run>` →
-   hypotheses `{id, domain_agent, change, rationale, loss_share, needs_part}`.
+1. **Analyze** (improve mode): one `loss-analyst` per TF champion (never a `<tf>-kronos` one) reads
+   `python -m u2algo losses <run>` → hypotheses `{id, domain_agent, change, rationale, loss_share, needs_part}`.
 2. **Plan**: `orchestrator` picks 2–3 hypotheses (large loss share first, alternating domains), each applied to the TF
    champion (`old`) and the latest merged recipe (`new`); seed mode assigns 3 domain agents fresh briefs.
 3. **Propose**: each assigned domain agent writes challengers in `recipes/gen/` and runs `python -m u2algo validate`;
    ideas the schema cannot express become part requests.
 4. **Build**: one `part-engineer` per part request, sequentially.
 5. **Batch** (controller, not an agent): `python -m u2algo batch --recipes CSV --tfs 3m,5m,15m`.
-6. **Judge**: `backtest-analyst` runs `python -m u2algo gate` for every batch run (numeric gate, auditor at its
-   default); then `comparator` per TF and `overfit-auditor` per run that passes it, concurrently; `orchestrator`
-   writes the rationale.
+6. **Judge**: `backtest-analyst` runs `python -m u2algo gate` for every batch run against its track's champion
+   (numeric gate, auditor at its default); then `comparator` per TF (non-Kronos runs) and `overfit-auditor` per run
+   that passes it, concurrently; `orchestrator` writes the rationale.
 7. **Finish** (controller): `python -m u2algo finish-iteration` applies the gate, appends the ledger, updates
    `research/champions.json` and writes `docs/reports/research/e{E}-i{I}.md`.
 
@@ -59,6 +59,14 @@ the controller runs them and the glue between them as written in `docs/research/
   challenger: every field `python -m u2algo diff <base> <file>` lists traces to `meta.hypothesis`.
 - Part request: `{name, kind, behaviour, test_cases, recipes}` with `kind` ∈ trigger | structure | entry | sl | tp |
   filter | lifecycle and `recipes` = the challenger files that wait for the part.
+- Kronos recipes (epoch ≥ 2; `docs/research/RUNBOOK.md` "Kronos recipes"): a recipe with `filters.kronos` is scored on
+  the Kronos splits (spec §2.1) and gated only in its TF's own track `<tf>-kronos` of `research/champions.json`
+  (`3m-kronos`, `5m-kronos`, `15m-kronos`; without a champion the first Kronos run with search n ≥ 30 becomes it).
+  A masked Kronos run loads bars only up to the holdout start, and its run JSON in `research/runs-kronos/` holds
+  pooled numbers only (no `search_trades`, no per-symbol summaries): its search split lies inside the other recipes'
+  validation split. No `loss-analyst` reads a Kronos run; comparators skip them. Kronos parameters are the recipe's;
+  domain agents write `filters.kronos`: `lookback: 256`, `sample_count: 1` unless the hypothesis argues otherwise
+  (forecast run time).
 
 ## Rules shared by every agent
 
@@ -69,7 +77,8 @@ the controller runs them and the glue between them as written in `docs/research/
   `docs/reports/research/`.
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
-  in `research/runs/`, the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  in `research/runs/` and `research/runs-kronos/` (same keys; a Kronos run has no `search_trades` and no
+  `per_symbol.*.search`), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
   champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); design choices use search-split evidence,
@@ -84,19 +93,22 @@ the controller runs them and the glue between them as written in `docs/research/
   pinned in `tests/test_recipe.py`); every other key stays strict.
 - `python -m u2algo batch --recipes CSV --tfs 3m,5m,15m [--out-dir research/runs]` (controller): each (recipe, TF)
   through the backtest's per-symbol workers with the gate model (`fills`, `through`), all 10 coins, the default
-  window, holdout masked. Run JSONs `research/runs/<recipe>__<hash>__<tf>.json`; batch JSON
+  window (a Kronos recipe's ends at the holdout start), holdout masked. Run JSONs
+  `research/runs/<recipe>__<hash>__<tf>.json` (Kronos recipes: `research/runs-kronos/`); batch JSON
   `research/runs/batch-<first recipe>-<number of runs>.json` = `{recipes, tfs, costs, fill_rule, symbols, start, end,
-  runs: [{recipe, name, hash, tf, run}], failures: [{recipe, name, hash, tf, failed_symbols}]}` (`recipe` / `run` are
-  paths; `VERDICTS.json` keys are the `run` paths).
+  runs: [{recipe, name, hash, tf, run, end}], failures: [{recipe, name, hash, tf, failed_symbols}]}` (`recipe` / `run`
+  are paths, `end` the run's exclusive end day; `VERDICTS.json` keys are the `run` paths).
 - `python -m u2algo finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json
   --rationale RATIONALE.md` (controller): only the iteration after `research/state.json` (`{"epoch", "iteration"}` =
   the last finished one; else exit 2, nothing written). Gates each run with `u2algo.research.gate.decide` against the
-  TF champion at the start of the iteration and its `VERDICTS.json` verdict (`{"<run path>": "OK"|"WARN"|"BLOCK"}`;
-  a run that passes the numeric gate without a verdict refuses the whole call); per TF the promoted run with the
-  highest search net avg R becomes champion. Writes one ledger record per run, `research/champions.json`,
-  `docs/reports/research/e{E}-i{I}.md` and the new state. `python -m u2algo new-epoch` → epoch + 1, iteration 0.
+  champion of its track (the TF; `<tf>-kronos` for a Kronos recipe) at the start of the iteration and its
+  `VERDICTS.json` verdict (`{"<run path>": "OK"|"WARN"|"BLOCK"}`; a run that passes the numeric gate without a
+  verdict refuses the whole call); per track the promoted run with the highest search net avg R becomes champion.
+  Writes one ledger record per run, `research/champions.json`, `docs/reports/research/e{E}-i{I}.md` and the new
+  state. `python -m u2algo new-epoch` → epoch + 1, iteration 0.
 - Ledger records (`research/ledger/iterations.jsonl`) from `finish-iteration`: `epoch, iteration, recipe, hash,
-  entry_tf, costs, fill_rule, splits` (search + pooled validation), `champion` (recipe name compared against, or
+  entry_tf, costs, fill_rule, uses_kronos` (from epoch 2 on; absent = false), `splits` (search + pooled validation;
+  a Kronos record's windows are the Kronos splits), `champion` (recipe name compared against, or
   null), `auditor` (verdict, null = not audited because the numeric gate failed), `gate {promote, reasons}`,
   `selected` (became champion), `run`, `recipe_path`, `meta` (the recipe's `meta`: hypothesis, base, agent, merges),
   `rationale` (path of the iteration report, which holds the orchestrator's rationale text). The epoch-0 baseline

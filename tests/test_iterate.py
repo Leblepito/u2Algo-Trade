@@ -13,10 +13,15 @@ from u2algo.engine.core import RunConfig, run_symbol
 from u2algo.engine.metrics import run_result
 from u2algo.recipe import load_recipe, recipe_hash
 from u2algo.research import ledger
+from u2algo.research.splits import SPLITS, recipe_uses_kronos
+from u2algo.timeframes import TF_MS
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests" / "data"
 RUNS = Path("research/runs")
+RUNS_KRONOS = Path("research/runs-kronos")
+HOLDOUT_START = SPLITS["holdout"][0]                    # 2026-05-01 00:00 UTC
+KRONOS = {"tf": "1h", "lookback": 64, "pred_len": 4, "min_move_pct": 0.5, "sample_count": 1, "seed": 7}
 
 
 def _cli(*args, cwd):
@@ -25,12 +30,14 @@ def _cli(*args, cwd):
                           encoding="utf-8", timeout=300)
 
 
-def _recipe(root, name, base="wick_4h", min_rr=None):
+def _recipe(root, name, base="wick_4h", min_rr=None, kronos=False):
     raw = yaml.safe_load((ROOT / "recipes" / f"{base}.yaml").read_text(encoding="utf-8"))
     raw["name"] = name
     raw["meta"] = {"hypothesis": f"H-e1-i1-15m-{name}", "base": base, "agent": "e2-trade-mgmt"}
     if min_rr is not None:
         raw["tp"]["min_rr"] = min_rr
+    if kronos:
+        raw["filters"]["kronos"] = dict(KRONOS)
     path = root / "recipes" / "gen" / f"{name}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
@@ -38,17 +45,19 @@ def _recipe(root, name, base="wick_4h", min_rr=None):
 
 
 def _fake_run(root, recipe_path, tf, search_net, n, val_net, val_n=20):
+    """A run JSON as ``batch`` writes it: a Kronos recipe's run lies in research/runs-kronos/ with no search trades."""
     rec = load_recipe(recipe_path)
     h = recipe_hash(rec)
+    kronos = recipe_uses_kronos(rec)
     run = {"recipe": rec.name, "hash": h, "entry_tf": tf, "costs": "fills", "fill_rule": "through",
-           "uses_kronos": False,
+           "uses_kronos": kronos,
            "splits": {"search": {"n": n, "wins": n // 2, "win_rate": 0.5, "total_r": 0.0, "avg_r": search_net,
                                  "net_avg_r": search_net, "net_total_r": search_net * n},
                       "validation": {"n": val_n, "wins": 1, "win_rate": 0.1, "total_r": 0.0, "avg_r": val_net,
                                      "net_avg_r": val_net, "net_total_r": val_net * val_n}},
-           "search_trades": [{"net_r": search_net + (0.01 if k % 2 else -0.01)} for k in range(n)],
+           "search_trades": [] if kronos else [{"net_r": search_net + (0.01 if k % 2 else -0.01)} for k in range(n)],
            "per_symbol": {}, "funnel": {}}
-    rel = RUNS / f"{rec.name}__{h}__{tf}.json"
+    rel = (RUNS_KRONOS if kronos else RUNS) / f"{rec.name}__{h}__{tf}.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
     (root / rel).write_text(json.dumps(run), encoding="utf-8")
     return {"recipe": recipe_path.relative_to(root).as_posix(), "name": rec.name, "hash": h, "tf": tf,
@@ -187,6 +196,54 @@ def test_a_recipe_edited_after_its_run_is_refused(lab):
     assert p.returncode == 2 and "hash" in p.stderr
 
 
+def test_the_first_kronos_run_with_30_search_trades_crowns_its_tf_kronos_track(lab):
+    """Epoch-2 rule (1): a Kronos run (KRONOS_SPLITS windows) is never gated against the plain TF champion; without a
+    ``<tf>-kronos`` champion the first one with search n >= 30 becomes it, and the plain track is untouched."""
+    root, a = lab["root"], lab["a"]
+    k1 = _fake_run(root, _recipe(root, "e1-i1-s3-regime-1", min_rr=2.0, kronos=True), "15m", -0.40, 31, -0.3)
+    k2 = _fake_run(root, _recipe(root, "e1-i1-s3-regime-2", min_rr=2.5, kronos=True), "15m", 0.90, 29, 0.9)
+    _write(root / RUNS / "batch-e1-i1-e2-trade-mgmt-1-2.json", {"runs": [a, k1, k2], "failures": []})
+    _write(root / "VERDICTS.json", {a["run"]: "OK", k1["run"]: "OK"})
+    p = _finish(lab)
+    assert p.returncode == 0, p.stdout + p.stderr
+    champs = _read(root, "research/champions.json")
+    assert k1["run"].startswith("research/runs-kronos/")
+    assert champs["15m-kronos"] == {"recipe": k1["recipe"], "hash": k1["hash"], "run": k1["run"]}
+    assert champs["15m"] == {"recipe": a["recipe"], "hash": a["hash"], "run": a["run"]}   # plain track as before
+    assert set(champs) == {"3m", "5m", "15m", "15m-kronos"}                 # no empty Kronos keys appear
+    recs = {r["recipe"]: r for r in ledger.read(root / "research/ledger/iterations.jsonl")}
+    rk1, rk2, ra = recs[k1["name"]], recs[k2["name"]], recs[a["name"]]
+    assert (rk1["champion"], rk1["selected"], rk1["gate"]["promote"], rk1["uses_kronos"]) == (None, True, True, True)
+    assert (rk2["selected"], rk2["gate"]["promote"]) == (False, False)
+    assert any("search n 29 < 30" in x for x in rk2["gate"]["reasons"])
+    assert (ra["champion"], ra["uses_kronos"], ra["entry_tf"]) == ("champ", False, "15m")
+    assert rk1["entry_tf"] == "15m"
+    report = (root / "docs/reports/research/e1-i1.md").read_text(encoding="utf-8")
+    assert f"| {k1['name']} | 15m-kronos |" in report and f"| {a['name']} | 15m |" in report
+    assert f"| 15m-kronos | {k1['name']} |" in report                        # the champion table
+    assert "15m-kronos" in p.stdout and k1["name"] in p.stdout
+
+
+def test_a_kronos_challenger_meets_its_tf_kronos_champion_and_a_plain_one_the_plain_champion(lab):
+    """Epoch-2 rule (1) with both tracks held: each run is gated against its own track's champion. The Kronos runs
+    carry no search trades (rule 3), so the bootstrap criterion is undefined and fails (gate.decide unchanged)."""
+    root, b = lab["root"], lab["b"]
+    kc = _fake_run(root, _recipe(root, "kchamp", min_rr=1.7, kronos=True), "15m", 0.10, 40, 0.1)
+    champions = {**lab["champions"], "15m-kronos": {"recipe": kc["recipe"], "hash": kc["hash"], "run": kc["run"]}}
+    _write(root / "research/champions.json", champions)
+    k = _fake_run(root, _recipe(root, "e1-i1-s3-regime-1", min_rr=2.0, kronos=True), "15m", 0.40, 40, 0.3)
+    _write(root / RUNS / "batch-e1-i1-e2-trade-mgmt-1-2.json", {"runs": [b, k], "failures": []})
+    _write(root / "VERDICTS.json", {})
+    p = _finish(lab)
+    assert p.returncode == 0, p.stdout + p.stderr
+    rb, rk = ledger.read(root / "research/ledger/iterations.jsonl")
+    assert (rb["champion"], rk["champion"]) == ("champ", "kchamp")
+    assert not any("uses_kronos" in x for x in rb["gate"]["reasons"] + rk["gate"]["reasons"])   # never mixed
+    assert rk["gate"] == {"promote": False, "reasons": [
+        "bootstrap 5% quantile of (challenger - champion) search net avg R n/a <= 0"]}
+    assert _read(root, "research/champions.json") == champions
+
+
 def test_new_epoch_resets_the_iteration(lab):
     root = lab["root"]
     assert _finish(lab).returncode == 0
@@ -291,42 +348,98 @@ def _kronos_recipe(root):
     return gen
 
 
-def test_batch_refuses_kronos_recipes_until_the_operator_decides(batch_env, monkeypatch, capsys):
-    """A Kronos run would take hours (spec §2.3 budget: 10 min per recipe × TF) and put trades of the validation window
-    in research/runs/ (KRONOS_SPLITS search lies inside SPLITS validation, spec §2.1): refused, nothing runs."""
+class _Fake:
+    """Forecaster stub (as in tests/test_kronos_filter.py): last close x ``factor``; records every context."""
+
+    def __init__(self, factor: float):
+        self.factor, self.contexts = factor, []
+
+    def predict_close(self, symbol, tf, ctx_df, pred_len, sample_count, seed):
+        self.contexts.append(ctx_df)
+        return float(ctx_df["close"].iloc[-1]) * self.factor
+
+
+def _in_process(cache, fake, seen):
+    """Stand-in for ``M._run_symbols``: each symbol's bars in the window the CLI asked for, run in this process with
+    the fake forecaster (a worker subprocess would load the real Kronos model)."""
+    def run(recipe_path, tf, symbols, fill_rule, start, end):
+        seen.append((Path(recipe_path).name, tf, start, end))
+        rec = load_recipe(Path(recipe_path))
+        return {s: run_symbol(rec, RunConfig(tf, fill_rule=fill_rule),
+                              worker.load_data(rec, tf, s, start, end, cache), s, forecaster=fake) for s in symbols}, []
+    return run
+
+
+def _last_close(fake):
+    """Close time of the latest bar any forecast context held."""
+    return max(int(c.index[-1]) for c in fake.contexts) + TF_MS["1h"]
+
+
+def test_batch_runs_kronos_recipes_to_the_holdout_start_into_runs_kronos(batch_env, monkeypatch, capsys):
+    """Epoch-2 rules (2) and (3): a Kronos recipe runs in the batch (no hold) on bars up to the holdout start only, so no
+    forecast reads a holdout bar; its run JSON goes to research/runs-kronos/ without per-trade or per-symbol facts;
+    the other recipe keeps the default window and research/runs/."""
+    root = batch_env
+    base, gen = ROOT / "recipes" / "sweep_1h.yaml", _kronos_recipe(root)
+    fake, seen = _Fake(0.99), []                   # the fixture's 1d bias is bearish before the holdout
+    monkeypatch.setattr(M, "_run_symbols", _in_process(root / "cache", fake, seen))
+    rc = M.main(["batch", "--recipes", f"{base},{gen}", "--tfs", "15m"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert seen == [("sweep_1h.yaml", "15m", MAR1, JUL1), ("e1-i1-s1-structure-1.yaml", "15m", MAR1, HOLDOUT_START)]
+    assert fake.contexts and _last_close(fake) <= HOLDOUT_START
+    batch = json.loads((root / "research/runs/batch-sweep_1h-2.json").read_text(encoding="utf-8"))
+    plain, kr = batch["runs"]
+    h = recipe_hash(load_recipe(gen))
+    assert plain["run"] == f"research/runs/sweep_1h__{recipe_hash(load_recipe(base))}__15m.json"
+    assert kr["run"] == f"research/runs-kronos/e1-i1-s1-structure-1__{h}__15m.json"
+    assert (plain["end"], kr["end"]) == ("2026-07-01", "2026-05-01")
+    run = json.loads((root / kr["run"]).read_text(encoding="utf-8"))
+    assert run["uses_kronos"] is True and set(run["splits"]) == {"search", "validation"}
+    assert run["splits"]["validation"]["n"] > 0
+    assert run["search_trades"] == [] and run["per_symbol"] == {}
+    assert run["funnel"]["ARMED"] > 0
+    assert not list((root / "research/runs").glob("e1-i1-s1-structure-1__*.json"))
+
+    seen.clear()
+    rc = M.main(["batch", "--recipes", str(gen), "--tfs", "15m", "--kronos-out-dir", "elsewhere"])
+    assert rc == 0 and seen[0][3] == HOLDOUT_START
+    batch = json.loads((root / "research/runs/batch-e1-i1-s1-structure-1-1.json").read_text(encoding="utf-8"))
+    assert batch["runs"][0]["run"] == f"elsewhere/e1-i1-s1-structure-1__{h}__15m.json"
+
+
+def test_backtest_kronos_runs_default_to_runs_kronos_and_only_an_opening_reads_the_holdout(batch_env, monkeypatch,
+                                                                                            capsys):
+    """Epoch-2 rules (2)-(4): `backtest` runs a Kronos recipe (no hold) into research/runs-kronos/; a masked run ends
+    its bars at the holdout start (an earlier --end stays), a holdout opening runs the full window."""
     root = batch_env
     gen = _kronos_recipe(root)
-    monkeypatch.setattr(M, "_run_symbols", lambda *a: pytest.fail("a run started"))
+    h = recipe_hash(load_recipe(gen))
+    seen = []
+    base = ["backtest", "--recipe", str(gen), "--tf", "15m", "--symbols", "SOLUSDT", "--start", "2026-03-01",
+            "--end", "2026-07-01"]
+
+    masked = _Fake(1.01)
+    monkeypatch.setattr(M, "_run_symbols", _in_process(root / "cache", masked, seen))
+    assert M.main(base) == 0
+    out = root / "research/runs-kronos" / f"e1-i1-s1-structure-1__{h}__15m.json"
+    run = json.loads(out.read_text(encoding="utf-8"))
+    assert seen[-1][2:] == (MAR1, HOLDOUT_START) and _last_close(masked) <= HOLDOUT_START
+    assert run["uses_kronos"] is True and run["search_trades"] == [] and run["per_symbol"] == {}
+    assert "holdout" not in run["splits"] and not (root / "research/runs").exists()
+    assert M.main(base[:-1] + ["2026-04-01"]) == 0 and seen[-1][3] == M._date_ms("2026-04-01")   # already before
     with pytest.raises(SystemExit) as e:
-        M.main(["batch", "--recipes", f"{ROOT / 'recipes' / 'sweep_1h.yaml'},{gen}", "--tfs", "15m"])
-    err = capsys.readouterr().err
-    assert e.value.code == 2
-    assert f"{gen}: filters.kronos: Kronos recipes wait for the operator (docs/research/RUNBOOK.md" in err
-    assert "sweep_1h.yaml" not in err                                  # the other recipe is fine
-    assert not (root / "research").exists()
+        M.main(base[:-3] + ["2026-05-01", "--end", "2026-07-01"])
+    assert e.value.code == 2 and "holdout start" in capsys.readouterr().err
 
-
-def test_backtest_refuses_kronos_runs_into_research_runs_until_the_operator_decides(tmp_path, monkeypatch, capsys):
-    """Task 4 review, round 2: `backtest` writes to research/runs/ by default, which every agent reads, and the
-    backtest-analyst runs one-off backtests: the batch hold applies there too, for the default and any explicit --out
-    under research/runs/, masked or opened. An operator timing run with --out outside research/runs/ still runs."""
-    monkeypatch.chdir(tmp_path)
-    gen = _kronos_recipe(tmp_path)
-    monkeypatch.setattr(M, "_run_symbols", lambda *a: pytest.fail("a run started"))
-    base = ["backtest", "--recipe", str(gen), "--tf", "15m", "--symbols", "SOLUSDT"]
-    nested = tmp_path / "research" / "runs" / "sub" / "x.json"
-    for extra in ([], ["--out", "research/runs/x.json"], ["--out", str(nested)],
-                  ["--out", "research/other/../runs/x.json"], ["--open-holdout", "--reason", "timing"]):
-        with pytest.raises(SystemExit) as e:
-            M.main(base + extra)
-        err = capsys.readouterr().err
-        assert e.value.code == 2, extra
-        assert f"{gen}: filters.kronos: Kronos recipes wait for the operator ({M.KRONOS_HOLD})" in err, extra
-    assert not (tmp_path / "research").exists()                        # no run, no holdout ledger entry
-    calls = []
-    monkeypatch.setattr(M, "_run_symbols", lambda *a: (calls.append(a), (None, ["SOLUSDT"]))[1])
-    assert M.main(base + ["--out", str(tmp_path / "timing" / "k.json")]) == 1      # reached the (stubbed, failed) workers
-    assert len(calls) == 1 and not (tmp_path / "research").exists()
+    opened = _Fake(1.01)
+    monkeypatch.setattr(M, "_run_symbols", _in_process(root / "cache", opened, seen))
+    hold = f"research/holdout/e1-i1-s1-structure-1__{h}__15m__holdout.json"
+    assert M.main(base + ["--open-holdout", "--reason", "unit test", "--out", hold]) == 0
+    assert seen[-1][2:] == (MAR1, JUL1) and _last_close(opened) > HOLDOUT_START
+    run = json.loads((root / hold).read_text(encoding="utf-8"))
+    assert "holdout" in run["splits"] and run["search_trades"] == [] and run["per_symbol"] == {}
+    assert ledger.read(root / "research/ledger/holdout.jsonl")[0]["run"] == hold
 
 
 def test_batch_records_failed_runs_and_exits_1(batch_env, monkeypatch, capsys):

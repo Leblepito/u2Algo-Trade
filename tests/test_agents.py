@@ -133,7 +133,8 @@ def test_no_holdout_number_reaches_an_agent(agents):
 
 
 ALLOWED = ("search_trades", "`splits.search`", "`splits.validation`", "`per_symbol.*.search`",
-           "`research/ledger/iterations.jsonl`", "`research/champions.json`", "`research/runs/`", "recipes",
+           "`research/ledger/iterations.jsonl`", "`research/champions.json`", "`research/runs/`",
+           "`research/runs-kronos/`", "recipes",
            "`docs/reports/research/e{E}-i{I}.md`", "`docs/reference/*.md`", "`docs/reports/baseline-runs/`")
 
 
@@ -163,7 +164,34 @@ def test_epoch0_runs_the_agents_read_hold_no_holdout():
     champions = json.loads((ROOT / "research" / "champions.json").read_text(encoding="utf-8"))
     for c in champions.values():
         if c is not None:
-            assert c["run"].startswith(("docs/reports/baseline-runs/", "research/runs/")), c["run"]
+            assert c["run"].startswith(("docs/reports/baseline-runs/", "research/runs/", "research/runs-kronos/")), \
+                c["run"]
+
+
+KRONOS_DEFAULTS = "`filters.kronos`: `lookback: 256`, `sample_count: 1` unless the hypothesis argues otherwise"
+
+
+def test_kronos_runs_are_read_masked(agents):
+    """Epoch-2 rule (3): every agent may read the Kronos run JSONs in research/runs-kronos/ under the same key rules;
+    those runs carry no search trades and no per-symbol summaries (pooled numbers only, like validation)."""
+    for name, (_, body) in agents.items():
+        allow = _read_only_bullet(_section(body, "## Rules"))
+        want = "`research/runs-kronos/` (same keys; a Kronos run has no `search_trades` and no `per_symbol.*.search`)"
+        assert want in re.sub(r"\s+", " ", allow), name
+
+
+@pytest.mark.parametrize("name", sorted(DOMAIN))
+def test_domain_agents_start_kronos_recipes_at_the_cheap_parameters(agents, name):
+    """Epoch-2 rule (2): Kronos parameters are the recipe's; the domain agents start from lookback 256 /
+    sample_count 1 (run time, RUNBOOK "Kronos recipes") unless the hypothesis argues otherwise — one Rules line."""
+    lines = [line for line in _section(agents[name][1], "## Rules").splitlines() if KRONOS_DEFAULTS in line]
+    assert len(lines) == 1 and lines[0].startswith("- ") and len(lines[0]) <= 120, name
+
+
+def test_roster_doc_states_the_kronos_tracks():
+    text = re.sub(r"\s+", " ", ROSTER.read_text(encoding="utf-8"))
+    for needle in (KRONOS_DEFAULTS, "`<tf>-kronos`", "`research/runs-kronos/`", "holdout start"):
+        assert needle in text, needle
 
 
 def test_comparator_reference_is_the_tf_champion(agents):
