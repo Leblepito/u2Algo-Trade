@@ -5,7 +5,9 @@ midpoint).
   OB (breaker) mitigated, inside the HTF break candle's window; the one priced nearest the close on the pullback side.
 - ``choch_ob`` (legacy ``_sweep_emit``): the CHoCH's own order block, unmitigated.
 - ``pre_choch_fvg`` (legacy pin ``_arm``): the latest same-direction FVG detected between the setup anchor and the
-  CHoCH break bar, unmitigated.
+  CHoCH break bar, unmitigated. With ``entry.fvg_body_min`` v set, that picked FVG is then checked: its middle candle m
+  (``fvg_list`` [5], known at m + 1 <= break bar <= i, so closed) needs high - low > 0 and |close - open| >=
+  v * (high - low), else no zone (``FVG_BODY_LT_MIN``; no fallback to an older FVG, a passing zone is unchanged).
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from u2algo.recipe import Entry
 
 WICK_LOOKBACK = 991      # Pine f_mpaEmit: zones whose window bar lies within the last 991 chart bars
 MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG"}
+FVG_BODY_LT_MIN = "FVG_BODY_LT_MIN"     # pre_choch_fvg picked, but its middle candle fails entry.fvg_body_min
 
 
 class Zone(NamedTuple):
@@ -56,15 +59,27 @@ def _break_window(ch: Chart, i: int, s: Setup, price: str) -> Optional[Zone]:
     return None if best is None else Zone(best.top, best.bot, best_px)
 
 
-def _pre_choch_fvg(ch: Chart, i: int, s: Setup, brk: Brk, price: str) -> Optional[Zone]:
+def _pick_fvg(ch: Chart, i: int, s: Setup, brk: Brk) -> Optional[tuple]:
     s_i = int(np.searchsorted(ch.t, s.anchor_t, side="left"))
     det = [f[0] for f in ch.fvg_list]               # detection bars, ascending
-    f = pick_fvg(ch.fvg_list[bisect_left(det, s_i):bisect_right(det, brk.idx)], s.dir, s_i, brk.idx, i)
-    return None if f is None else Zone(f[2], f[3], price_in(price, s.dir, f[2], f[3]))
+    return pick_fvg(ch.fvg_list[bisect_left(det, s_i):bisect_right(det, brk.idx)], s.dir, s_i, brk.idx, i)
+
+
+def body_ok(ch: Chart, m: int, body_min: float) -> bool:
+    """Chart bar m has a range and |close - open| >= body_min x (high - low) (either colour)."""
+    rng = ch.h[m] - ch.l[m]
+    return bool(rng > 0 and abs(ch.c[m] - ch.o[m]) >= body_min * rng)
+
+
+def _pre_choch_fvg(ch: Chart, i: int, s: Setup, brk: Brk, cfg: Entry) -> Optional[Zone]:
+    f = _pick_fvg(ch, i, s, brk)
+    if f is None or (cfg.fvg_body_min is not None and not body_ok(ch, f[5], cfg.fvg_body_min)):
+        return None
+    return Zone(f[2], f[3], price_in(cfg.price, s.dir, f[2], f[3]))
 
 
 def find_zone(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> Optional[Zone]:
-    """The entry zone at chart bar i, or None (funnel key ``MISS[cfg.zone]``)."""
+    """The entry zone at chart bar i, or None (funnel key ``miss_key``)."""
     if cfg.zone == "break_window_ob_bb":
         return _break_window(ch, i, s, cfg.price)
     if cfg.zone == "choch_ob":
@@ -72,4 +87,12 @@ def find_zone(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> Op
         if z is None or _mitigated_at(z, i):
             return None
         return Zone(z.top, z.bot, price_in(cfg.price, s.dir, z.top, z.bot))
-    return _pre_choch_fvg(ch, i, s, brk, cfg.price)
+    return _pre_choch_fvg(ch, i, s, brk, cfg)
+
+
+def miss_key(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> str:
+    """Funnel key of a ``find_zone`` None: ``FVG_BODY_LT_MIN`` when ``entry.fvg_body_min`` rejected a picked FVG,
+    else ``MISS[cfg.zone]``."""
+    if cfg.zone == "pre_choch_fvg" and cfg.fvg_body_min is not None and _pick_fvg(ch, i, s, brk) is not None:
+        return FVG_BODY_LT_MIN
+    return MISS[cfg.zone]

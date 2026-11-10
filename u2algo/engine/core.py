@@ -9,7 +9,9 @@ the structure stage and arm limits; (4) the open position (one at a time) steps,
 Only data closed by bar i's close is used.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
-NO_ZONE / NO_OB / NO_FVG → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
+NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
+middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
+``u2algo.parts.entry``) → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → KRONOS_EARLY / KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model
 only sees setups that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
@@ -190,7 +192,7 @@ class _Run:
             return
         z = entry.find_zone(r.entry, self.ch, i, s, brk)
         if z is None:
-            f[entry.MISS[r.entry.zone]] += 1
+            f[entry.miss_key(r.entry, self.ch, i, s, brk)] += 1
             return
         stop = sl.stop(r.sl, s, z, atr)
         if (stop >= z.px) if d == 1 else (stop <= z.px):

@@ -9,7 +9,9 @@ of the hash, so recipe hashes from before it existed are unchanged. The same hol
 ``filters.min_risk_pct`` (a number > 0: the minimum stop distance in % of the limit at arming,
 ``u2algo.parts.filters.min_risk``) and for the scalar ``lifecycle.be_at_r`` (a number > 0: the stop moves to the entry
 from the bar after a closed post-fill bar trades that many R in favour, before TP1; ``u2algo.engine.positions.step``),
-which may be absent from the lifecycle block (= null = off).
+which may be absent from the lifecycle block (= null = off), and for the scalar ``entry.fvg_body_min`` (a number in
+(0, 1], only with ``entry.zone`` 'pre_choch_fvg': the picked FVG's middle candle needs |close - open| >= that share of
+its high - low, ``u2algo.parts.entry``), which may be absent from the entry block (= null = off).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -60,6 +62,7 @@ class Structure:
 class Entry:
     zone: str
     price: str
+    fvg_body_min: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -168,7 +171,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
               "body_max": _opt(_float), "wick_mult": _opt(_float), "wick_min": _opt(_float),
               "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int)},
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
-    Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES)},
+    Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
     TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float},
     Bias1d: {"len": _int},
@@ -177,7 +180,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float)},
 }
-_OPTIONAL = {Lifecycle: {"be_at_r"}}          # section keys that may be absent (= null = the dataclass default, off)
+_OPTIONAL = {Entry: {"fvg_body_min"}, Lifecycle: {"be_at_r"}}   # keys that may be absent (= null = the default, off)
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -270,6 +273,11 @@ def _consistency(r: Recipe) -> list:
         e.append("entry.zone: 'break_window_ob_bb' needs trigger.kind 'htf_wick' and structure.kind 'none'")
     if r.entry.zone != "break_window_ob_bb" and r.structure.kind != "choch":
         e.append(f"entry.zone: {r.entry.zone!r} needs structure.kind 'choch'")
+    v = r.entry.fvg_body_min
+    if v is not None and not 0 < v <= 1:
+        e.append(f"entry.fvg_body_min: must be in (0, 1], got {v!r}")
+    if v is not None and r.entry.zone != "pre_choch_fvg":
+        e.append(f"entry.fvg_body_min: needs entry.zone 'pre_choch_fvg', got {r.entry.zone!r}")
     if (r.sl.buffer_pct is None) == (r.sl.buffer_atr is None):
         e.append("sl: exactly one of buffer_pct / buffer_atr must be set")
     for path, v in (("sl.buffer_pct", r.sl.buffer_pct), ("sl.buffer_atr", r.sl.buffer_atr)):
@@ -314,10 +322,11 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``lifecycle.be_at_r`` is left out, as before it existed)."""
+    ``lifecycle.be_at_r`` / ``entry.fvg_body_min`` is left out, as before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
-    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("lifecycle", "be_at_r")):
+    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("lifecycle", "be_at_r"),
+                   ("entry", "fvg_body_min")):
         if d[sec][k] is None:
             del d[sec][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
