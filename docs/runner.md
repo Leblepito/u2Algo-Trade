@@ -129,8 +129,11 @@ To schedule the reports on a VPS whose clock is UTC (crontab; `%` must be escape
 The state is not tied to a recipe or TF. A new champion on the old state would mix its events, positions and marks
 with the old ones (it would also skip its own baseline). So each champion gets a fresh state:
 
-1. Choose the recipe and entry TF. `research/champions.json` lists the champion per TF (`{tf: {recipe, hash, run}}`).
-   The paper champion is the selected TF and setup (spec §0, §2.7), and the operator decides.
+1. Choose the recipe and entry TF. `research/champions.json` lists the champion per track
+   (`{track: {recipe, hash, run}}`; a track is an entry TF, `3m` / `5m` / `15m`, or from epoch 2 on `<tf>-kronos` for
+   a Kronos recipe: `docs/research/RUNBOOK.md`, "Kronos recipes"). The runner takes the champion's `recipe` and its
+   entry TF as `--tf` (`15m` for `15m-kronos`), never the track name. The paper champion is the selected track's
+   champion (spec §0, §2.7; RUNBOOK S1 prints its `--recipe` / `--tf`), and the operator decides.
 2. Run the old champion's final reports (`--daily`, and `--drift` with the old `--recipe` / `--tf`). The reports read
    only `state/paper.sqlite`.
 3. Stop the runner (`Stop-ScheduledTask -TaskName u2algo-paper` / `sudo systemctl stop u2algo-paper`) and check that

@@ -137,7 +137,8 @@ The controller never edits a verdict or the rationale.
 ```
 
 It gates every run against the champion of its track (spec §2.5): `<tf>`, or `<tf>-kronos` for a recipe with
-`filters.kronos` (a Kronos run never meets the plain champion), appends `research/ledger/iterations.jsonl`, updates
+`filters.kronos` (a Kronos run never meets the plain champion; its bootstrap reads the gate sidecars, "Kronos recipes"
+rule 4), appends `research/ledger/iterations.jsonl`, updates
 `research/champions.json`, writes `docs/reports/research/e<E>-i<I>.md` and advances `research/state.json`, then prints
 the champion table (`new` / `kept`). Exit 2 writes nothing: read the message, fix the input (never the gate) and rerun.
 For the two verdict refusals named in step 4, that fix is the fresh judge run described there; the controller never
@@ -152,6 +153,10 @@ edits `VERDICTS.json` itself.
    ```bash
    git add -f <run path of each new champion>
    ```
+
+   A new `-kronos` champion also needs its gate sidecar, which the next Kronos challenger's bootstrap reads ("Kronos
+   recipes" rule 4): `git add -f research/runs-kronos/private/<run stem>.gate.json` (run stem = the run file name
+   without `.json`).
 
 2. `.venv/Scripts/python -m pytest -q` (green; `tests/test_champions.py` checks the new champions).
 3. Commit the iteration:
@@ -175,7 +180,7 @@ two workflows):
    different windows. `research/champions.json` holds, besides `3m` / `5m` / `15m`, the optional keys `3m-kronos`,
    `5m-kronos` and `15m-kronos` (same `{recipe, hash, run}` value; a key appears with its first champion).
    `finish-iteration` gates a Kronos run only against its TF's `-kronos` champion, never against the plain one
-   (`gate.decide` is unchanged: its `uses_kronos` check still fails a mixed pair), and the first Kronos run with
+   (`gate.decide`'s `uses_kronos` check still fails a mixed pair), and the first Kronos run with
    search n ≥ 30 becomes that track's champion. The judge's Gate and Audit phases use the run's track champion the
    same way. The §2.6 selection (S1) compares all six tracks.
 2. **Masked runs end at the holdout start.** `batch`, and a masked `backtest` (every run but a holdout opening), load
@@ -191,20 +196,30 @@ two workflows):
 3. **Masked trades.** Kronos run JSONs go to `research/runs-kronos/` (the `backtest` default; `batch --kronos-out-dir`)
    with `search_trades` and `per_symbol` empty: the Kronos search split lies inside the other recipes' validation
    split, so agents see a Kronos run's pooled numbers only, like validation. The agents' read allowlist names
-   `research/runs-kronos/` with the same key rules. No loss-analyst runs on a `-kronos` champion (the propose
-   workflow's Analyze skips those tracks; its Plan may still assign a Kronos hypothesis on any TF), and the judge's
-   comparators leave Kronos runs out (no trades to overlap).
-4. **What masked trades do to the gate.** The bootstrap criterion resamples both runs' `search_trades`; for two Kronos
-   runs both lists are empty, so the bound is undefined (`n/a`) and the criterion fails. As the gate stands, a Kronos
-   challenger is never promoted over an existing Kronos champion: each `-kronos` track keeps its first champion.
-   Changing that is an operator decision (for example, keeping the Kronos trades' net R where only the gate reads it).
+   `research/runs-kronos/` with the same key rules and excludes its `private/` directory (rule 4). No loss-analyst
+   runs on a `-kronos` champion (the propose workflow's Analyze skips those tracks; its Plan may still assign a Kronos
+   hypothesis on any TF), and the judge's comparators leave Kronos runs out (no trades to overlap); the judge takes a
+   run's track from its path (`research/runs-kronos/`) and logs a mis-copied `uses_kronos`.
+4. **The gate reads the sidecar.** Every Kronos run JSON is written together with its gate-only sidecar
+   `research/runs-kronos/private/<run stem>.gate.json` (`<run dir>/private/` for another `--out` or
+   `--kronos-out-dir`) = `{run, hash, entry_tf, search_net_r}`: the search trades' net R, one float per trade in
+   open-time order, no symbol, no timestamp. `gate.decide` (the `gate` CLI and `finish-iteration`) bootstraps a Kronos
+   run, challenger and champion, on that list instead of the run JSON's empty `search_trades`; every other criterion
+   is unchanged, so a Kronos challenger replaces its track's champion by the same rules as any other run. A Kronos run
+   without its gate sidecar, or with one that does not match it (run file, hash, entry TF, search n), is not promoted,
+   and the reason says so (`... without its gate sidecar ...`). A champion without one blocks its track until the
+   controller restores it: `.venv/Scripts/python -m u2algo backtest --recipe <recipe> --tf <tf>` (its defaults are
+   the batch's, so the same trades) rewrites the run and its sidecar. Step 7 versions a new Kronos champion's sidecar
+   with its run; no agent reads `private/` (the allowlist excludes it).
 
 History (Plan B Task 4 review to 2026-11-10): `batch` and `backtest` refused every Kronos recipe (`KRONOS_HOLD`, exit
 2) while three operator questions were open: run time (a masked run also forecast the holdout months), gate windows (a
 Kronos run cannot be compared with a champion scored on `SPLITS`, and every TF held one) and validation trades (a
 Kronos run's search trades are per-trade facts of the other recipes' validation window). Epoch 1 ran under that hold.
 The rules above are the controller's answers: a separate track per TF, masked runs that end at the holdout start, and
-masked trades in a directory of their own.
+masked trades in a directory of their own. In the first version the bootstrap read the run JSON's empty
+`search_trades`, so its bound was undefined for every Kronos pair and no Kronos challenger could ever replace a Kronos
+champion; the sidecar of rule 4 lifted that (controller decision, Kronos track review, 2026-11-10).
 
 ## After iteration 10: selection and holdout (spec §2.6)
 
@@ -215,7 +230,11 @@ the controller alone.
 
 Report the six track champions side by side (`3m`, `5m`, `15m`, `3m-kronos`, `5m-kronos`, `15m-kronos`; see "Kronos
 recipes") and select the track whose champion has the best validation net avg R with at least 15 validation trades
-(ties: the first in that order). The selection names the champion's entry TF for S2:
+(ties: the first in that order). The two kinds of track are ranked over different windows: a plain track's validation
+covers 2025-07-01 → 2026-05-01, 10 months (`SPLITS`), a `-kronos` track's 2026-01-01 → 2026-05-01, 4 months
+(`KRONOS_SPLITS`). A masked Kronos run also leaves out the positions still open at the holdout start (at most one per
+symbol; "Kronos recipes" rule 2), which the full-window opening of S2 keeps, so S3's validation check of an opened
+Kronos run can differ slightly from the number ranked here. The selection names the champion's entry TF for S2:
 
 ```bash
 .venv/Scripts/python - <<'EOF'
@@ -310,9 +329,15 @@ EOF
 
 ### S4. Record and commit
 
-Write `research/holdout/e<E>-selection.md`: the side-by-side table and the selected track / TF / recipe / hash. After an
-opening, add the opening (k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Without one,
-add the `open: no` line and "not positive". Then:
+Write `research/holdout/e<E>-selection.md`:
+
+- The side-by-side table and the selected track / TF / recipe / hash.
+- Validation windows: plain tracks 2025-07-01 → 2026-05-01, 10 months; `-kronos` tracks 2026-01-01 → 2026-05-01,
+  4 months; masked Kronos runs leave out the positions still open at the holdout start (S1).
+- After an opening: the opening (k, q), holdout n / net avg R / `boot_lb`, the four checks and the decision. Without
+  one: the `open: no` line and "not positive".
+
+Then:
 
 ```bash
 git add research/holdout research/ledger/holdout.jsonl

@@ -194,6 +194,42 @@ def test_roster_doc_states_the_kronos_tracks():
         assert needle in text, needle
 
 
+SIDECARS = "never `research/runs-kronos/private/` (or any run directory's `private/`: gate-only sidecars)"
+
+
+def test_no_agent_reads_the_kronos_gate_sidecars(agents):
+    """Fix round (Kronos track, finding 1): a Kronos run's search net R lives only in its gate-only sidecar under
+    ``research/runs-kronos/private/`` (masked like validation; the gate code reads it). Every agent's read allowlist and
+    the roster doc's shared one exclude that directory explicitly, and no agent file names it anywhere else."""
+    text = ROSTER.read_text(encoding="utf-8")
+    shared = text[text.index("## Rules shared by every agent"):]
+    allows = {"docs/agents.md": _read_only_bullet(shared[:shared.index("\n## ", 1)])}
+    allows.update({name: _read_only_bullet(_section(body, "## Rules")) for name, (_, body) in agents.items()})
+    assert len(allows) == 16
+    for name, allow in allows.items():
+        assert SIDECARS in re.sub(r"\s+", " ", allow), name
+    for name, (_, body) in agents.items():
+        assert re.sub(r"\s+", " ", body).count("runs-kronos/private") == 1, name
+
+
+def test_roster_doc_says_how_a_kronos_champion_is_replaced():
+    """Fix round (Kronos track, findings 1 and 5): the roster doc tells the agents that a Kronos challenger is gated
+    against its track champion by the same rules, with the bootstrap on the gate sidecars no agent reads."""
+    text = re.sub(r"\s+", " ", ROSTER.read_text(encoding="utf-8"))
+    kronos = text[text.index("- Kronos recipes (epoch ≥ 2"):text.index("## Rules shared by every agent")]
+    for needle in ("same rules", "`research/runs-kronos/private/<run stem>.gate.json`", "search net R",
+                   "open-time order", "no agent reads", "replace"):
+        assert needle in kronos, needle
+
+
+def test_overfit_auditor_marks_criteria_3_4_na_for_a_kronos_pair(agents):
+    """Fix round (Kronos track, finding 1): with the gate on the sidecars, a Kronos challenger now meets a Kronos
+    champion. Neither run JSON carries search trades, so the symbol and month criteria have nothing to drop: they are
+    n/a for such a pair, never a BLOCK from two empty lists."""
+    role = re.sub(r"\s+", " ", _section(agents["overfit-auditor"][1], "## Role"))
+    assert "Kronos pair" in role and "criteria 3–4 are `n/a`" in role and "never BLOCK" in role
+
+
 def test_comparator_reference_is_the_tf_champion(agents):
     """Review fix (Task 3, round 2): one meaning for the merge rule's "reference" — the TF champion the gate compares
     with; the four ported recipes' epoch-0 runs are extra anchors in iteration 1, never the reference."""

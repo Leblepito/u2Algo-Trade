@@ -314,6 +314,24 @@ def test_propose_skips_kronos_tracks_in_analyze_and_shows_them_to_the_plan(tmp_p
     assert seed["error"] is None and KCH["5m-kronos"]["run"] in call(seed, "orchestrator plan")["prompt"]
 
 
+def test_propose_tells_the_plan_and_domain_agents_how_kronos_promotion_works(tmp_path):
+    """Fix round (Kronos track, findings 1 and 5): the Plan and the domain agents learn that a Kronos challenger meets
+    its <tf>-kronos champion by the same rules as every other run (the gate code bootstraps on the run's gate-only
+    sidecar in research/runs-kronos/private/, which no agent reads), so a Kronos champion can be replaced."""
+    for args, responses, labels_ in (
+            ({**IMPROVE_ARGS, "champions": {**CH, **KCH}}, improve_responses(),
+             ("orchestrator plan", "c2-fvg-ob H-e1-i3-5m-1")),
+            ({"epoch": 1, "iteration": 1, "mode": "seed", "champions": {**CH, **KCH}}, seed_responses(1),
+             ("orchestrator plan", "s1-structure H-e1-i1-seed-1"))):
+        out = dry_run(PROPOSE, args, responses, tmp_path)
+        assert out["error"] is None
+        for label in labels_:
+            text = re.sub(r"\s+", " ", call(out, label)["prompt"])
+            for needle in ("by the same rules as every other run", "can replace a Kronos champion",
+                           "gate-only sidecar in research/runs-kronos/private/, which no agent reads"):
+                assert needle in text, (label, needle)
+
+
 @pytest.mark.parametrize("bad", [{"mode": "seed", "iteration": 3}, {"mode": "improve", "iteration": 1},
                                  {"mode": "tune"}, {"epoch": 0}, {"iteration": "3"}, {"champions": None},
                                  {"merged": "recipes/gen/x.yaml"}, {"champions": {**CH, "1h": None}},
@@ -527,6 +545,36 @@ def test_judge_gates_and_audits_each_run_against_its_track_champion(tmp_path):
     au = call(out, f"overfit-auditor {k['path']}")["prompt"]
     assert f"champion run of 5m-kronos: {KCH['5m-kronos']['run']}" in au and KCH["5m-kronos"]["recipe"] in au
     assert CH["5m"]["run"] not in au
+
+
+def test_judge_routes_each_run_by_its_path_not_the_copied_uses_kronos(tmp_path):
+    """Fix round (Kronos track, finding 2): `batch` writes Kronos runs to research/runs-kronos/, so the run path says
+    whether a run is a Kronos run; the backtest-analyst's copied `uses_kronos` is only cross-checked. On a mismatch the
+    run is routed as the path says (track champion, comparator or not), its gate output is dropped (it may have been
+    run against the other track's champion) so the run is audited, and the mismatch is logged."""
+    k = {**kronos_row("e1-i3-s3-regime-1", "5m", False), "uses_kronos": False}       # mis-copied Kronos run
+    p = {**gate_row("e1-i3-s2-levels-1", "5m", False), "uses_kronos": True}          # mis-copied plain run
+    r = judge_responses()
+    r["backtest-analyst gate"]["runs"] = [A, k, p]
+    del r["comparator 15m"], r[f"overfit-auditor {C['path']}"]
+    r["comparator 5m"] = comparison("5m", [A, p], merged_k=2)
+    r[f"overfit-auditor {k['path']}"] = audit(k, "OK")
+    r[f"overfit-auditor {p['path']}"] = audit(p, "WARN")
+    out = dry_run(JUDGE, {**JUDGE_ARGS, "champions": {**CH, **KCH}}, r, tmp_path)
+    assert out["error"] is None
+    c5 = call(out, "comparator 5m")["prompt"]
+    assert p["path"] in c5 and k["path"] not in c5
+    ak = re.sub(r"\s+", " ", call(out, f"overfit-auditor {k['path']}")["prompt"])
+    assert f"champion run of 5m-kronos: {KCH['5m-kronos']['run']}" in ak and "none reported" in ak
+    ap = re.sub(r"\s+", " ", call(out, f"overfit-auditor {p['path']}")["prompt"])
+    assert f"champion run of 5m: {CH['5m']['run']}" in ap and KCH["5m-kronos"]["run"] not in ap
+    for row, says in ((k, "true"), (p, "false")):
+        assert any(row["path"] in m and f"the path says {says}" in m for m in out["logs"]), out["logs"]
+    res = out["result"]
+    assert [(x["path"], x["uses_kronos"], x["gate"]) for x in res["runs"]] == [
+        (A["path"], False, A["gate"]), (k["path"], True, None), (p["path"], False, None)]
+    assert res["verdicts"] == {A["path"]: "OK", k["path"]: "OK", p["path"]: "WARN"}
+    assert not any("path says" in m for m in dry_run(JUDGE, JUDGE_ARGS, judge_responses(), tmp_path)["logs"])
 
 
 def test_judge_without_plain_runs_calls_no_comparator(tmp_path):

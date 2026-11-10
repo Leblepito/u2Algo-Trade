@@ -8,8 +8,9 @@ input has been checked (nothing is written when one check fails):
    track's champion at the start of the iteration (``research/champions.json``), with the overfit-auditor verdict from
    VERDICTS.json (``{"<run path>": "OK" | "WARN" | "BLOCK"}``). The track is the entry TF, or ``<tf>-kronos`` for a
    recipe with ``filters.kronos`` (scored on other split windows: never gated against the plain TF champion; the first
-   such run with search n >= 30 becomes that track's champion). A run without a verdict is gated as ``OK`` only to find
-   out whether it passes: if it does, the auditor never saw it and the iteration is refused;
+   such run with search n >= 30 becomes that track's champion; the bootstrap reads the gate sidecars beside both
+   Kronos run JSONs, ``gate.sidecar_path``). A run without a verdict is gated as ``OK`` only to find out whether it
+   passes: if it does, the auditor never saw it and the iteration is refused;
 2. per track, of the promoted runs the one with the highest search net avg R becomes champion (the first one on a tie);
 3. appends one record per run to ``research/ledger/iterations.jsonl``: epoch, iteration, recipe, hash, entry_tf, costs,
    fill_rule, uses_kronos, splits (search and pooled validation, as in the run), champion (the compared champion's
@@ -132,11 +133,12 @@ def _evaluate(entries: list, verdicts: dict, champions: dict) -> list[dict]:
         trk = track(tf, recipe_uses_kronos(recipe))
         if trk not in champ_runs:
             c = champions.get(trk)
-            champ_runs[trk] = None if c is None else _read_json(Path(c["run"]), f"champion run of {trk}")
-        champ = champ_runs[trk]
+            champ_runs[trk] = (None, None) if c is None else (_read_json(Path(c["run"]), f"champion run of {trk}"),
+                                                              c["run"])
+        champ, champ_path = champ_runs[trk]
         verdict = verdicts.get(path)
         try:
-            promote, reasons = gate.decide(run, champ, verdict or "OK")
+            promote, reasons = gate.decide(run, champ, verdict or "OK", ch_path=path, champ_path=champ_path)
         except (KeyError, TypeError, ValueError) as err:
             raise Refused(f"run {path}: not a run result ({type(err).__name__}: {err})") from None
         if promote and verdict is None:
@@ -177,7 +179,7 @@ def _report(epoch: int, iteration: int, batch_path: Path, rows: list, champions:
              "(`-` = not audited: the run fails the numeric gate). When several runs of a track pass, the highest "
              "search net avg R becomes champion. Validation numbers are pooled.", "",
              "## Runs", "",
-             "| Recipe | TF | Search n | Search win | Search net avg R | Validation n | Validation net avg R | "
+             "| Recipe | Track | Search n | Search win | Search net avg R | Validation n | Validation net avg R | "
              "Verdict | Promote | Reasons |", "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         s, v = r["run"]["splits"]["search"], r["run"]["splits"]["validation"]

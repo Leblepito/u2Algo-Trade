@@ -31,7 +31,9 @@ BLOCK criteria — any one blocks:
 6. **generalisation**: with g_s = challenger − champion search net avg R and g_v = challenger − champion pooled
    validation net avg R, BLOCK when g_v < 0.25 × g_s (validation gain < 25% of search gain).
 
-Without a champion (first champion of a TF) only criteria 1–2 apply. WARN (record, do not block): 3–4 symbols carry the
+Without a champion (first champion of a TF) only criteria 1–2 apply. For a Kronos pair (both runs `uses_kronos` true:
+neither run JSON has `search_trades`) criteria 3–4 are `n/a`, never BLOCK: their trades are masked, and the gate's
+bootstrap has already tested the search gain on them. WARN (record, do not block): 3–4 symbols carry the
 gain; fewer than 30 search trades differ from the champion's by `(symbol, open_t)`; the challenger changes ≥ 3 fields;
 it uses a part added in the current epoch.
 
@@ -80,7 +82,8 @@ Final message = one JSON object (you write no files):
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/` (never `tests/golden/` or `tests/data/`: legacy characterization fixtures), `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
   in `research/runs/` and `research/runs-kronos/` (same keys; a Kronos run has no `search_trades` and no
-  `per_symbol.*.search`), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  `per_symbol.*.search`), never `research/runs-kronos/private/` (or any run directory's `private/`: gate-only
+  sidecars), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
   champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); choices rest on search-split evidence,

@@ -94,8 +94,10 @@ const CTX = [
 const champLine = t => champ(t) ? `- ${t}: recipe ${champ(t).recipe} (hash ${champ(t).hash}), run ${champ(t).run}`
                                  : `- ${t}: no champion`
 const KRONOS_TEXT = 'Kronos tracks: a recipe with filters.kronos is scored on the Kronos splits and gated only against ' +
-  'its TF\'s <tf>-kronos champion (none: its first run with search n >= 30 becomes it); its runs carry no search ' +
-  'trades, so no loss-analyst reads them, but a Kronos hypothesis may be assigned on any TF:\n' +
+  'its TF\'s <tf>-kronos champion, by the same rules as every other run (none: its first run with search n >= 30 ' +
+  'becomes it), so a Kronos challenger can replace a Kronos champion. Its run JSON carries no search trades, so no ' +
+  'loss-analyst reads it; the gate code bootstraps on the run\'s gate-only sidecar in research/runs-kronos/private/, ' +
+  'which no agent reads. A Kronos hypothesis may be assigned on any TF:\n' +
   KRONOS_TRACKS.map(champLine).join('\n')
 const CHAMP_TEXT = TFS.map(champLine).join('\n') + '\n' + KRONOS_TEXT
 const NOTES_TEXT = NOTES ? `\n\nController notes:\n${NOTES}` : ''

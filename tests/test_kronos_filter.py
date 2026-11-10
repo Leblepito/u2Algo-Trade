@@ -15,7 +15,8 @@ import pytest
 import yaml
 from u2algo.engine import core
 from u2algo.engine.core import RunConfig, SymbolResult, required_intervals, run_symbol
-from u2algo.engine.metrics import run_result
+from u2algo.engine.costs import cost_r
+from u2algo.engine.metrics import run_result, search_net_r
 from u2algo.engine.positions import Trade
 from u2algo.engine.worker import MAX_WORKERS
 from u2algo.kronos import predictor
@@ -358,6 +359,23 @@ def test_kronos_run_json_masks_its_trades_and_per_symbol_numbers():
         assert (rk["splits"]["search"]["n"], rk["splits"]["validation"]["n"]) == (1, 1)
         assert ("holdout" in rk["splits"]) is opened and (not opened or rk["splits"]["holdout"]["n"] == 1)
         assert not any(str(t) in json.dumps(rk) for t in opens)
+
+
+def test_search_net_r_lists_the_search_trades_net_r_in_open_time_order():
+    """Fix round (Kronos track, finding 1): the gate sidecar's list is the net R of the run's search-split trades,
+    floats only, in open-time order across symbols — the same list a plain run's ``search_trades`` give the bootstrap;
+    a Kronos recipe is split on KRONOS_SPLITS."""
+    kr, base = parse_recipe(_raw()), load_recipe(ROOT / "recipes" / "sweep_1h.yaml")
+    t = lambda sym, open_t, r: dataclasses.replace(_trade(open_t), symbol=sym, r=r)
+    sol = [t("SOLUSDT", 1717200000000, 0.7), t("SOLUSDT", 1759276800000, 1.0), t("SOLUSDT", 1761955200000, 0.5)]
+    xrp = [t("XRPUSDT", T0 + 14 * 86_400_000, -1.0), t("XRPUSDT", 1769904000000, 2.0)]   # 2025-09-15, 2026-02-01
+    res = {"SOLUSDT": SymbolResult(sol, {}), "XRPUSDT": SymbolResult(xrp, {})}
+    cfg = RunConfig("15m")
+    nets = search_net_r(kr, cfg, res)
+    assert nets == [x.r - cost_r(x, "fills") for x in (xrp[0], sol[1], sol[2])]   # 2024 and 2026-02 trades left out
+    assert all(type(x) is float for x in nets)
+    assert sum(nets) / len(nets) == pytest.approx(run_result(kr, cfg, res)["splits"]["search"]["net_avg_r"])
+    assert search_net_r(base, cfg, res) == [x["net_r"] for x in run_result(base, cfg, res)["search_trades"]]
 
 
 # ---- the real model ------------------------------------------------------------------------------------------------

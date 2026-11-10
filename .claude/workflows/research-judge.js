@@ -13,8 +13,9 @@ export const meta = {
 // Controller glue and what happens with the result: docs/research/RUNBOOK.md. Agent contracts: .claude/agents/.
 // args: epoch E, iteration I, batch = path of the batch JSON written by `python -m u2algo batch`, champions =
 // research/champions.json ({track: {recipe, hash, run} | null}; track = an entry TF or its optional <tf>-kronos track)
-// at the start of the iteration. A run is gated and audited against its track's champion (<tf>-kronos when its
-// uses_kronos is true); comparators get the plain runs only (Kronos runs carry no search trades to overlap).
+// at the start of the iteration. A run is gated and audited against its track's champion (<tf>-kronos for a run in
+// research/runs-kronos/, cross-checked with its uses_kronos); comparators get the plain runs only (Kronos runs carry no
+// search trades to overlap).
 // Returns {verdicts, rationale, merged, unaudited, audits, runs, failures, comparisons}: `verdicts` becomes
 // VERDICTS.json and `rationale` RATIONALE.md for `python -m u2algo finish-iteration`; `merged` (the comparator merges)
 // goes into the next iteration's batch. Compare and Audit run concurrently; the gate itself is code (finish-iteration).
@@ -27,6 +28,7 @@ const MODELS = {
 }
 const TFS = ['3m', '5m', '15m']
 const KRONOS_TRACKS = TFS.map(tf => `${tf}-kronos`)       // docs/research/RUNBOOK.md "Kronos recipes"
+const KRONOS_DIR = 'research/runs-kronos/'                 // `batch` writes every Kronos run JSON there (only those)
 const PY = '.venv/Scripts/python'
 const STR = { type: 'string' }
 const NUM = { type: ['number', 'null'] }
@@ -158,10 +160,21 @@ const table = await call('backtest-analyst', [
 ].join('\n'), { label: 'backtest-analyst gate', phase: 'Gate', schema: GATE_SCHEMA })
 if (!table) throw new Error('Gate: the backtest-analyst returned no gate table')
 
+// The track comes from the run path (research/runs-kronos/ = a Kronos run); the analyst's copied uses_kronos is only
+// cross-checked. On a mismatch its gate output may be against the other track's champion: dropped, so it is audited.
 const runs = []
 for (const r of table.runs) {
-  if (runs.some(x => x.path === r.path)) log(`Gate: run ${r.path} listed twice; the second row is ignored`)
-  else runs.push(r)
+  if (runs.some(x => x.path === r.path)) {
+    log(`Gate: run ${r.path} listed twice; the second row is ignored`)
+    continue
+  }
+  const k = r.path.startsWith(KRONOS_DIR)
+  if (k !== r.uses_kronos) {
+    log(`Gate: ${r.path}: the backtest-analyst copied uses_kronos ${r.uses_kronos}, but the path says ${k}; ` +
+        'routed as the path says, its gate output dropped (it may be against the other track\'s champion), so it is ' +
+        'audited')
+  }
+  runs.push(k === r.uses_kronos ? r : { ...r, uses_kronos: k, gate: null })
 }
 if (table.failures.length) log(`Gate: ${table.failures.length} failed batch run(s), not gated: ${json(table.failures)}`)
 const tracks = [...TFS, ...KRONOS_TRACKS].filter(t => runs.some(r => trackOf(r) === t))

@@ -12,8 +12,8 @@ from u2algo.engine import worker
 from u2algo.engine.core import RunConfig, run_symbol
 from u2algo.engine.metrics import run_result
 from u2algo.recipe import load_recipe, recipe_hash
-from u2algo.research import ledger
-from u2algo.research.splits import SPLITS, recipe_uses_kronos
+from u2algo.research import gate, ledger
+from u2algo.research.splits import KRONOS_SPLITS, SPLITS, recipe_uses_kronos
 from u2algo.timeframes import TF_MS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,22 +44,26 @@ def _recipe(root, name, base="wick_4h", min_rr=None, kronos=False):
     return path
 
 
-def _fake_run(root, recipe_path, tf, search_net, n, val_net, val_n=20):
-    """A run JSON as ``batch`` writes it: a Kronos recipe's run lies in research/runs-kronos/ with no search trades."""
+def _fake_run(root, recipe_path, tf, search_net, n, val_net, val_n=20, sidecar=True):
+    """A run JSON as ``batch`` writes it: a Kronos recipe's run lies in research/runs-kronos/ with no search trades, and
+    (unless ``sidecar`` is False) its search net R in the gate-only sidecar research/runs-kronos/private/."""
     rec = load_recipe(recipe_path)
     h = recipe_hash(rec)
     kronos = recipe_uses_kronos(rec)
+    nets = [search_net + (0.01 if k % 2 else -0.01) for k in range(n)]
     run = {"recipe": rec.name, "hash": h, "entry_tf": tf, "costs": "fills", "fill_rule": "through",
            "uses_kronos": kronos,
            "splits": {"search": {"n": n, "wins": n // 2, "win_rate": 0.5, "total_r": 0.0, "avg_r": search_net,
                                  "net_avg_r": search_net, "net_total_r": search_net * n},
                       "validation": {"n": val_n, "wins": 1, "win_rate": 0.1, "total_r": 0.0, "avg_r": val_net,
                                      "net_avg_r": val_net, "net_total_r": val_net * val_n}},
-           "search_trades": [] if kronos else [{"net_r": search_net + (0.01 if k % 2 else -0.01)} for k in range(n)],
+           "search_trades": [] if kronos else [{"net_r": x} for x in nets],
            "per_symbol": {}, "funnel": {}}
     rel = (RUNS_KRONOS if kronos else RUNS) / f"{rec.name}__{h}__{tf}.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
     (root / rel).write_text(json.dumps(run), encoding="utf-8")
+    if kronos and sidecar:
+        _write(root / gate.sidecar_path(rel), {"run": rel.as_posix(), "hash": h, "entry_tf": tf, "search_net_r": nets})
     return {"recipe": recipe_path.relative_to(root).as_posix(), "name": rec.name, "hash": h, "tf": tf,
             "run": rel.as_posix()}
 
@@ -122,6 +126,7 @@ def test_finish_iteration_promotes_and_records_everything(lab):
     report = (root / "docs/reports/research/e1-i1.md").read_text(encoding="utf-8")
     assert a["name"] in report and b["name"] in report and "later targets" in report
     assert "+0.3000" in report and "+0.2000" in report and "OK" in report
+    assert "| Recipe | Track | Search n |" in report                       # the cells hold tracks (15m, 15m-kronos)
     assert _read(root, "research/state.json") == {"epoch": 1, "iteration": 1}
     assert a["name"] in p.stdout and "15m" in p.stdout                    # the champion table
 
@@ -224,24 +229,83 @@ def test_the_first_kronos_run_with_30_search_trades_crowns_its_tf_kronos_track(l
     assert "15m-kronos" in p.stdout and k1["name"] in p.stdout
 
 
-def test_a_kronos_challenger_meets_its_tf_kronos_champion_and_a_plain_one_the_plain_champion(lab):
-    """Epoch-2 rule (1) with both tracks held: each run is gated against its own track's champion. The Kronos runs
-    carry no search trades (rule 3), so the bootstrap criterion is undefined and fails (gate.decide unchanged)."""
-    root, b = lab["root"], lab["b"]
-    kc = _fake_run(root, _recipe(root, "kchamp", min_rr=1.7, kronos=True), "15m", 0.10, 40, 0.1)
+def _kronos_champion(lab, sidecar=True):
+    """Hold a 15m-kronos champion ``kchamp`` (search net +0.10, validation +0.1) besides the lab's plain champions."""
+    root = lab["root"]
+    kc = _fake_run(root, _recipe(root, "kchamp", min_rr=1.7, kronos=True), "15m", 0.10, 40, 0.1, sidecar=sidecar)
     champions = {**lab["champions"], "15m-kronos": {"recipe": kc["recipe"], "hash": kc["hash"], "run": kc["run"]}}
     _write(root / "research/champions.json", champions)
+    return kc, champions
+
+
+def test_a_kronos_challenger_meets_its_tf_kronos_champion_and_a_plain_one_the_plain_champion(lab):
+    """Epoch-2 rule (1) with both tracks held: each run is gated against its own track's champion. Fix round (finding
+    1): the Kronos pair's bootstrap reads the gate sidecars, so a Kronos challenger that clears the gate is no longer
+    stopped by an undefined bound; like any other passing run it needs an overfit-auditor verdict."""
+    root, b = lab["root"], lab["b"]
+    _kronos_champion(lab)
     k = _fake_run(root, _recipe(root, "e1-i1-s3-regime-1", min_rr=2.0, kronos=True), "15m", 0.40, 40, 0.3)
     _write(root / RUNS / "batch-e1-i1-e2-trade-mgmt-1-2.json", {"runs": [b, k], "failures": []})
     _write(root / "VERDICTS.json", {})
+    before = _snapshot(root)
+    p = _finish(lab)
+    assert p.returncode == 2 and k["run"] in p.stderr and "no overfit-auditor verdict" in p.stderr, p.stderr
+    assert b["run"] not in p.stderr and _snapshot(root) == before
+
+
+def test_a_kronos_challenger_replaces_the_kronos_champion_by_the_same_rules(lab):
+    """Fix round (Kronos track, finding 1): Kronos vs Kronos promotion. Neither run JSON carries search trades; the
+    gate bootstraps on their sidecars, so a Kronos challenger that clears every criterion becomes the new 15m-kronos
+    champion (`finish-iteration` and the `gate` CLI agree), while one that misses the +0.05 margin stays out."""
+    root, b = lab["root"], lab["b"]
+    kc, champions = _kronos_champion(lab)
+    k = _fake_run(root, _recipe(root, "e1-i1-s3-regime-1", min_rr=2.0, kronos=True), "15m", 0.40, 40, 0.3)
+    w = _fake_run(root, _recipe(root, "e1-i1-s3-regime-2", min_rr=2.5, kronos=True), "15m", 0.12, 40, 0.3)
+    _write(root / RUNS / "batch-e1-i1-e2-trade-mgmt-1-2.json", {"runs": [b, k, w], "failures": []})
+    _write(root / "VERDICTS.json", {k["run"]: "OK"})
+    g = _cli("gate", "--challenger", k["run"], "--champion", kc["run"], cwd=root)
+    assert g.returncode == 0, g.stderr
+    cli = json.loads(g.stdout)
+    assert cli["promote"] is True
     p = _finish(lab)
     assert p.returncode == 0, p.stdout + p.stderr
-    rb, rk = ledger.read(root / "research/ledger/iterations.jsonl")
-    assert (rb["champion"], rk["champion"]) == ("champ", "kchamp")
-    assert not any("uses_kronos" in x for x in rb["gate"]["reasons"] + rk["gate"]["reasons"])   # never mixed
-    assert rk["gate"] == {"promote": False, "reasons": [
-        "bootstrap 5% quantile of (challenger - champion) search net avg R n/a <= 0"]}
-    assert _read(root, "research/champions.json") == champions
+    champs = _read(root, "research/champions.json")
+    assert champs["15m-kronos"] == {"recipe": k["recipe"], "hash": k["hash"], "run": k["run"]}
+    assert champs["15m"] == champions["15m"]                               # b misses its margin; plain track kept
+    rb, rk, rw = ledger.read(root / "research/ledger/iterations.jsonl")
+    assert (rk["champion"], rk["auditor"], rk["gate"]["promote"], rk["selected"]) == ("kchamp", "OK", True, True)
+    assert rk["gate"]["reasons"] == cli["reasons"]
+    boot = [x for x in rk["gate"]["reasons"] if x.startswith("bootstrap")]
+    assert len(boot) == 1 and boot[0].endswith("> 0") and "n/a" not in boot[0]
+    for who, run in (("challenger", k), ("champion", kc)):
+        side = gate.sidecar_path(run["run"]).as_posix()
+        assert side.startswith("research/runs-kronos/private/")
+        assert f"{who} search net R from its gate sidecar {side}" in rk["gate"]["reasons"]
+    assert (rw["champion"], rw["gate"]["promote"], rw["selected"]) == ("kchamp", False, False)
+    assert any("margin" in x for x in rw["gate"]["reasons"]) and rb["champion"] == "champ"
+    report = (root / "docs/reports/research/e1-i1.md").read_text(encoding="utf-8")
+    assert f"| 15m-kronos | {k['name']} | {k['hash']} | {k['run']} | new |" in report
+
+
+def test_a_kronos_run_without_its_gate_sidecar_is_not_promoted(lab):
+    """Fix round (Kronos track, finding 1): a Kronos run whose gate sidecar is missing is a gate refusal with a clear
+    reason — the challenger's own, or its track champion's (which then blocks the track until the controller restores
+    it) — and a first Kronos run without one is not crowned."""
+    root = lab["root"]
+    kc, champions = _kronos_champion(lab, sidecar=False)
+    k = _fake_run(root, _recipe(root, "e1-i1-s3-regime-1", min_rr=2.0, kronos=True), "15m", 0.40, 40, 0.3)
+    f = _fake_run(root, _recipe(root, "e1-i1-s3-regime-3", min_rr=3.0, kronos=True), "5m", 0.40, 40, 0.3,
+                  sidecar=False)
+    _write(root / RUNS / "batch-e1-i1-e2-trade-mgmt-1-2.json", {"runs": [k, f], "failures": []})
+    _write(root / "VERDICTS.json", {})
+    p = _finish(lab)
+    assert p.returncode == 0, p.stdout + p.stderr
+    rk, rf = ledger.read(root / "research/ledger/iterations.jsonl")
+    want = f"champion: Kronos run without its gate sidecar {gate.sidecar_path(kc['run']).as_posix()}"
+    assert rk["gate"]["promote"] is False and any(x.startswith(want) for x in rk["gate"]["reasons"]), rk["gate"]
+    want = f"challenger: Kronos run without its gate sidecar {gate.sidecar_path(f['run']).as_posix()}"
+    assert rf["gate"]["promote"] is False and any(x.startswith(want) for x in rf["gate"]["reasons"]), rf["gate"]
+    assert rf["champion"] is None and _read(root, "research/champions.json") == champions   # no 5m-kronos key
 
 
 def test_new_epoch_resets_the_iteration(lab):
@@ -400,12 +464,42 @@ def test_batch_runs_kronos_recipes_to_the_holdout_start_into_runs_kronos(batch_e
     assert run["search_trades"] == [] and run["per_symbol"] == {}
     assert run["funnel"]["ARMED"] > 0
     assert not list((root / "research/runs").glob("e1-i1-s1-structure-1__*.json"))
+    side = root / "research/runs-kronos/private" / f"e1-i1-s1-structure-1__{h}__15m.gate.json"   # fix round, finding 1
+    assert json.loads(side.read_text(encoding="utf-8")) == {"run": kr["run"], "hash": h, "entry_tf": "15m",
+                                                            "search_net_r": []}   # fixture bars start after the split
+    assert not (root / "research/runs/private").exists()                     # a plain run needs no sidecar
 
     seen.clear()
     rc = M.main(["batch", "--recipes", str(gen), "--tfs", "15m", "--kronos-out-dir", "elsewhere"])
     assert rc == 0 and seen[0][3] == HOLDOUT_START
     batch = json.loads((root / "research/runs/batch-e1-i1-s1-structure-1-1.json").read_text(encoding="utf-8"))
     assert batch["runs"][0]["run"] == f"elsewhere/e1-i1-s1-structure-1__{h}__15m.json"
+    assert (root / f"elsewhere/private/e1-i1-s1-structure-1__{h}__15m.gate.json").is_file()
+
+
+def test_the_kronos_gate_sidecar_holds_the_search_trades_net_r(batch_env, monkeypatch, capsys):
+    """Fix round (Kronos track, finding 1): with the Kronos search split moved onto the fixture's bars, the batch writes
+    the gate-only sidecar research/runs-kronos/private/<run stem>.gate.json: one float per search trade (the run's
+    search n, averaging its search net avg R), no symbol, no timestamp; the run JSON stays masked, and the gate reads
+    the sidecar back."""
+    root = batch_env
+    gen = _kronos_recipe(root)
+    monkeypatch.setitem(KRONOS_SPLITS, "search", (MAR1, HOLDOUT_START))
+    monkeypatch.setitem(KRONOS_SPLITS, "validation", (HOLDOUT_START, HOLDOUT_START))
+    monkeypatch.setattr(M, "_run_symbols", _in_process(root / "cache", _Fake(0.99), []))
+    assert M.main(["batch", "--recipes", str(gen), "--tfs", "15m"]) == 0, capsys.readouterr().out
+    batch = json.loads((root / "research/runs/batch-e1-i1-s1-structure-1-1.json").read_text(encoding="utf-8"))
+    entry = batch["runs"][0]
+    run = json.loads((root / entry["run"]).read_text(encoding="utf-8"))
+    side_path = gate.sidecar_path(entry["run"])
+    assert side_path.as_posix() == f"research/runs-kronos/private/e1-i1-s1-structure-1__{entry['hash']}__15m.gate.json"
+    side = json.loads((root / side_path).read_text(encoding="utf-8"))
+    assert list(side) == ["run", "hash", "entry_tf", "search_net_r"]
+    assert (side["run"], side["hash"], side["entry_tf"]) == (entry["run"], entry["hash"], "15m")
+    nets, s = side["search_net_r"], run["splits"]["search"]
+    assert run["search_trades"] == [] and len(nets) == s["n"] > 0 and all(type(x) is float for x in nets)
+    assert sum(nets) / len(nets) == pytest.approx(s["net_avg_r"])
+    assert gate.sidecar_nets(run, entry["run"]) == nets
 
 
 def test_backtest_kronos_runs_default_to_runs_kronos_and_only_an_opening_reads_the_holdout(batch_env, monkeypatch,
@@ -427,6 +521,8 @@ def test_backtest_kronos_runs_default_to_runs_kronos_and_only_an_opening_reads_t
     assert seen[-1][2:] == (MAR1, HOLDOUT_START) and _last_close(masked) <= HOLDOUT_START
     assert run["uses_kronos"] is True and run["search_trades"] == [] and run["per_symbol"] == {}
     assert "holdout" not in run["splits"] and not (root / "research/runs").exists()
+    side = root / "research/runs-kronos/private" / f"e1-i1-s1-structure-1__{h}__15m.gate.json"   # fix round, finding 1
+    assert json.loads(side.read_text(encoding="utf-8"))["run"] == out.relative_to(root).as_posix()
     assert M.main(base[:-1] + ["2026-04-01"]) == 0 and seen[-1][3] == M._date_ms("2026-04-01")   # already before
     with pytest.raises(SystemExit) as e:
         M.main(base[:-3] + ["2026-05-01", "--end", "2026-07-01"])
@@ -440,6 +536,7 @@ def test_backtest_kronos_runs_default_to_runs_kronos_and_only_an_opening_reads_t
     run = json.loads((root / hold).read_text(encoding="utf-8"))
     assert "holdout" in run["splits"] and run["search_trades"] == [] and run["per_symbol"] == {}
     assert ledger.read(root / "research/ledger/holdout.jsonl")[0]["run"] == hold
+    assert json.loads((root / gate.sidecar_path(hold)).read_text(encoding="utf-8"))["run"] == hold   # beside its run
 
 
 def test_batch_records_failed_runs_and_exits_1(batch_env, monkeypatch, capsys):

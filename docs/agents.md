@@ -64,9 +64,12 @@ the controller runs them and the glue between them as written in `docs/research/
   (`3m-kronos`, `5m-kronos`, `15m-kronos`; without a champion the first Kronos run with search n ≥ 30 becomes it).
   A masked Kronos run loads bars only up to the holdout start, and its run JSON in `research/runs-kronos/` holds
   pooled numbers only (no `search_trades`, no per-symbol summaries): its search split lies inside the other recipes'
-  validation split. No `loss-analyst` reads a Kronos run; comparators skip them. Kronos parameters are the recipe's;
-  domain agents write `filters.kronos`: `lookback: 256`, `sample_count: 1` unless the hypothesis argues otherwise
-  (forecast run time).
+  validation split. No `loss-analyst` reads a Kronos run; comparators skip them. Promotion follows the same rules as
+  for every other run: the gate (code) bootstraps a Kronos run on its gate-only sidecar
+  `research/runs-kronos/private/<run stem>.gate.json` (its search net R, one float per search trade in open-time
+  order, written with the run by `batch` / `backtest`; no agent reads it), so a Kronos challenger can replace its
+  track's champion. Kronos parameters are the recipe's; domain agents write `filters.kronos`: `lookback: 256`,
+  `sample_count: 1` unless the hypothesis argues otherwise (forecast run time).
 
 ## Rules shared by every agent
 
@@ -78,7 +81,8 @@ the controller runs them and the glue between them as written in `docs/research/
 - Read only (besides the workflow's arguments): recipes, `u2algo/`, `tests/`, `.claude/agents/`, `docs/agents.md`,
   `docs/reference/*.md`, the spec, `research/ledger/iterations.jsonl`, `research/champions.json`, run and batch JSONs
   in `research/runs/` and `research/runs-kronos/` (same keys; a Kronos run has no `search_trades` and no
-  `per_symbol.*.search`), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
+  `per_symbol.*.search`), never `research/runs-kronos/private/` (or any run directory's `private/`: gate-only
+  sidecars), the epoch-0 runs in `docs/reports/baseline-runs/` (the 4 ported recipes; the epoch-0
   champions) and the iteration reports `docs/reports/research/e{E}-i{I}.md`; of a run JSON only the header
   (`recipe` … `uses_kronos`), `splits.search`, `splits.validation`, `per_symbol.*.search`, `search_trades` and
   `funnel`. Validation is pooled-only (never `per_symbol.*.validation`); design choices use search-split evidence,
@@ -94,7 +98,8 @@ the controller runs them and the glue between them as written in `docs/research/
 - `python -m u2algo batch --recipes CSV --tfs 3m,5m,15m [--out-dir research/runs]` (controller): each (recipe, TF)
   through the backtest's per-symbol workers with the gate model (`fills`, `through`), all 10 coins, the default
   window (a Kronos recipe's ends at the holdout start), holdout masked. Run JSONs
-  `research/runs/<recipe>__<hash>__<tf>.json` (Kronos recipes: `research/runs-kronos/`); batch JSON
+  `research/runs/<recipe>__<hash>__<tf>.json` (Kronos recipes: `research/runs-kronos/`, with the gate sidecar in
+  its `private/`); batch JSON
   `research/runs/batch-<first recipe>-<number of runs>.json` = `{recipes, tfs, costs, fill_rule, symbols, start, end,
   runs: [{recipe, name, hash, tf, run, end}], failures: [{recipe, name, hash, tf, failed_symbols}]}` (`recipe` / `run`
   are paths, `end` the run's exclusive end day; `VERDICTS.json` keys are the `run` paths).

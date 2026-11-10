@@ -8,17 +8,20 @@
   to ``research/ledger/holdout.jsonl`` and writes to its own file (default ``...__<tf>__holdout.json``; the
   ``__holdout.json`` suffix is reserved for such runs, so an opened run never overwrites the masked one). A masked
   Kronos run loads bars only up to the holdout start (``--end`` is cut there), so no forecast reads a holdout bar; a
-  holdout opening runs the window asked for.
+  holdout opening runs the window asked for. Every Kronos run JSON also gets its gate-only sidecar
+  ``<run dir>/private/<run stem>.gate.json`` = ``{run, hash, entry_tf, search_net_r}`` (search trades' net R in
+  open-time order; ``u2algo.research.gate``), written first.
 - ``validate PATH...``: load each recipe (``name`` must equal the file stem); prints ``ok <path> <name> <hash>`` per
   valid file, every error on stderr, exit 1 when one is invalid.
 - ``batch --recipes CSV --tfs CSV [--out-dir research/runs] [--kronos-out-dir research/runs-kronos]``: each (recipe,
   TF), recipes in order, through the backtest's worker stage with the gate model (costs ``fills``, fill rule
   ``through``), all ``SYMBOLS``, the default window (a Kronos recipe's ends at the holdout start), holdout masked; one
   summary line per run; run JSONs ``<out-dir>/<recipe>__<hash>__<tf>.json`` (a Kronos recipe's in
-  ``<kronos-out-dir>``) and the batch JSON ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes,
-  tfs, costs, fill_rule, symbols, start, end, runs: [{recipe (path), name, hash, tf, run (path), end (the run's
-  exclusive end day)}], failures: [{recipe, name, hash, tf, failed_symbols}]}``. Invalid recipes: exit 2 before any
-  run; a failed run is listed under ``failures`` (exit 1, the others still run).
+  ``<kronos-out-dir>``, with its gate sidecar in ``<kronos-out-dir>/private/``) and the batch JSON
+  ``<out-dir>/batch-<first recipe>-<number of runs>.json`` = ``{recipes, tfs, costs, fill_rule, symbols, start, end,
+  runs: [{recipe (path), name, hash, tf, run (path), end (the run's exclusive end day)}], failures: [{recipe, name,
+  hash, tf, failed_symbols}]}``. Invalid recipes: exit 2 before any run; a failed run is listed under ``failures``
+  (exit 1, the others still run).
 - ``finish-iteration --epoch E --iteration I --batch BATCH.json --verdicts VERDICTS.json --rationale RATIONALE.md``:
   gate, ledger, champions, report ``docs/reports/research/e{E}-i{I}.md``, state (``u2algo.research.iterate``); exit 2
   without writing anything when (E, I) is not the iteration after ``research/state.json`` or an input is invalid.
@@ -27,7 +30,7 @@
   none, ``u2algo.engine.metrics``).
 - ``diff A.yaml B.yaml``: differing recipe fields.
 - ``gate --challenger RUN.json [--champion RUN.json] [--auditor OK|WARN|BLOCK]``: prints
-  ``{"promote": bool, "reasons": [...]}``.
+  ``{"promote": bool, "reasons": [...]}``; a Kronos run's bootstrap reads the gate sidecar beside its run JSON.
 - ``fetch --symbols CSV --intervals CSV --start YYYY-MM-DD --end YYYY-MM-DD``: fill the kline cache.
 Dates are UTC days; ``--end`` is exclusive.
 """
@@ -47,7 +50,7 @@ from u2algo.data import klines
 from u2algo.engine import features, worker
 from u2algo.engine.core import COST_MODELS, ENTRY_TFS, RunConfig
 from u2algo.engine.costs import cost_r
-from u2algo.engine.metrics import run_result
+from u2algo.engine.metrics import run_result, search_net_r
 from u2algo.engine.positions import FILL_RULES
 from u2algo.recipe import diff_recipes, load_recipe, recipe_hash
 from u2algo.research import gate, iterate, ledger, losses
@@ -105,6 +108,15 @@ def _write_json(path: Path, obj: dict) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(ledger.json_safe(obj), indent=1, allow_nan=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+def _write_run(out: Path, res: dict, recipe, cfg: RunConfig, results: dict) -> None:
+    """The run JSON ``res`` at ``out``; a Kronos run's gate-only sidecar first (``gate.sidecar_path(out)``: its masked
+    search trades' net R, which only the gate reads), so no Kronos run JSON exists without one."""
+    if res["uses_kronos"]:
+        _write_json(gate.sidecar_path(out), {"run": out.as_posix(), "hash": res["hash"], "entry_tf": res["entry_tf"],
+                                             "search_net_r": search_net_r(recipe, cfg, results)})
+    _write_json(out, res)
 
 
 def _record_holdout_opening(recipe, cfg: RunConfig, symbols: list, results: dict, res: dict, out: Path,
@@ -171,7 +183,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     res = run_result(recipe, cfg, results, open_holdout=args.open_holdout)
     if args.open_holdout:            # logged before any holdout number is written or shown
         rec = _record_holdout_opening(recipe, cfg, args.symbols, results, res, out, args.reason)
-    _write_json(out, res)
+    _write_run(out, res, recipe, cfg, results)
     print(f"{recipe.name} {res['hash']} {args.tf} {cfg.costs}/{cfg.fill_rule}: {len(args.symbols)} symbol(s) in "
           f"{time.monotonic() - t0:.1f} s -> {out.as_posix()}"
           + (f" (masked Kronos run: bars end at the holdout start {_day(end)})" if end != args.end else ""))
@@ -240,7 +252,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 continue
             res = run_result(recipe, cfg, results)
             out = run_dir / f"{recipe.name}__{h}__{tf}.json"
-            _write_json(out, res)
+            _write_run(out, res, recipe, cfg, results)
             s, v = res["splits"]["search"], res["splits"]["validation"]
             print(f"{recipe.name} {h} {tf}: search n {s['n']} win {_pct(s['win_rate'])} net avg R {_r(s['net_avg_r'])} "
                   f"| validation n {v['n']} net avg R {_r(v['net_avg_r'])} | {time.monotonic() - t0:.0f} s "
@@ -305,7 +317,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     ch = _read_run(p, "--challenger", args.challenger)
     champ = _read_run(p, "--champion", args.champion) if args.champion else None
     try:
-        promote, reasons = gate.decide(ch, champ, args.auditor)
+        promote, reasons = gate.decide(ch, champ, args.auditor, ch_path=args.challenger, champ_path=args.champion)
     except (KeyError, TypeError, ValueError) as e:     # a field the gate reads is missing or of the wrong type
         files = " / ".join(f"{flag} {path}" for flag, path in (("--challenger", args.challenger),
                                                                ("--champion", args.champion)) if path)

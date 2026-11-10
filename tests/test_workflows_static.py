@@ -276,6 +276,54 @@ def test_runbook_kronos_section_states_the_live_rules():
     assert "research/runs-kronos/" in ignored
 
 
+def test_runbook_kronos_promotion_reads_the_gate_sidecar():
+    """Fix round (Kronos track, finding 1): rule 4 no longer freezes a track at its first champion — the gate
+    bootstraps a Kronos pair on the gate-only sidecars in research/runs-kronos/private/ (no agent reads them), by the
+    same rules, a missing sidecar is a gate refusal, and step 7 versions a new Kronos champion's sidecar with its
+    run."""
+    section = _kronos_section()
+    for needle in ("**The gate reads the sidecar.**", "`research/runs-kronos/private/<run stem>.gate.json`",
+                   "open-time order", "same rules", "no agent reads", "without its gate sidecar"):
+        assert needle in section, needle
+    for old in ("keeps its first champion", "never promoted over", "operator decision"):
+        assert old not in section, old
+    text = re.sub(r"\s+", " ", _runbook())
+    step7 = text[text.index("### 7. Commit"):text.index("## Kronos recipes")]
+    assert "research/runs-kronos/private/<run stem>.gate.json" in step7 and "git add -f" in step7
+
+
+def _months(split) -> int:
+    lo, hi = (datetime.fromtimestamp(ms / 1000, timezone.utc).date() for ms in split)
+    return (hi.year - lo.year) * 12 + hi.month - lo.month
+
+
+def test_runbook_selection_states_the_two_validation_windows():
+    """Fix round (Kronos track, finding 3): S1 ranks validation net avg R over different windows — a plain track's 10
+    months, a `-kronos` track's 4 — and a masked Kronos run drops the positions still open at the holdout start; S4's
+    record template carries a line for both. The dates are the split tables'."""
+    day = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat()
+    plain, kronos = SPLITS["validation"], KRONOS_SPLITS["validation"]
+    assert (_months(plain), _months(kronos)) == (10, 4)
+    text = re.sub(r"\s+", " ", _runbook())
+    s1, s4 = text[text.index("### S1"):text.index("### S2")], text[text.index("### S4"):text.index("### S5")]
+    windows = (f"{day(plain[0])} → {day(plain[1])}, 10 months", f"{day(kronos[0])} → {day(kronos[1])}, 4 months")
+    for part in (s1, s4):
+        for needle in (*windows, "open at the holdout start"):
+            assert needle in part, needle
+    assert "- Validation windows:" in _runbook()[_runbook().index("### S4"):_runbook().index("### S5")]
+
+
+def test_runner_doc_switch_champion_names_the_tracks():
+    """Fix round (Kronos track, finding 4): research/champions.json is keyed by track since epoch 2; the paper runner
+    takes the selected champion's recipe and its entry TF, never a track name."""
+    text = re.sub(r"\s+", " ", (ROOT / "docs" / "runner.md").read_text(encoding="utf-8"))
+    switch = text[text.index("## Switch champion"):text.index("## Limits")]
+    for needle in ("the champion per track", "`{track: {recipe, hash, run}}`", "`<tf>-kronos`", "entry TF",
+                   "never the track name"):
+        assert needle in switch, needle
+    assert "per TF (`{tf:" not in switch
+
+
 def test_runbook_resume_reruns_dead_agents_and_a_wrong_gate_table_needs_a_fresh_judge_run():
     """Review finding 2 (Task 3, round 2). The Workflow runtime journals a null agent() result as ``failed``, never as a
     cached ``result``, so a resume re-runs a dead agent (and every agent call after it). A wrong but non-null answer —
