@@ -1,0 +1,46 @@
+# e1-sizing challenger (H-e1-i3-15m-5), old base wick_4h (15m champion): structure stop beyond min(ext, zone) with a
+# 1.0 x entry-TF ATR14 buffer instead of 0.5 x. Each symbol's stop widens by its own volatility (not a flat 1 %).
+# Search evidence (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json, `u2algo losses` by_risk_pct):
+# <0.25 n 6 net avg -0.7779 (avg_cost_r 0.4117), 0.25-0.5 n 30 net avg -0.1989 (avg_cost_r 0.2083); SL n 131 net avg
+# -1.1414 (avg_cost_r 0.1414). Prior flat 1.0 % buffer (e1-i1-e1-sizing-1, 418cd18c0cb2, 15m per_symbol.*.search
+# net_avg_r vs champion): BTC -0.6366 -> 0.0075, XRP -0.654 -> 0.1948, TRX -0.4858 -> -0.0127, BNB -0.089 -> 0.0124,
+# LINK 0.8619 -> 0.5513 (search net avg -0.1291 -> -0.0403).
+# Change (one field): sl.buffer_atr 0.5 -> 1.0. Anchor min_ext_zone and tp.min_rr 1.5 unchanged; everything else = wick_4h.
+name: e1-i3-e1-sizing-1
+meta:
+  hypothesis: H-e1-i3-15m-5
+  base: wick_4h
+  agent: e1-sizing
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: null       # one of buffer_pct / buffer_atr must be set
+  buffer_atr: 1.0        # H-e1-i3-15m-5: 0.5 -> 1.0 x entry-TF ATR14 beyond the anchor
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

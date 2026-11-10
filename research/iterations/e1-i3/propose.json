@@ -1,0 +1,62 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i3-s1-structure-1.yaml",
+  "recipes/gen/e1-i3-s1-structure-2.yaml",
+  "recipes/gen/e1-i3-e1-sizing-1.yaml",
+  "recipes/gen/e1-i3-e1-sizing-2.yaml",
+  "recipes/gen/e1-i3-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e1-i3-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e1-i2-comparator-1.yaml"
+ ],
+ "parts": [
+  "be_at_r"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i3-3m-3",
+   "change": "New lifecycle part lifecycle.be_at_r (default null = off), tested value 1.0: once a closed entry-TF bar after the fill bar has traded >= 1.0R in the trade's favour (long: high, short: low) without a TP1 fill, the stop moves to the entry price from the next bar on (exit why BE, taker leg). TP1/TP2, tp1_close_pct, move_sl_to_be and all entry fields stay unchanged. Same part as H-e1-i3-5m-2 and H-e1-i3-15m-1 (merged here).",
+   "loss_share": 0.3871,
+   "rationale": "L3: 24 of 62 losers (0.3871) reached mfe_r >= 1.0 (median 1.79; 18 reached >= 1.5, 11 >= 2.0) and then took the full stop because TP1 sat far: median TP1 R:R 5.87, 20 of 24 >= 3R (winners' median 3.54). All 24 held >= 2 bars (median 20), so a closed-bar rule had a bar to act on. 22 of the 24 sit on the 7 net-negative symbols, spread over 8 symbols (BTCUSDT 6, TRXUSDT 6, ETHUSDT 4, DOGEUSDT 3, SOLUSDT 2) — it lifts the negative symbols, not LINK. The same category exists on the new-base lineage: 100 losers (0.2994) on e1-i2-e1-sizing-2 3m, 100 (0.3311) on e1-i2-c1-patterns-2 3m. It changes no entry, so search and validation n stay (champion validation n 15). Not in the ledger: only tp.min_rr 1.0 bundled with buffer_pct 1.0 (e1-i1-e1-sizing-2 a002af099332) and nearest_strict (e1-i2-s2-levels-1 75f9a3661029 3m -0.4649) touched targets. Risk to check: winners that revisit entry after +1R become BE exits (14 winners, mfe_r min 1.83, mae_r min -0.91; the order of mae and mfe is not in the trade facts).",
+   "needs_part": true,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i2-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i3-5m-1",
+   "change": "filters.bias_1d: null -> {len: 25} on the 5m champion lineage (the 1d swing-trend alignment already used by wick_4h and sweep_1h). Setups against the 1d bias or with an undefined bias do not arm (COUNTER_BIAS / BIAS_UNDEF); a bias flip cancels resting limits (BIAS_FLIP). One field, no new part.",
+   "loss_share": 0.3922,
+   "rationale": "L2 never_worked is 91 losers (0.3922): 30 have mfe_r 0, 20 closed within 3 bars and 46 within 12. These are CHoCH-armed reversals that failed at once, spread 57 on the six negative symbols and 34 on the four positive ones. This lineage has never run with an HTF alignment: no pin_sweep recipe in recipes/ or recipes/gen/ has bias_1d, and by_bias_1d.none holds all 318 search trades, so the filter is untested rather than refuted. The two other levers for this category are spent or ruled out. c1 wick_mult 2.0 was tested on this base and not promoted (ledger e1-i2-c1-patterns-2 9e70df3a2882 5m net -0.0896; e1-i2 report: never_worked 70 (0.35) vs 96 (0.365)), and the merge 91285028e8f5 tests it again. c2's expressible entry.price ce cannot save a never-worked loser, because every one of them went through the zone to the stop and would also fill at the midpoint. Supporting signal: the 30 same-day multi-symbol loser groups have only 2 winners on the same (day, dir) pairs, so losses arrive as directional market moves, which a per-symbol trend filter targets without touching LINK. Caveat: by_dir shows no long/short skew (long n 162 net avg -0.0385, short n 156 -0.0003). Expected: COUNTER_BIAS / BIAS_UNDEF appear in the funnel, search n falls from 318, and never_worked loss_share falls below 0.3922.",
+   "needs_part": false,
+   "domain_agent": "s1-structure",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i2-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i3-15m-5",
+   "change": "sl.buffer_atr: 0.5 -> 1.0 on wick_4h (structure-stop buffer of 1.0 x entry-TF ATR14 beyond the min_ext_zone anchor; anchor and tp.min_rr unchanged). On the new base the same stop rule means sl.buffer_pct 0.20 -> null and sl.buffer_atr null -> 1.0 (schema: exactly one buffer). No new part.",
+   "loss_share": 0.2045,
+   "rationale": "Cost-heavy losers (risk < 0.5 %): 27 / 132 = 0.2045, on 7 symbols, avg cost 0.279R per loser. By bucket: <0.25 net avg -0.7779 (avg_cost_r 0.4117), 0.25-0.5 net avg -0.1989 (0.2083). Ledger: buffer_pct 1.0 on wick_4h 15m (e1-i1-e1-sizing-1, 418cd18c0cb2) was not promoted: search -0.0403, validation -0.1082, failing only the bootstrap (-0.1697). min_risk_pct 0.5 (e1-i2-e1-sizing-1, b08932acb30f) was not promoted: -0.0892. New evidence from per_symbol.*.search of 418cd18c0cb2 vs the champion: the wider stop lifted the negative symbols (BTC -0.637 -> +0.008, XRP -0.654 -> +0.195, TRX -0.486 -> -0.013, BNB -0.089 -> +0.012; negative symbols 8 -> 6) while LINK fell 0.862 -> 0.551, the opposite of a LINK lean. Its cost was longer-held losers (median bars_held 25.0). An ATR-scaled buffer widens each stop by that symbol's own volatility instead of a flat 1 %. A 1.0 % risk floor is rejected: the >= 1 % trades are +8.1733 net, but LINK carries +15.845 of it, the other 49 trades are -7.6717, and BTC has 0 such trades.",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i2-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [
+  {
+   "path": "recipes/gen/e1-i2-comparator-2.yaml",
+   "reason": "controller: duplicate of recipes/gen/e1-i2-comparator-1.yaml (same hash 91285028e8f5); run once"
+  }
+ ],
+ "families": null
+}

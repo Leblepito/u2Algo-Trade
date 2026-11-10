@@ -1,0 +1,60 @@
+# e1-i3 comparator merge, 15m (H-e1-i3-merge-15m). Reference = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search net avg R -0.12909674258941772 (n 186).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e1-i3-s1-structure-1 0.06952621640284455 (n 44), e1-i3-e2-trade-mgmt-1 -0.007422344174764432 (n 186),
+#   e1-i3-e1-sizing-2 -0.00823629303915773 (n 63), e1-i2-comparator-1 -0.013184122535228247 (n 82),
+#   e1-i3-e2-trade-mgmt-2 -0.09521698945937628 (n 82), e1-i3-s1-structure-2 -0.11919570482370503 (n 37)
+#   (e1-i3-e1-sizing-1 -0.17689910510452747 is below the reference: not a component).
+# Base = e1-i3-s1-structure-1 (highest): its 16 diff fields vs wick_4h are taken (trigger kind/tf/sweep_tf/disp_bars/
+#   wait_bars, structure kind/window_h, entry.zone, sl anchor/buffer_pct/buffer_atr, tp pick/pool/source_tf/min_rr,
+#   filters.min_risk_pct).
+# Added one at a time, in search net avg R order:
+#   e1-i3-e2-trade-mgmt-1: only change lifecycle.be_at_r null -> 1.0, no taken field -> adopted (validate passes).
+#   e1-i3-e1-sizing-2, e1-i2-comparator-1, e1-i3-e2-trade-mgmt-2, e1-i3-s1-structure-2: their diffs vs wick_4h
+#     include taken fields (entry.zone, sl.anchor, structure.kind, trigger.kind, ...) -> skipped.
+# Risk note (search evidence, not a selection input): `python -m u2algo diff recipes/gen/e1-i2-comparator-1.yaml
+#   recipes/gen/e1-i3-e2-trade-mgmt-2.yaml` -> only lifecycle.be_at_r null -> 1.0; on 15m search net avg R went
+#   -0.013184122535228247 -> -0.09521698945937628 on that pin_sweep / choch lineage, while on wick_4h it went
+#   -0.12909674258941772 -> -0.007422344174764432. The merge backtest tests be_at_r on the bias_1d pin_sweep base.
+# Result: e1-i3-s1-structure-1 + lifecycle.be_at_r 1.0 (H-e1-i3-3m-3).
+name: e1-i3-comparator-3
+meta:
+  hypothesis: H-e1-i3-merge-15m
+  base: e1-i3-s1-structure-1
+  agent: comparator
+  merges: [e1-i3-s1-structure-1, e1-i3-e2-trade-mgmt-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  bias_1d: {len: 25}         # from e1-i3-s1-structure-1 (base, H-e1-i3-5m-1)
+  min_risk_pct: 0.5          # from e1-i3-s1-structure-1 (base; H-e1-i2-5m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 1.0               # from e1-i3-e2-trade-mgmt-1 (H-e1-i3-3m-3)

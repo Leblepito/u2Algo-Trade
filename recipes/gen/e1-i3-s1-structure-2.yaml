@@ -1,0 +1,49 @@
+# s1-structure challenger (H-e1-i3-5m-1), new base = latest merge e1-i2-comparator-1 (e1-i1-c2-fvg-ob-2 +
+# trigger.wick_mult 2.0 + filters.min_risk_pct 0.5): HTF->LTF alignment on the pin_sweep lineage. filters.bias_1d
+# {len: 25} = the 1d swing-trend filter already used by wick_4h and sweep_1h (u2algo/parts/filters.py bias_1d, gated
+# in u2algo/engine/core.py): a setup against the 1d bias does not arm (COUNTER_BIAS), an undefined bias does not arm
+# (BIAS_UNDEF), a pending setup whose bias flips is dropped (PENDING_BIAS_FLIP) and a resting limit is cancelled on a
+# flip (BIAS_FLIP).
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`, the 5m champion run):
+# never_worked losers 91, loss_share 0.3922413793103448; by_bias_1d none n 318 (this lineage never ran with a bias
+# filter).
+# Change (one field): filters.bias_1d null -> {len: 25}. Everything else = e1-i2-comparator-1.
+name: e1-i3-s1-structure-2
+meta:
+  hypothesis: H-e1-i3-5m-1
+  base: e1-i2-comparator-1
+  agent: s1-structure
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0             # from base e1-i2-comparator-1 (H-e1-i2-5m-3)
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  bias_1d: {len: 25}         # NEW (H-e1-i3-5m-1): 1d swing-trend alignment, as wick_4h / sweep_1h
+  min_risk_pct: 0.5          # from base e1-i2-comparator-1 (H-e1-i2-5m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

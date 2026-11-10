@@ -1,0 +1,46 @@
+# e1-i3 e2-trade-mgmt challenger, 3m, base = new (latest merged recipe e1-i2-comparator-1, hash 91285028e8f5).
+# Hypothesis H-e1-i3-3m-3: break-even after 1R unrealized without a TP1 fill -> new lifecycle part
+# `lifecycle.be_at_r` (part request be_at_r; waits for it: unknown key until built).
+# Only change vs e1-i2-comparator-1: lifecycle.be_at_r null -> 1.0; every other field is the base's, unchanged.
+# Evidence: the 3m champion's reached_1r_then_lost 24 losers, loss_share 0.3870967741935484
+# (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json`); the hypothesis reports the
+# same loss category on this base's lineage (e1-i2-e1-sizing-2 3m, e1-i2-c1-patterns-2 3m).
+name: e1-i3-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e1-i3-3m-3
+  base: e1-i2-comparator-1
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 1.0               # H-e1-i3-3m-3: stop to entry from the bar after a closed post-fill bar trades >= 1.0R

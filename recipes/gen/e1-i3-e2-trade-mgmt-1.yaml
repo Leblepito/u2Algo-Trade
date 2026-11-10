@@ -1,0 +1,48 @@
+# e1-i3 e2-trade-mgmt challenger, 3m, base = old (3m champion wick_4h). Hypothesis H-e1-i3-3m-3:
+# break-even after 1R unrealized without a TP1 fill -> new lifecycle part `lifecycle.be_at_r` (part request be_at_r;
+# waits for it: unknown key until built). Only change vs wick_4h: lifecycle.be_at_r null -> 1.0.
+# Evidence (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__3m.json`):
+#   reached_1r_then_lost 24 losers, loss_share 0.3870967741935484; every one of the 62 losers is why SL.
+#   search_trades: those 24 have median mfe_r 1.794496026645156, bars_held min 2 / median 20.0,
+#   median TP1 R:R 5.872532213209956 (20 of 24 >= 3R); 8 symbols (BTCUSDT 6, TRXUSDT 6, ETHUSDT 4, DOGEUSDT 3,
+#   SOLUSDT 2, BNBUSDT 1, LINKUSDT 1, ADAUSDT 1). Risk: all 14 winners reached mfe_r >= 1.0 (min 1.8271790029827684,
+#   mae_r min -0.9082243547217446); the bar order of mae and mfe is not in the trade facts.
+name: e1-i3-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e1-i3-3m-3
+  base: wick_4h
+  agent: e2-trade-mgmt
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 1.0               # H-e1-i3-3m-3: stop to entry from the bar after a closed post-fill bar trades >= 1.0R
