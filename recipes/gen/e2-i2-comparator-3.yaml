@@ -1,0 +1,54 @@
+# e2-i2 comparator merge, 15m (H-e2-i2-merge-15m). Reference = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search net avg R -0.12909674258941772 (n 186).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e2-i2-e1-sizing-1 0.11020100570389142 (n 168), e2-i2-e1-sizing-2 0.07550667216923485 (n 168),
+#   e2-i2-s2-levels-2 -0.005778383513531592 (n 66), e2-i2-c2-fvg-ob-2 -0.015582817083003278 (n 3),
+#   e2-i2-s2-levels-1 -0.12701277342540085 (n 131).
+# Below: e2-i2-c2-fvg-ob-1 -0.1520392224556109 (n 13).
+# Base = e2-i2-e1-sizing-1 (highest): its diff fields vs the reference, sl.buffer_atr 0.5 -> null and
+#   sl.buffer_pct null -> 2.0, are taken.
+# Added one at a time, in search net avg R order:
+#   e2-i2-e1-sizing-2: diff includes sl.buffer_atr / sl.buffer_pct (taken) -> skipped.
+#   e2-i2-s2-levels-2: diff includes sl.buffer_atr / sl.buffer_pct (taken) -> skipped.
+#   e2-i2-c2-fvg-ob-2: diff includes sl.buffer_atr / sl.buffer_pct (taken) -> skipped.
+#   e2-i2-s2-levels-1: only diff field tp.source_tf entry -> 5m; no taken field -> adopted (validate passes).
+# Result: wick_4h + 2.0 % anchor stop buffer (H-e2-i2-15m-2) + TP pool read from the 5m chart (H-e2-i2-15m-1).
+name: e2-i2-comparator-3
+meta:
+  hypothesis: H-e2-i2-merge-15m
+  base: e2-i2-e1-sizing-1
+  agent: comparator
+  merges: [e2-i2-e1-sizing-1, e2-i2-s2-levels-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i2-e1-sizing-1 (base, H-e2-i2-15m-2)
+  buffer_atr: null           # from e2-i2-e1-sizing-1 (base, H-e2-i2-15m-2)
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: 5m              # from e2-i2-s2-levels-1 (H-e2-i2-15m-1)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

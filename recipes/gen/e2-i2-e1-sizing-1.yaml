@@ -1,0 +1,50 @@
+# e1-sizing challenger (H-e2-i2-15m-2), old base wick_4h (15m champion 2f7ff8bf04e4): structure stop beyond
+# min(ext, zone) with a flat 2.0 % buffer of the anchor instead of 0.5 x entry-TF ATR14, so every stop sits >= 2 %
+# from the entry (sl = anchor * (1 -/+ 0.02), u2algo/parts/sl.py).
+# Search evidence, champion (`u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`): n 186,
+# avg_net_r -0.12909674258941772, avg_cost_r 0.11887811262932171, SL n 131 avg_net_r -1.141350436011685.
+# Prior 1.5 % buffer (`u2algo losses research/runs/e1-i9-e1-sizing-1__fd6dff4e6a62__15m.json`): n 183, avg_net_r
+# 0.07945709656656896, avg_cost_r 0.03628182409903757; by_risk_pct 1-2 n 65 avg_net_r 0.024220823625379962,
+# >=2 n 118 avg_net_r 0.10988385708502053. A 2.0 % buffer moves the 1-2 % stops out to >= 2 %.
+# Risk: MAX_HOLD exits rise with the buffer (1.5 % run: MAX_HOLD n 44); a wider stop rejects more targets below
+# min_rr 1.5.
+# Falsifiable: search net avg R > 0.07945709656656896 and bootstrap lb > -0.0498 (ledger line 168).
+# Change (one stop buffer): sl.buffer_atr 0.5 -> null, sl.buffer_pct null -> 2.0. Everything else = wick_4h.
+name: e2-i2-e1-sizing-1
+meta:
+  hypothesis: H-e2-i2-15m-2
+  base: wick_4h
+  agent: e1-sizing
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0        # H-e2-i2-15m-2: null -> 2.0 % of the anchor (stop >= 2 % from entry)
+  buffer_atr: null       # H-e2-i2-15m-2: 0.5 -> null (exactly one buffer)
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

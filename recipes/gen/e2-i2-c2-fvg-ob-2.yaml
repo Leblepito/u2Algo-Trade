@@ -1,0 +1,56 @@
+# c2-fvg-ob challenger (H-e2-i2-3m-1), new base = latest 3m merge e1-i9-comparator-1 (3b6d3cd24440).
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i9-comparator-1__3b6d3cd24440__3m.json`, search):
+#   all n 17, winners 2, losers 15, avg_net_r -0.352813052774908; never_worked losers 4, loss_share
+#   0.26666666666666666; median_bars_held losers 291, winners 479.0. Funnel PINS 132910, NO_SWEEP 127579,
+#   NO_15M_FVG 989, DISP_TAKEN 2758, SEEN 5331, ARMED 52, FILLED 32.
+# Here sweep_tf = trigger.tf = 1h, so the sweep candle is the 1h pin bar itself: its volume is tested against the 20
+#   closed 1h bars before it.
+# Reference: efloud_reference_videos_analysis.md:309-312 'LIQUIDITY SWEEP DETECTION' step 3 'Volume spike on sweep
+#   candle' (:364 'volume > 2x average'). pin_sweep checks steps 1-2 only.
+# Change (one field, needs the part sweep_vol_mult): trigger.sweep_vol_mult null -> 2.0 (NO_VOL_SPIKE). Everything else
+#   = e1-i9-comparator-1.
+# Caveat: the base already runs search n 17, below the gate floor 30, and this filter only removes setups, so the
+#   run is expected to be unmeasurable at the gate; it is written because the assignment asks for one challenger per base.
+#   On this base never_worked is already 0.26666666666666666, so the < 0.4805 falsifier is only informative on -1.
+# Waits for the part.
+name: e2-i2-c2-fvg-ob-2
+meta:
+  hypothesis: H-e2-i2-3m-1
+  base: e1-i9-comparator-1
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 1h
+  disp_bars: 6
+  sweep_vol_mult: 2.0        # H-e2-i2-3m-1: sweep (= pin) candle volume >= 2.0 x SMA(volume, 20) of prior 1h bars
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

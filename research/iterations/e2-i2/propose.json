@@ -1,0 +1,56 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i2-s2-levels-1.yaml",
+  "recipes/gen/e2-i2-s2-levels-2.yaml",
+  "recipes/gen/e2-i2-e1-sizing-1.yaml",
+  "recipes/gen/e2-i2-e1-sizing-2.yaml",
+  "recipes/gen/e2-i2-c2-fvg-ob-1.yaml",
+  "recipes/gen/e2-i2-c2-fvg-ob-2.yaml"
+ ],
+ "parts": [
+  "sweep_vol_mult"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e2-i2-15m-1",
+   "change": "tp.source_tf: entry -> 5m. The TP pool [OB, BB, FVG] is read from the 5m chart as of its last bar closed by the 15m arming bar. pick first_meeting_rr, min_rr 1.5 and pool are unchanged. No new part. On the new base e1-i9-comparator-3 the same single field changes (its sl.buffer_pct 1.5 and lifecycle.be_at_r 0.3 stay).",
+   "loss_share": 0.7424,
+   "rationale": "L1: 98 of 132 losers armed with TP1 > 2.0 R. TP1 <= 2.0 R: n 64, avg_net +0.1526. TP1 > 2.0 R: n 122, avg_net -0.2769. Median TP1 R:R is 2.384 over all trades, 1.937 for winners and 2.607 for reached_1r_then_lost, whose median mfe_r is only 1.455. Of the 98 far-target losers, 36 reached >= 1.0 R and 18 reached >= 1.5 R. Ledger line 129 (tp.max_rr 2.0 on wick_4h, 15m search n 64 +0.1526, validation n 20 -0.2647, bootstrap -0.0864) removed these setups; it did not re-target them. Under first_meeting_rr (u2algo/parts/tp.py) a denser pool only skips levels below min_rr. The extended pool of ledger line 27 (e1-i1-s2-levels-1 15m) lowered RR_LT_MIN from 392 to 306 and raised ARMED from 902 to 988. It left median TP1 R:R at 2.384 because its added HTF_LIQ/LIQ/EQ levels lie farther out. The 5m OB/BB/FVG edges are the nearer magnets. The opposite RR_LT_MIN rise on the pin family (e1-i10-s2-levels-1 5m: 442 -> 561) came from nearest_strict, which rejects a near first level. Counter-evidence: the 24 far-target winners (net +77.4433) will have smaller targets, and the 750-bar 5m look-back is shorter, so some wide-stop setups may fall to RR_LT_MIN. Falsifiable: median TP1 R:R < 2.384, reached_1r_then_lost < 44, search n >= 150, search net avg R >= -0.0791. Note: the 5m-entry row equals wick_4h 5m, because source_tf entry is 5m there.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i9-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i2-15m-2",
+   "change": "sl.buffer_atr: 0.5 -> null, sl.buffer_pct: null -> 2.0 on wick_4h; on the new base e1-i9-comparator-3 (already buffer_pct 1.5 / buffer_atr null) sl.buffer_pct: 1.5 -> 2.0. One stop-buffer change (the schema allows exactly one buffer); anchor min_ext_zone unchanged. No new part.",
+   "loss_share": 0.697,
+   "rationale": "L2: 92 of 132 losers had a stop < 1 % of price. Risk < 1 %: n 125, avg_r -0.1079, so these trades lose before costs, not only after them; avg_net -0.2575. Risk >= 1 %: n 61, avg_net +0.1340. The ledger shows this axis improving step by step on wick_4h 15m. 0.5 x ATR (champion): -0.1291. buffer_pct 1.0: n 194, -0.0403, bootstrap -0.1697 (line 15). buffer_pct 1.5: n 183, +0.0795, bootstrap -0.0498 (line 168). buffer_atr 1.0 gave -0.1769 (line 54), so widening by ATR does not work. New evidence from the 1.5 % run's own search trades (`losses research/runs/e1-i9-e1-sizing-1__fd6dff4e6a62__15m.json`): risk >= 2 % n 118, avg_net +0.1099, against risk 1-2 % n 65, +0.0242. Across the three stops (0.5 ATR / 1.0 % / 1.5 %), reached_1r_then_lost falls 44 -> 27 -> 20 and avg_cost_r falls 0.1189 -> 0.0491 -> 0.0363. A 2.0 % buffer puts every stop at >= 2 %. Risks: MAX_HOLD exits rise along the same steps (7 -> 26 -> 44), and validation did not follow search (line 15: -0.1082; line 168: -0.1176). Falsifiable: search net avg R > +0.0795 and bootstrap lb > -0.0498. If either fails, the buffer axis peaks at 1.5 % and should be closed.",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i9-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i2-3m-1",
+   "change": "New pin_sweep trigger filter (part request): the sweep candle on trigger.sweep_tf must close with volume >= sweep_vol_mult x SMA(volume, 20) of the preceding closed sweep_tf bars. Proposed key trigger.sweep_vol_mult: default null = off, test value 2.0. Funnel key NO_VOL_SPIKE. Old base: sweep_tf 15m (e1-i6-s3-regime-2); new base: sweep_tf 1h (e1-i9-comparator-1). Everything else = the base.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "Targets L3. never_worked is 51 of 99 losers (0.5152, net_total -56.1145). These are fast stop-outs: median bars_held 8, 18 of 51 within 5 bars. No closed-bar trade fact separates them on this run (printed): by dir, long 31 / short 20; by risk_pct, <0.75 18, 0.75-1 10, 1-1.5 11, 1.5-2 8, >=2 4; by picked-target R:R, <2.2 4, 2.2-3 10, 3-4 9, 4-6 16, >=6 12. The share belongs to the recipe, not the TF: the same recipe gives 0.532258064516129 at 5m and 0.4 at 15m (losses on e1-i6-s3-regime-2 5m/15m). The pin-shape levers already ledgered on this base did not move it below 0.48: wick_mult 2.0 gave 0.4805 (e1-i8-c1-patterns-1, 7e0ab77db1d1) and sweep_tf 1h gave 0.5217 (e1-i9-c1-patterns-1). The e2-i1 report (Next 5) sends never_worked to s1 / c2. The separator therefore has to come from information the current parts do not read. The reference sweep algorithm (efloud_reference_videos_analysis.md, 'LIQUIDITY SWEEP DETECTION', step 3 'Volume spike on sweep candle') has the one step pin_sweep does not check, and klines carry volume (u2algo/data/klines.py COLUMNS). Falsifiable: the challenger's never_worked share falls below 0.4805. Not tested before (new part).",
+   "needs_part": true,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i9-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

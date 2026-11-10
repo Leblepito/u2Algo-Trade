@@ -1,0 +1,44 @@
+# e2-i2 improve, 15m (H-e2-i2-15m-1). Base = latest merged recipe e1-i9-comparator-3
+# (wick_4h + sl.buffer_pct 1.5 + lifecycle.be_at_r 0.3; both kept).
+# Single change: tp.source_tf entry -> 5m. The TP pool [OB, BB, FVG] is read from the 5m chart as of its last bar
+# closed by the 15m arming bar (u2algo/parts/tp.py Targets: chart.close_index). pick first_meeting_rr, min_rr 1.5
+# and pool are unchanged.
+name: e2-i2-s2-levels-2
+meta:
+  hypothesis: H-e2-i2-15m-1
+  base: e1-i9-comparator-3
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 1.5
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: 5m            # H-e2-i2-15m-1 (was: entry)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3

@@ -1,0 +1,50 @@
+# e1-sizing challenger (H-e2-i2-15m-2), new base e1-i9-comparator-3 (wick_4h + 1.5 % anchor buffer + BE at 0.3 R):
+# the anchor stop buffer widens 1.5 % -> 2.0 %, so every stop sits >= 2 % from the entry (u2algo/parts/sl.py).
+# Search evidence, base (`u2algo losses research/runs/e1-i9-comparator-3__bda92af9cfab__15m.json`): n 183, avg_net_r
+# 0.04590199405293748, avg_cost_r 0.03930651262539345; by_risk_pct 1-2 n 65 avg_net_r 0.03678207563616741 (avg_cost_r
+# 0.046088179812710066), >=2 n 118 avg_net_r 0.05092567792658202 (avg_cost_r 0.035570848496786836).
+# Same split on the 1.5 % run without BE (e1-i9-e1-sizing-1__fd6dff4e6a62__15m.json): 1-2 avg_net_r
+# 0.024220823625379962, >=2 avg_net_r 0.10988385708502053.
+# Risk: be_at_r 0.3 is measured in R, so a wider stop also moves the BE trigger farther from the entry; a wider stop
+# rejects more targets below min_rr 1.5.
+# Falsifiable: search net avg R > 0.04590199405293748 (base) and the 1-2 % risk band is empty.
+# Change (one stop buffer): sl.buffer_pct 1.5 -> 2.0. Everything else = e1-i9-comparator-3.
+name: e2-i2-e1-sizing-2
+meta:
+  hypothesis: H-e2-i2-15m-2
+  base: e1-i9-comparator-3
+  agent: e1-sizing
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # H-e2-i2-15m-2: 1.5 -> 2.0 % of the anchor
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3

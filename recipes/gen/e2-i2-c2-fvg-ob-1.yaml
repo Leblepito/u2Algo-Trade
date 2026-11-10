@@ -1,0 +1,55 @@
+# c2-fvg-ob challenger (H-e2-i2-3m-1), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897).
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`, search):
+#   all n 205, winners 106, losers 99, avg_net_r -0.03547250319251671; never_worked losers 51, loss_share
+#   0.5151515151515151; median_bars_held losers 25, winners 107.5; by_why SL n 99, avg_net_r -1.0976612985234273.
+#   Funnel PINS 132910, NO_SWEEP 120309, NO_15M_FVG 8501, DISP_TAKEN 1152, SEEN 12601, ARMED 566, FILLED 334.
+# Reference: efloud_reference_videos_analysis.md:309-312 'LIQUIDITY SWEEP DETECTION' step 3 'Volume spike on sweep
+#   candle' (:285 / :293 'Price > level + volume spike + wick rejection = Sweep'; :364 'volume > 2x average'); the
+#   c2-fvg-ob part list 'Volume spike (> 2x average) on the sweep candle'. pin_sweep checks steps 1-2 only.
+# Change (one field, needs the part sweep_vol_mult): trigger.sweep_vol_mult null -> 2.0. The earliest same-direction
+#   15m sweep inside the 1h pin (the sweep the base picks) must have volume >= 2.0 x the mean volume of the 20 closed
+#   15m bars before it; otherwise the pin emits no setup (funnel NO_VOL_SPIKE). Everything else = e1-i6-s3-regime-2.
+# Falsifiable: never_worked loss_share < 0.4805 (e1-i8-c1-patterns-1 wick_mult 2.0, 7e0ab77db1d1, the lowest pin-shape
+#   result on this base). Slot effects (a dropped setup frees the one-position slot) ignored. Waits for the part.
+name: e2-i2-c2-fvg-ob-1
+meta:
+  hypothesis: H-e2-i2-3m-1
+  base: e1-i6-s3-regime-2
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+  sweep_vol_mult: 2.0        # H-e2-i2-3m-1: sweep candle volume >= 2.0 x SMA(volume, 20) of prior 15m bars (NO_VOL_SPIKE)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

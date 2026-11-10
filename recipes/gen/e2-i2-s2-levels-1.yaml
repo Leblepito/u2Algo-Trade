@@ -1,0 +1,44 @@
+# e2-i2 improve, 15m (H-e2-i2-15m-1). Base = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search n 186, net avg R -0.12909674258941772.
+# Single change: tp.source_tf entry -> 5m. The TP pool [OB, BB, FVG] is read from the 5m chart as of its last bar
+# closed by the 15m arming bar (u2algo/parts/tp.py Targets: chart.close_index). pick first_meeting_rr, min_rr 1.5
+# and pool are unchanged. Aim: nearer 5m OB/BB/FVG magnets give a closer first level meeting 1.5 R, so far-target
+# losers (TP1 > 2.0 R) are re-targeted instead of removed (ledger line 129, tp.max_rr 2.0, removed them).
+name: e2-i2-s2-levels-1
+meta:
+  hypothesis: H-e2-i2-15m-1
+  base: wick_4h
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: 5m            # H-e2-i2-15m-1 (was: entry)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
