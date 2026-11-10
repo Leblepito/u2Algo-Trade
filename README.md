@@ -1,5 +1,42 @@
 # u2Algo Trade
 
+> **TR —** Fable 5.1 orchestrator ve Opus 5.5 uzman agent'lardan oluşan bir ekibin SMC/ICT trade setup'larını
+> (likidite sweep, CHoCH/BOS, OB/FVG, MPA kılçık/pin) YAML tarifleri olarak ürettiği, Binance USD-M verisinde
+> 3m / 5m / 15m giriş zaman dilimlerinde backtest ettiği, kayıp analiziyle geliştirdiği ve deterministik bir gate ile
+> terfi ettirdiği araştırma döngüsü. Kronos (shiyu-coder/Kronos) tahmin modeli bir filtre parçası olarak dahildir.
+> Seçilen setup sadece **paper** olarak (gerçek emir yok) çalıştırılır.
+>
+> **EN —** A research loop in which a team of Claude agents (orchestrator Fable 5.1, specialists Opus 5.5) designs
+> SMC/ICT setups as YAML recipes, backtests them on Binance USD-M klines at 3m / 5m / 15m entry timeframes, learns from
+> the losing trades and promotes winners through a deterministic, bootstrap-based gate; Kronos is available as a
+> forecast filter part. The selected setup runs as a **paper** runner only (no orders).
+>
+> **Not financial advice. Research software.** Every result is net of maker/taker costs and was measured with a
+> search / validation / locked-holdout split; a backtest is not evidence of a live edge.
+
+## Status
+
+- Epoch 1 (10 iterations, ~190 recipe x TF runs): the selected 5m champion was positive on validation but **not
+  positive on the locked holdout** (`research/holdout/e1-selection.md`). Epoch 2 (new algorithm families from a
+  Kronos market read and an orchestrator brainstorm, plus a separate Kronos champion track) is in progress; the loop
+  continues until a setup passes the holdout test (`docs/research/RUNBOOK.md`).
+- Iteration reports: `docs/reports/research/`; ledger: `research/ledger/iterations.jsonl`; champions:
+  `research/champions.json`.
+
+## Agent team and loop
+
+- Agents: `.claude/agents/*.md` (roster `docs/agents.md`): `orchestrator` (Fable 5.1); domain agents `s1-structure`,
+  `s2-levels`, `s3-regime`, `c1-patterns`, `c2-fvg-ob`, `c3-po3`, `e1-sizing`, `e2-trade-mgmt`, `e3-guardian`; and
+  `part-engineer`, `backtest-analyst`, `loss-analyst`, `comparator`, `overfit-auditor` (Opus 5.5). Agent roles follow
+  `docs/reference/efloud_trade_agents_team.md`; setup knowledge comes from `docs/reference/mpa_youtube_analysis.md`
+  and `docs/reference/efloud_reference_videos_analysis.md`.
+- One iteration = `.claude/workflows/research-propose.js` -> `python -m u2algo batch` -> `.claude/workflows/research-judge.js`
+  -> `python -m u2algo finish-iteration` (the gate is code; agents never see the holdout). Exact steps:
+  `docs/research/RUNBOOK.md`.
+- Paper runner: `python -m u2algo.runner --recipe <recipe> --tf <tf>` (Telegram via `TELEGRAM_BOT_TOKEN` /
+  `TELEGRAM_CHAT_ID`, log-only when unset; `docs/runner.md`).
+
+
 Recipe-driven research loop and deterministic backtest engine for SMC/ICT trade setups on
 Binance USD-M perpetuals (entry timeframes 3m / 5m / 15m). Design:
 `docs/superpowers/specs/2026-11-09-u2algo-trade-design.md`; implementation plan:
