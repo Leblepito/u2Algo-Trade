@@ -1,0 +1,53 @@
+# e1-i7 improve, H-e1-i7-15m-1 (S2 target choice: a TP1 magnet too far away), new base = e1-i6-comparator-3
+# (wick_4h + filters.session_utc {8, 17} + filters.min_risk_pct 1.0). Only change: tp.max_rr null -> 2.0 (NEW tp part,
+# part request `tp_max_rr`; until it exists this file does not validate: tp.max_rr is an unknown key). Rule as in
+# e1-i7-s2-levels-1: on the closed arming bar, |picked TP1 - limit| > 2.0 * |limit - stop| -> not armed, RR_GT_MAX.
+# Caveat, stated by the hypothesis itself ("Do NOT stack it on the new base"): in-sample on the 15m champion
+# search_trades (`.venv/Scripts/python -I C:/tmp/s2_i7/subset.py docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`)
+#   session {8,17} + min_risk 1.0: n 25, winners 6, avg_net_r 0.05605201108390705 (5 symbols);
+#   + TP1 <= 2.0R: n 11, winners 2, avg_net_r -0.538752954355548 (4 symbols);
+#   min_risk 1.0 trades with TP1 > 2.0R (all hours): n 38, avg_net_r 0.17312001350901532 - the cap and the
+#   min-risk floor overlap badly. Written because the improve contract asks for one challenger per base and the
+#   hypothesis' change names this base; expect it to fail the gate on n. Session-only + cap ({8,17}, TP1 <= 2.0R):
+#   n 29, avg_net_r 0.41168292193085226 (9 symbols) - a comparator merge, not this file's single field.
+name: e1-i7-s2-levels-2
+meta:
+  hypothesis: H-e1-i7-15m-1
+  base: e1-i6-comparator-3
+  agent: s2-levels
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 2.0            # H-e1-i7-15m-1 (new part tp_max_rr): picked TP1 > 2.0R from the limit -> RR_GT_MAX, no arm
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}   # from base e1-i6-comparator-3
+  min_risk_pct: 1.0                      # from base e1-i6-comparator-3
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

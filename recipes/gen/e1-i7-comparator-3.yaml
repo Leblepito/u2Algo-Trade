@@ -1,0 +1,61 @@
+# e1-i7 comparator merge, 15m (H-e1-i7-merge-15m). Reference = 15m champion wick_4h (2f7ff8bf04e4), search net avg R
+# -0.12909674258941772. Challengers above it (search net avg R): e1-i7-e2-trade-mgmt-2 0.2896074525415882,
+# e1-i7-s3-regime-2 0.23275574497369234, e1-i7-s2-levels-1 0.15262336278461006,
+# e1-i7-e2-trade-mgmt-1 0.12642530697197113, e1-i6-comparator-3 0.05605201108390705,
+# e1-i7-s3-regime-1 0.027629129125338. Below it: e1-i7-s2-levels-2 -0.538752954355548.
+# Base = e1-i7-e2-trade-mgmt-2 (highest; diff: filters.min_risk_pct 1.0, filters.session_utc {8, 17},
+# lifecycle.be_at_r 0.3). Added one at a time in search net avg R order:
+#   e1-i7-s3-regime-2: filters.min_risk_pct, filters.session_utc already taken -> skipped.
+#   e1-i7-s2-levels-1: tp.max_rr null -> 2.0 (no overlap) -> adopted.
+#   e1-i7-e2-trade-mgmt-1: filters.min_risk_pct, filters.session_utc, lifecycle.be_at_r already taken -> skipped.
+#   e1-i6-comparator-3: filters.min_risk_pct, filters.session_utc already taken -> skipped.
+#   e1-i7-s3-regime-1: filters.min_risk_pct, filters.session_utc already taken -> skipped.
+# Result = wick_4h + filters.session_utc {8, 17} + filters.min_risk_pct 1.0 + lifecycle.be_at_r 0.3
+# (e1-i7-e2-trade-mgmt-2) + tp.max_rr 2.0 (e1-i7-s2-levels-1).
+# Caveat (run JSONs of this batch, 15m search split): e1-i7-s2-levels-2 = e1-i6-comparator-3 + tp.max_rr 2.0 gave
+# n 11, net avg R -0.538752954355548 against e1-i6-comparator-3 n 25, 0.05605201108390705; this merge equals
+# e1-i7-s2-levels-2 + lifecycle.be_at_r 0.3, so tp.max_rr on the session/min-risk base is already measured as harmful
+# there. Merge rule applied mechanically; the backtest of the next iteration decides.
+name: e1-i7-comparator-3
+meta:
+  hypothesis: H-e1-i7-merge-15m
+  base: e1-i7-e2-trade-mgmt-2
+  agent: comparator
+  merges: [e1-i7-e2-trade-mgmt-2, e1-i7-s2-levels-1]
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 2.0                            # from e1-i7-s2-levels-1 (H-e1-i7-15m-1)
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}   # from e1-i7-e2-trade-mgmt-2 (via e1-i6-comparator-3)
+  min_risk_pct: 1.0                      # from e1-i7-e2-trade-mgmt-2 (via e1-i6-comparator-3)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3                           # from e1-i7-e2-trade-mgmt-2 (H-e1-i7-3m-2)

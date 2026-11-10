@@ -1,0 +1,57 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i7-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e1-i7-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e1-i7-s3-regime-1.yaml",
+  "recipes/gen/e1-i7-s3-regime-2.yaml",
+  "recipes/gen/e1-i7-s2-levels-1.yaml",
+  "recipes/gen/e1-i7-s2-levels-2.yaml",
+  "recipes/gen/e1-i6-comparator-3.yaml"
+ ],
+ "parts": [
+  "tp_max_rr"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i7-15m-1",
+   "change": "New tp part tp.max_rr (number > tp.min_rr, null = off), value 2.0: a setup whose picked TP1 is more than max_rr x risk from the limit does not arm (new funnel key, e.g. RR_GT_MAX). It is checked on the closed arming bar with the same limit, stop and picked TP1 that tp.min_rr uses. Old base recipes/wick_4h.yaml: only field besides name. New base recipes/gen/e1-i6-comparator-3.yaml: the same single field on top of its session_utc {8,17} + min_risk_pct 1.0.",
+   "loss_share": 0.7424242424242424,
+   "rationale": "The picked TP1 distance is fixed at arming and splits outcomes before the fill. TP1 <= 2.0R: n 64, 30 winners, avg_net +0.1526 (gross avg_r 0.2573). TP1 > 2.0R: n 122, 24 winners, avg_net -0.2769 (gross -0.1506). Buckets: [0,2) +0.1526, [2,3) -0.2598, [3,inf) -0.2924. The 2.0 comes from the reference, not from the bucket: the scalp/intraday 15m/5m OB/FVG R:R is 1:1 to 1:2 (mpa_youtube_analysis.md:107, efloud_reference_videos_analysis.md:485) and TP2 sits at 2R (efloud_trade_agents_team.md:391). It is not a risk proxy: median risk_pct is 0.789 for TP1 <= 2R vs 0.800 for TP1 > 2R. It also contains the next two categories: 36 of the 44 reached_1r_then_lost losers and 31 of the 43 never_worked losers have TP1 > 2R. New evidence on the ledgered e2 fixes: both gained only on the far-TP1 trades. be_at_r 1.0 (e1-i3-e2-trade-mgmt-1): +23.3103 R on the 122 far trades, -0.6788 R on the 64 near ones. tp1_at_r 1.0 (e1-i5-e2-trade-mgmt-1): +18.0325 / -2.3699. Re-scored from the be run, be_at_r 1.25 / 1.5 come out worse (-0.0312 / -0.0563). So no new e2 hypothesis. This is not the ledgered nearest_strict (e1-i2-s2-levels-1, n 95, -0.0911) or the pool expansions (e1-i1-s2-levels-1/2). In-sample preview as a subset filter (the same method reproduces the ledgered lb -0.0966 of c3-po3-1 and -0.1935 of e1-sizing-1): n 64, +0.1526, bootstrap lb -0.0864, the best single 15m subset so far but still <= 0. Kept avg rises on 7 of 10 symbols and is > 0 on 6 (BCH 0.0878, BNB 0.311, DOGE 0.2709, LINK 1.0854, SOL 0.533, XRP 0.9276). It improves both halves of search (-0.3718 -> -0.1833 n 27; +0.1136 -> +0.3977 n 37) and both directions (long +0.1146 n 37, short +0.2047 n 27). Do NOT stack it on the new base e1-i6-comparator-3: min_risk 1.0 + {8,17} keeps n 25 (+0.0561), and adding the cap leaves n 11 (-0.5388); trades with risk >= 1 and TP1 > 2R are +0.1731 (n 38). Merge guidance for the comparator: it complements the ledgered 17-24 cut (e1-i6-s3-regime-1, 97cc0c02167c). Cap + session {0,17} in-sample: n 49, +0.2921, lb +0.0111, net > 0 on 7 symbols. Cap + {8,17}: n 29 (< SEARCH_MIN_N 30), +0.4117, lb +0.0652.",
+   "needs_part": true,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i6-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i7-3m-2",
+   "change": "lifecycle.be_at_r: null -> 0.3. Once a post-fill closed bar trades >= 0.3R in favour before TP1, the stop moves to the entry from the next bar. tp1_at_r 1.0 stays on the old base. Only field besides name on both bases (existing be_at_r part; on the new base recipes/gen/e1-i6-comparator-3.yaml there is no tp1_at_r, so TP1 stays the picked level).",
+   "loss_share": 0.48484848484848486,
+   "rationale": "48 of 99 losers traded >= 0.3R in favour and then hit the full stop: mfe [0.3,0.5) 17, [0.5,0.75) 19, [0.75,1.0) 11, >= 1.0 1; net -52.5540, gross -48.0. They are spread over all 10 symbols (DOGE 11, ETH 6, SOL 6, BCH 5, ADA 4, LINK 4, TRX 4, BTC 3, XRP 3, BNB 2). 0.3 is the losses tool's fixed never_worked boundary, not a fitted value. A BE exit and an SL exit are the same single taker leg (costs.py), so a converted loser's net is net_r - r. Upper bound (all such losers exit at entry, winners unchanged): avg +0.1987, bootstrap lb +0.0475 vs the champion. At be_at_r 0.5 it is 31 losers, +0.1157, lb -0.0435; at 0.75 it is 12 losers, +0.0231, lb -0.1399. So only 0.3 can clear the gate even in the best case. The cost to winners cannot be seen in the trade facts, which do not record the order of excursions (winners: BE 71, TP2 29, MAX_HOLD 6). The 0.0475 lb headroom is what remains for scratched winners. Lineage evidence: be_at_r 1.0 on e1-i2-comparator-1 3m (ledger line 61 vs 64), over 336 shared trades, moved 80 losers to BE (77 SL, 3 MAX_HOLD) and 20 winners to BE (11 MAX_HOLD, 5 TP2, 2 TP1, 2 BE). Shared net went -51.5385 -> -30.7697 and search -0.1534 -> -0.0916; the auditor blocked it on generalisation and LINK concentration. This is new against the ledger: be_at_r was only tested at 1.0, and on the champion tp1_at_r 1.0 already does the 1R break-even. Median bars held: winners 107.5, losers 25. e2-trade-mgmt was not active in e1-i6.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i6-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i7-5m-2",
+   "change": "filters.session_utc null -> {start_h: 0, end_h: 17} on the 5m champion recipes/gen/e1-i2-e1-sizing-2.yaml: a resting limit reached on an entry bar opening 17:00-23:59 UTC is cancelled (OFF_SESSION). Uses the existing part from 0e0e4bd. Only field besides name. On the new base recipes/gen/e1-i6-comparator-3.yaml the same key goes {start_h: 8, end_h: 17} -> {start_h: 0, end_h: 17} (wick_4h + min_risk_pct 1.0 + {0,17}, not in the ledger).",
+   "loss_share": 0.31896551724137934,
+   "rationale": "Targets L4. Losses by_hour_utc '16-24': n 99, 74 losers (0.31896551724137934), avg_net_r -0.24847607416468406, against '00-08' +0.0967240198079093 and '08-16' +0.07258790619253083. The cut covers hours 17-24 (cats.py): n 87, 64 losers, net_total -17.906770250241937. The kept 0-17 set is n 231 at avg_net 0.05029437976467669 (clears -0.0198 + 0.05). Its in-sample bootstrap lb is -0.22308537359549402; slot effects are ignored. The gain is spread across symbols: 17-24 net_total is negative on 7 of 10 (ADA -4.6224, BCH -2.7354, BNB -3.4861, BTC -3.2149, DOGE -5.0028, TRX -2.0887, XRP -2.2561), and per-symbol avg_net rises on 7 of 10 (ETH, SOL and XRP fall). never_worked rate is 0.3218 in 17-24 vs 0.2727 in 0-17. Ledger: {0,17} has never run on 39b39faeef6a. On the merge lineage 9d695ebed141, e1-i6-s3-regime-2 moved 5m from -0.0677 to -0.0208 (validation +0.0782) and was promoted at 3m. The new evidence here is the champion's own bucket, which the e1-i6 report (item 7) flagged as still untested. The window is the calendar London-close edge used in e1-i6, not refit. London-only {8,17} keeps n 131 at +0.0149 because 00-08 is positive here, so it is not proposed.",
+   "needs_part": false,
+   "domain_agent": "s3-regime",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i6-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

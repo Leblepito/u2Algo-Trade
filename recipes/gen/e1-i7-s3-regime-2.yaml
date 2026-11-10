@@ -1,0 +1,54 @@
+# s3-regime challenger (H-e1-i7-5m-2), new base e1-i6-comparator-3 (wick_4h + session_utc {8, 17} + min_risk_pct
+# 1.0; no run yet): widen the fill session from London-only to Asia + London - fills on entry bars opening
+# 00:00-16:59 UTC, none from the London close 17:00 UTC to the Asia open 00:00 UTC. Existing filter part
+# filters.session_utc {start_h, end_h} (0e0e4bd; funnel key OFF_SESSION).
+# Search evidence at 5m (search_trades by hour_utc, C:/tmp/s3i7/buckets.py):
+#   research/runs/e1-i6-e1-sizing-1__3935bc9bbc89__5m.json (wick_4h + min_risk_pct 1.0): 00-08 n 1 net_total_r
+#     1.8418105329282977; 08-17 n 5 net_total_r 9.629823055538417; 17-24 n 2 net_total_r 1.152144836117685.
+#   research/runs/wick_4h__2f7ff8bf04e4__5m.json (no min_risk_pct): 00-08 n 34 avg_net_r -0.503346346678806; 08-17 n 54
+#     avg_net_r -0.31939796689155003; 17-24 n 25 avg_net_r -0.40917395859719763.
+# Very thin n at 5m (the base's min_risk_pct 1.0 leaves n 8 search trades on wick_4h); this file tests the same session
+# window {0, 17} as the old-base challenger on the latest merged recipe. Slot effects ignored.
+# The boundary is the calendar session edge (London close / Asia open), not a search-split regime boundary.
+# Change (one field): filters.session_utc {start_h: 8, end_h: 17} -> {start_h: 0, end_h: 17}. Everything else =
+# e1-i6-comparator-3.
+name: e1-i7-s3-regime-2
+meta:
+  hypothesis: H-e1-i7-5m-2
+  base: e1-i6-comparator-3
+  agent: s3-regime
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}   # H-e1-i7-5m-2: was {8, 17}; fills only on entry bars opening 00:00-16:59 UTC
+  min_risk_pct: 1.0
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

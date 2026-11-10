@@ -1,0 +1,54 @@
+# s3-regime challenger (H-e1-i7-5m-2), old base e1-i2-e1-sizing-2 (5m champion, hash 39b39faeef6a): session regime
+# skip - no fills from the London close 17:00 UTC to the Asia open 00:00 UTC. Existing filter part
+# filters.session_utc {start_h, end_h} (0e0e4bd; funnel key OFF_SESSION): a resting limit reached on an entry bar whose
+# open hour (UTC) lies outside [start_h, end_h) is cancelled instead of filled; arming / expiry / MISSED / BIAS_FLIP
+# unchanged.
+# Search evidence (research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json):
+#   `u2algo losses` by_hour_utc: 00-08 n 100 avg_net_r 0.0967240198079093; 08-16 n 119 avg_net_r 0.07258790619253083;
+#   16-24 n 99, 74 losers (loss_share 0.31896551724137934), avg_net_r -0.24847607416468406.
+#   search_trades by hour_utc (C:/tmp/s3i7/hours.py): 17-24 n 87, 23 winners / 64 losers, net_total_r
+#   -17.906770250241937, avg_net_r -0.20582494540507973; 00-17 n 231, net_total_r 11.618001725640315, avg_net_r
+#   0.05029437976467669. 17-24 net_total_r < 0 on 7 of 10 symbols (ADA, BCH, BNB, BTC, DOGE, TRX, XRP); per-symbol
+#   avg_net_r of the kept 00-17 set rises on 7 of 10 (falls on ETH, SOL, XRP).
+# The boundary is the calendar session edge (London close / Asia open) used in e1-i6, not a search-split regime
+# boundary. Slot effects (a cancelled fill frees the one-position slot) ignored.
+# Change (one field): filters.session_utc null -> {start_h: 0, end_h: 17}. Everything else = e1-i2-e1-sizing-2.
+name: e1-i7-s3-regime-1
+meta:
+  hypothesis: H-e1-i7-5m-2
+  base: e1-i2-e1-sizing-2
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}   # H-e1-i7-5m-2: fills only on entry bars opening 00:00-16:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

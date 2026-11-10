@@ -1,0 +1,49 @@
+# e2-trade-mgmt challenger (H-e1-i7-3m-2), new base = latest merged recipe e1-i6-comparator-3 (wick_4h +
+# filters.session_utc {8, 17} + filters.min_risk_pct 1.0; no run of its own yet): early break-even. Once a post-fill
+# closed bar trades >= 0.3 R in favour (original risk) before TP1, the stop moves to the entry from the next bar's stop
+# check on (u2algo.engine.positions.step; tightening only, the fill bar never arms; a stop while armed exits as BE, one
+# taker leg like SL). This base has no tp1_at_r, so TP1 stays the picked level (first_meeting_rr, min_rr 1.5).
+# Evidence = the 3m champion's search losers (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json): 48 of 99 losers
+# had mfe_r >= 0.3 before the full stop (never_worked 51). 0.3 = the losses tool's never_worked boundary, not fitted.
+# Change (one field): lifecycle.be_at_r null -> 0.3. Everything else = e1-i6-comparator-3.
+name: e1-i7-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e1-i7-3m-2
+  base: e1-i6-comparator-3
+  agent: e2-trade-mgmt
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}
+  min_risk_pct: 1.0
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3   # H-e1-i7-3m-2: stop to entry after a post-fill bar trades >= 0.3R in favour (before TP1)
