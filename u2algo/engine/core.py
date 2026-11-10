@@ -2,8 +2,12 @@
 evaluators, with the parts of ``u2algo.parts``).
 
 Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → MISSED (TP1 reached first) → BIAS_FLIP;
-(2) register the setups known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through
-the structure stage and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
+in the fill branch a set ``filters.session_utc`` cancels a limit reached on bar i when bar i's open hour (UTC,
+(t // 1 h) % 24, as ``Trade.hour_utc``) lies outside [start_h, end_h): funnel OFF_SESSION, not fired (no FILLED count
+or event, and not SKIPPED while a position is open); an untouched limit rests on, so expiry / MISSED / BIAS_FLIP are
+unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); (2) register the setups
+known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through the structure stage
+and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
 (the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
 ``positions.step``: not a veto, so no funnel key and no event kind of its own; its exits are ``CLOSED``, why ``BE``).
 ``lifecycle.tp1_at_r`` acts on the fill only (``u2algo.parts.tp.fill_targets``): the position's TP1 is the limit ±
@@ -44,11 +48,11 @@ from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excurs
 from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
-from u2algo.parts.filters import bias_1d, min_risk
+from u2algo.parts.filters import bias_1d, min_risk, off_session
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets, fill_targets
 from u2algo.parts.trigger import Setup
-from u2algo.recipe import Recipe
+from u2algo.recipe import Recipe, SessionUtc
 from u2algo.timeframes import TF_MS
 
 ENTRY_TFS = ("3m", "5m", "15m")
@@ -101,6 +105,8 @@ def required_intervals(recipe: Recipe, entry_tf: str) -> list[str]:
 class _Run:
     """State of one (recipe, symbol) replay."""
 
+    session: Optional[SessionUtc] = None        # filters.session_utc (None = off); set per run in __init__
+
     def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
                  forecaster: Optional[Forecaster] = None):
         self.r, self.rule = recipe, cfg.fill_rule
@@ -108,6 +114,7 @@ class _Run:
         t = self.ch.t
         b = recipe.filters.bias_1d
         self.bias: Optional[np.ndarray] = bias_1d(data["1d"], b.len, t) if b else None
+        self.session = recipe.filters.session_utc
         k = recipe.filters.kronos
         self.kronos = None if k is None else KronosFilter(
             k, data[k.tf], symbol, default_forecaster() if forecaster is None else forecaster)
@@ -129,8 +136,12 @@ class _Run:
                 continue
             if reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
                 cd.active = False
-                fired.append(cd)
-                f["FILLED"] += 1
+                off = off_session(self.session, int(self.ch.t[i]))
+                if off:
+                    f[off] += 1
+                else:
+                    fired.append(cd)
+                    f["FILLED"] += 1
             elif cd.waited > self.expiry:
                 cd.active = False
                 f["EXPIRED"] += 1

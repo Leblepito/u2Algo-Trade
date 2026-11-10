@@ -14,7 +14,10 @@ which may be absent from the lifecycle block (= null = off), and for the scalar 
 its high - low, ``u2algo.parts.entry``), which may be absent from the entry block (= null = off), and for the scalar
 ``lifecycle.tp1_at_r`` (a number in (0, tp.min_rr): on the fill the position's TP1 leg rests at the limit +/- that
 many R of the original risk and the picked TP1 becomes its TP2, the picked TP2 is dropped; arming keeps the picked
-pair, ``u2algo.parts.tp.fill_targets``), which may be absent from the lifecycle block (= null = off).
+pair, ``u2algo.parts.tp.fill_targets``), which may be absent from the lifecycle block (= null = off). The same holds
+for the block ``filters.session_utc`` ``{start_h, end_h}`` (integers, 0 <= start_h < end_h <= 24, no wrap past
+midnight; both keys required, no other key): a resting limit reached on an entry bar whose open hour (UTC) lies outside
+[start_h, end_h) is cancelled instead of filled (``u2algo.parts.filters.off_session``).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -99,10 +102,17 @@ class Kronos:
 
 
 @dataclass(frozen=True)
+class SessionUtc:
+    start_h: int
+    end_h: int
+
+
+@dataclass(frozen=True)
 class Filters:
     bias_1d: Optional[Bias1d] = None
     kronos: Optional[Kronos] = None
     min_risk_pct: Optional[float] = None
+    session_utc: Optional[SessionUtc] = None
 
 
 @dataclass(frozen=True)
@@ -181,6 +191,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Bias1d: {"len": _int},
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
+    SessionUtc: {"start_h": _int, "end_h": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float)},
 }
@@ -223,7 +234,7 @@ def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
     return cls(**out) if ok else None
 
 
-_FILTERS = {"bias_1d": Bias1d, "kronos": Kronos}
+_FILTERS = {"bias_1d": Bias1d, "kronos": Kronos, "session_utc": SessionUtc}
 
 
 def _filters(raw: Any, errors: list) -> Optional[Filters]:
@@ -267,6 +278,15 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.seed", k.seed if k else None)):
         if v is not None and v < 0:
             e.append(f"{path}: must be >= 0, got {v!r}")
+    s = r.filters.session_utc
+    if s is not None:
+        if s.start_h < 0:
+            e.append(f"filters.session_utc.start_h: must be >= 0, got {s.start_h!r}")
+        if s.end_h > 24:
+            e.append(f"filters.session_utc.end_h: must be <= 24, got {s.end_h!r}")
+        if s.start_h >= s.end_h:
+            e.append(f"filters.session_utc: start_h must be < end_h (no wrap past midnight), got start_h "
+                     f"{s.start_h!r}, end_h {s.end_h!r}")
     if not 0 < r.lifecycle.tp1_close_pct <= 100:
         e.append(f"lifecycle.tp1_close_pct: must be in (0, 100], got {r.lifecycle.tp1_close_pct!r}")
     uses = _TRIGGER_USES[r.trigger.kind]
@@ -331,11 +351,12 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` is left out, as before it existed)."""
+    ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` is left out, as
+    before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
-    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("lifecycle", "be_at_r"),
-                   ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min")):
+    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
+                   ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min")):
         if d[sec][k] is None:
             del d[sec][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
@@ -343,7 +364,8 @@ def recipe_hash(r: Recipe) -> str:
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
     """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
-    present on one side only (``filters.bias_1d``, ``filters.kronos``) is one entry with its plain dict / None."""
+    present on one side only (``filters.bias_1d``, ``filters.kronos``, ``filters.session_utc``) is one entry with its
+    plain dict / None."""
     out: list = []
 
     def walk(x: Any, y: Any, path: str) -> None:
