@@ -1,0 +1,42 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i4-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e1-i4-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e1-i4-c2-fvg-ob-1.yaml",
+  "recipes/gen/e1-i4-c2-fvg-ob-2.yaml",
+  "recipes/gen/e1-i3-comparator-3.yaml"
+ ],
+ "parts": [
+  "fvg_body_min"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i4-5m-1",
+   "change": "New entry-zone quality part (one key, e.g. entry.fvg_body_min: null -> 0.6). The pre_choch_fvg zone qualifies only if the FVG's middle (displacement) entry-TF candle, already closed, has |close - open| >= 0.6 x (high - low). Otherwise the setup is skipped as NO_FVG. Everything else stays the same as the base. This is the iteration's single new part (rule 5); the same lever on 3m / 15m (H-e1-i4-3m-3, H-e1-i4-15m-4, OB-candle variant) is folded here as duplicates.",
+   "loss_share": 0.3922,
+   "rationale": "never_worked is the largest mapped category: 91 of 232 losers (0.3922), on all 10 symbols (DOGE 13, BTC/ETH/SOL/LINK 10, BCH/XRP 9, BNB 8, ADA 7, TRX 5). These trades fail immediately: bars_held p10/p25/p50/p75 = 1/4/12/27, mfe_r median 0.087. Price goes from the FVG's near edge straight through the swept extreme, so the reclaim leg that left the FVG had no follow-through. The pre-trade facts in search_trades do not separate these losers from the rest. Their share is flat across TP1 R:R buckets (19/53, 31/67, 17/49, 24/63), risk_pct median 1.094 vs winners 1.035, direction 49 long / 42 short. The two ledgered levers barely moved the share: bias_1d (e1-i3-s1-structure-1 5m: 0.3922 -> 0.3902) and wick_mult 2.0 (e1-i2-comparator-1 5m: 0.3757; e1-i3 report). That leaves the strength of the zone's own displacement candle, which the c2 file lists under 'Needs a part request' (strong close: body > 60 % of range). Expected: NO_FVG rises in the funnel and the never_worked share falls below 0.3922.",
+   "needs_part": true,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i3-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i4-15m-3",
+   "change": "`tp.min_rr: 1.5 -> 1.0` on wick_4h (first_meeting_rr: TP1 = nearest pool level with reward >= 1.0 x risk). On the new base e1-i3-comparator-3 the same lever is `tp.min_rr: 1.8 -> 1.0` under nearest_strict. No other field changes; no new part.",
+   "loss_share": 0.3333,
+   "rationale": "reached_1r_then_lost: 44 losers (0.3333). Their median mfe_r is 1.4553 (24 of 44 between 1.0R and 1.5R) but their median TP1 R:R is 2.6074. Only 1 of 44 reached its own TP1 R:R, and 43 of 44 ended at the stop. These trades moved in favour, but TP1 sat beyond the move. The lever was isolated once on a wick_4h variant. At 15m, e1-i1-e1-sizing-1 (buffer_pct 1.0, min_rr 1.5) vs e1-i1-e1-sizing-2 (same, min_rr 1.0): reached_1r_then_lost 27 (0.2177) -> 18 (0.1607), TP1 exits 3 -> 8, TP2 40 -> 51, winners 70 -> 79, RR_LT_MIN 556 -> 452, search avg net -0.0403 -> -0.0120. Ledger: min_rr 1.0 has only been tested together with buffer_pct 1.0 (a002af099332, 15m, failed on bootstrap -0.1464), never alone on the 0.5 x ATR stop. be_at_r 1.0 (65fe21c4b30d) is not repeated: it turned 54 trades into BE losers. These losers sit on all 10 symbols (ADA has the most, 9). Risk: with the tighter 0.5 x ATR stop, setups now let in from RR_LT_MIN (392 rejected today) may be cost-heavy.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i3-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

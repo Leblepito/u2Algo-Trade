@@ -1,0 +1,49 @@
+# e1-i4 e2-trade-mgmt challenger, 15m, base = old (15m champion wick_4h). Hypothesis H-e1-i4-15m-3:
+# TP1 closer to the move -> `tp.min_rr: 1.5 -> 1.0` (first_meeting_rr: TP1 = first pool level with reward >= 1.0 x risk).
+# Only change vs wick_4h: tp.min_rr 1.5 -> 1.0. Stop (min_ext_zone + 0.5 x ATR) unchanged; no new part.
+# Evidence (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`):
+#   reached_1r_then_lost 44 losers, loss_share 0.3333333333333333; funnel RR_LT_MIN 392.
+#   search_trades (losers r <= 0.05 with mfe_r >= 1.0): n 44, median mfe_r 1.4553026381577134, 24 with mfe_r < 1.5,
+#   median TP1 R:R |tp1-entry|/|entry-sl| 2.6073736870897486, 1 reached its own TP1 R:R; why SL 43, MAX_HOLD 1;
+#   10 symbols (ADAUSDT 9, DOGEUSDT 6, SOLUSDT 6, BTCUSDT 5, LINKUSDT 4, TRXUSDT 4, XRPUSDT 4, BNBUSDT 3, ETHUSDT 2,
+#   BCHUSDT 1). Winners: 54, median TP1 R:R 1.9368713729000295.
+# Risk: setups admitted from RR_LT_MIN carry the tighter 0.5 x ATR stop; risk_pct < 0.5 buckets already lose on cost
+#   (by_risk_pct "<0.25" avg_cost_r 0.4116951607032127, "0.25-0.5" avg_cost_r 0.2082805290310973).
+name: e1-i4-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e1-i4-15m-3
+  base: wick_4h
+  agent: e2-trade-mgmt
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.0                # H-e1-i4-15m-3: was 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

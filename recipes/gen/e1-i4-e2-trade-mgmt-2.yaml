@@ -1,0 +1,50 @@
+# e1-i4 e2-trade-mgmt challenger, 15m, base = new (latest merge e1-i3-comparator-3). Hypothesis H-e1-i4-15m-3:
+# TP1 closer to the move -> `tp.min_rr: 1.8 -> 1.0` under nearest_strict (TP1 = nearest pool level with reward > 1.0 x
+# risk). Only change vs e1-i3-comparator-3: tp.min_rr 1.8 -> 1.0. Stop (ext + 0.20 %), min_risk_pct 0.5 and
+# be_at_r 1.0 unchanged; no new part.
+# Evidence: e1-i3-comparator-3 has no run JSON yet; its base e1-i3-s1-structure-1 (same fields minus be_at_r) at 15m
+#   (`python -m u2algo losses research/runs/e1-i3-s1-structure-1__504890bcbd21__15m.json`): n 44, avg_net_r
+#   0.06952621640284455, reached_1r_then_lost 5 losers (loss_share 0.16666666666666666), funnel RR_LT_MIN 86,
+#   NO_TARGET 10; those 5 losers: median mfe_r 1.8315476264892945, median TP1 R:R 4.644504732018948.
+# Risk: be_at_r 1.0 already moves the stop to entry at 1R; with TP1 allowed from 1.0R the two levers overlap, so the
+#   gain over the base may come mostly from RR_LT_MIN admissions (86 on the structure-1 run).
+name: e1-i4-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e1-i4-15m-3
+  base: e1-i3-comparator-3
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.0                # H-e1-i4-15m-3: was 1.8
+filters:
+  bias_1d: {len: 25}
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 1.0

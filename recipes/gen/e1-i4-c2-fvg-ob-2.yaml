@@ -1,0 +1,49 @@
+# c2-fvg-ob challenger (H-e1-i4-5m-1), new base e1-i3-comparator-3 (7fcda03c9d18): entry-zone quality.
+# New entry part fvg_body_min (part request this iteration; absent / null = off): the pre_choch_fvg zone picked at
+# arming (latest unmitigated same-direction entry-TF FVG between the setup anchor and the CHoCH break, unchanged) is
+# used only if its middle (displacement) candle, closed before the FVG is known, has |close - open| >= 0.6 x (high - low);
+# otherwise the setup is skipped at the zone lookup (funnel key FVG_BODY_LT_MIN, next to NO_FVG).
+# Evidence: as recipes/gen/e1-i4-c2-fvg-ob-1.yaml (5m champion never_worked 91 of 232 losers, loss_share
+# 0.3922413793103448, on all 10 symbols).
+# Change (one field): entry.fvg_body_min null -> 0.6. Everything else = e1-i3-comparator-3.
+name: e1-i4-c2-fvg-ob-2
+meta:
+  hypothesis: H-e1-i4-5m-1
+  base: e1-i3-comparator-3
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6          # NEW (part request fvg_body_min): FVG middle candle |close - open| >= 0.6 x (high - low)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  bias_1d: {len: 25}
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 1.0
