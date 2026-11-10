@@ -1,0 +1,48 @@
+# e2-trade-mgmt challenger (H-e1-i9-15m-1), base = old (15m champion recipes/wick_4h.yaml): early break-even.
+# Once a post-fill closed bar trades >= 0.3 R in favour (original risk) before TP1, the stop moves to the entry from the
+# next bar's stop check on (u2algo.engine.positions.step; tightening only, the fill bar never arms; a stop while armed
+# exits as BE, one taker leg like SL). TP1 / TP2 / tp1_close_pct / move_sl_to_be unchanged.
+# Evidence (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`): search n 186,
+#   54 winners / 132 losers; by_why SL n 131 (all losers, net_total_r -149.51690711753074), BE n 7, MAX_HOLD n 7
+#   (1 loser); never_worked (mfe_r < 0.3) 43 losers -> 89 losers worked >= 0.3R; reached_1r_then_lost 44 losers.
+# 0.3 = the losses tool's never_worked boundary, not fitted. Ledger: be_at_r 0.3 never ran on wick_4h itself.
+# Change (one field): lifecycle.be_at_r null -> 0.3. Everything else = wick_4h.
+name: e1-i9-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e1-i9-15m-1
+  base: wick_4h
+  agent: e2-trade-mgmt
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3               # H-e1-i9-15m-1: stop to entry from the bar after a closed post-fill bar trades >= 0.3R

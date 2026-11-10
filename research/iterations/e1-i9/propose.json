@@ -1,0 +1,56 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i9-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e1-i9-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e1-i9-c1-patterns-1.yaml",
+  "recipes/gen/e1-i9-c1-patterns-2.yaml",
+  "recipes/gen/e1-i9-e1-sizing-1.yaml",
+  "recipes/gen/e1-i9-e1-sizing-2.yaml",
+  "recipes/gen/e1-i8-comparator-1.yaml",
+  "recipes/gen/e1-i8-comparator-2.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e1-i9-15m-1",
+   "change": "lifecycle.be_at_r: null -> 0.3 on recipes/wick_4h.yaml (stop moves to the entry from the bar after a closed post-fill bar trades >= 0.3R in favour, before TP1); nothing else changes",
+   "loss_share": 0.6742424242424242,
+   "rationale": "Targets L1: 89 of 132 losers worked >= 0.3R before stopping (88 SL + 1 MAX_HOLD, net_total -100.5365). This keeps the full trade set, and the champion's bootstrap against itself is lb -0.2812, so only a large effect on the whole set can clear the gate. In-sample upper bound with winners unchanged: avg +0.344, lb +0.2081. Applying the 11 winners that be_at_r 1.0 actually scratched on this base gives 88 converted / 11 scratched, avg +0.239, net +44.4552, lb +0.1091. No other 15m lever has a positive bound. The ledger has be_at_r 0.3 only on other bases: e1-i7-e2-trade-mgmt-1 422126d4fe6c (base e1-i6-s3-regime-2, pin lineage; at 3m winners 106 -> 54, net -7.2719 -> -22.9821) and e1-i7-e2-trade-mgmt-2 a8a3e5756aa6 (base e1-i6-comparator-3 = wick_4h + min_risk 1.0 + session {8,17}). It has never run on wick_4h itself. New evidence from this base: (a) be_at_r 1.0 (e1-i3-e2-trade-mgmt-1 65fe21c4b30d) ran on the identical 186 trades (shared 186/0/0) and converted 43 of 44 reached-1R losers (-48.5785 -> -6.4143) while scratching 11 of 54 winners (+18.4102 -> -1.1227), so on this base excursion order rarely prevents arming. (b) On the 25-trade wick_4h-derived 15m set, 0.3 turned +1.4013 into +7.2402 (14 SL -> BE, 2 of 6 winners scratched). Falsifiable: search n stays 186, BE exits rise from 7, net avg R > -0.0074 (the be_at_r 1.0 result). Risks: every scratched winner beyond the 11 lowers the bound, and be_at_r 1.0 validation was -0.2377 vs the champion's -0.2029.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i8-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i9-3m-1",
+   "change": "trigger.sweep_tf: 15m -> 1h. The pin's same-direction sweep must take an unswept 1h swing (swing_len 5). On 1h that sweep is the pin bar itself. The displacement FVG must then print on 1h within disp_bars candles. No other field changes.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "51 of 99 losers never worked (losses.never_worked 0.5152), and they are negative on all 10 symbols. 26 have mfe_r < 0.1 and 28 stop within 10 bars of the fill (12 within 2): the reclaim fails at once. The failure sits in the setup, not in the entry TF or the pin shape. The same recipe at 5m has never_worked 33 of 62 (0.532258064516129). The ledgered wick_mult 2.0 on this base (e1-i8-c1-patterns-1) only moved it to 37 of 77 (0.4805). Today the liquidity event is any 15m 5-bar fractal swept inside the 1h pin (funnel PINS 132910, NO_SWEEP 120309, SEEN 12601). The reference pin is 'PIN BAR / HAMMER AT LEVEL - Long wick (>2x body) rejecting level' (efloud_trade_agents_team.md:203-204; efloud_reference_videos_analysis.md:140 'Liquidity sweeps, deviation zones'). A 1h-swing sweep with a 1h displacement replaces the setup universe on every symbol rather than cutting a subset, which is the large, symbol-wide kind of change the e1-i8 note asks for. Nothing computed inside this run comes close to the gate. Adding +0.20 R to every champion trade still gives a bootstrap lb of -0.0008 (+0.25 gives +0.0492). The best in-run cut previewed (13-16 UTC) reaches lb -0.1609. Management counterfactuals sit at -0.19 to -0.23. New in the ledger: sweep_tf is 15m on every pin recipe run so far. No trade fact can preview it, because sweep geometry is not in search_trades. Risk: search n may fall below 30. Falsifiable: never_worked share below 0.5152 and search net avg R >= -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i8-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i9-15m-2",
+   "change": "sl.buffer_atr: 0.5 -> null and sl.buffer_pct: null -> 1.5 on recipes/wick_4h.yaml (one stop-buffer change: 1.5 % of the min_ext_zone anchor instead of 0.5 x entry-TF ATR14)",
+   "loss_share": 0.49242424242424243,
+   "rationale": "Targets L3: the 0.5-1 risk bucket holds 65 losers and is gross-negative (avg_r -0.1301, avg_net -0.2422), so stops are too tight rather than too costly. All trades with risk_pct < 1 are n 125 / avg_net -0.2575 (avg cost 0.1495) against n 61 / +0.1340 for risk_pct >= 1 (avg cost 0.056). The long-side gap (L2) also sits there: longs with risk < 1 are n 85 / -0.3558, longs with risk >= 1 are n 35 / +0.0763. The floor that drops these trades is ledgered (min_risk_pct 1.0, 3935bc9bbc89: n 61, lb -0.1935, n too small). The symbol-wide alternative keeps them with a wider stop. Ledger line e1-i1-e1-sizing-1 418cd18c0cb2 (buffer_pct 1.0 on wick_4h, 15m): search n 194 / -0.0403 and validation n 68 / -0.1082 both cleared the champion; the only gate reason was the bootstrap at -0.1697. New evidence from a trade-level diff of that run: on the 145 shared trades net went -11.3704 -> +5.4638, 18 champion losers became winners (7 never_worked, 6 mid, 5 reached-1R) vs 6 winners turned losers, median shared risk went 0.8269 % -> 1.5898 %, avg cost 0.1105 -> 0.0473. The loss came from the swapped sets (41 out at -0.3083, 49 in at -0.2711). Inside that run the long/short gap closed (long n 126 / -0.0375, short n 68 / -0.0456), the >=2 bucket (n 30 / -0.0115) beat 1-2 (n 164 / -0.0456), and reached_1r_then_lost fell to 0.2177. buffer_atr 1.0 (d0d81dde2b26) barely moved the shared trades (-0.1447 -> -0.1456), so the effect needs a %-scale buffer. The 1.5 value is unledgered; it is a merge ingredient that also halves the taker cost of the BE exits H-e1-i9-15m-1 creates. Falsifiable: no trades below 1 % risk, avg_cost_r < 0.0491 (the 1.0 run), search net avg R > -0.0403.",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i8-comparator-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

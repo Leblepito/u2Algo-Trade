@@ -1,0 +1,25 @@
+e1-i9-e2-trade-mgmt-1 5c451a812a68 3m: search n 76 win 8% net avg R -0.4294 | validation n 15 net avg R +0.3893 | 192 s -> research/runs/e1-i9-e2-trade-mgmt-1__5c451a812a68__3m.json
+e1-i9-e2-trade-mgmt-1 5c451a812a68 5m: search n 113 win 12% net avg R -0.3144 | validation n 27 net avg R -0.0903 | 90 s -> research/runs/e1-i9-e2-trade-mgmt-1__5c451a812a68__5m.json
+e1-i9-e2-trade-mgmt-1 5c451a812a68 15m: search n 186 win 13% net avg R -0.0055 | validation n 62 net avg R -0.1950 | 40 s -> research/runs/e1-i9-e2-trade-mgmt-1__5c451a812a68__15m.json
+e1-i9-e2-trade-mgmt-2 d2a2c4125e58 3m: search n 69 win 10% net avg R -0.0955 | validation n 29 net avg R +0.1553 | 195 s -> research/runs/e1-i9-e2-trade-mgmt-2__d2a2c4125e58__3m.json
+e1-i9-e2-trade-mgmt-2 d2a2c4125e58 5m: search n 58 win 7% net avg R -0.0275 | validation n 23 net avg R +0.3798 | 105 s -> research/runs/e1-i9-e2-trade-mgmt-2__d2a2c4125e58__5m.json
+e1-i9-e2-trade-mgmt-2 d2a2c4125e58 15m: search n 20 win 15% net avg R -0.0314 | validation n 3 net avg R -0.1069 | 36 s -> research/runs/e1-i9-e2-trade-mgmt-2__d2a2c4125e58__15m.json
+e1-i9-c1-patterns-1 fb3e2aebe9d5 3m: search n 54 win 57% net avg R +0.0240 | validation n 20 net avg R -0.6751 | 174 s -> research/runs/e1-i9-c1-patterns-1__fb3e2aebe9d5__3m.json
+e1-i9-c1-patterns-1 fb3e2aebe9d5 5m: search n 42 win 48% net avg R -0.1049 | validation n 15 net avg R -0.7496 | 86 s -> research/runs/e1-i9-c1-patterns-1__fb3e2aebe9d5__5m.json
+e1-i9-c1-patterns-1 fb3e2aebe9d5 15m: search n 17 win 59% net avg R +0.0424 | validation n 9 net avg R -0.8908 | 23 s -> research/runs/e1-i9-c1-patterns-1__fb3e2aebe9d5__15m.json
+e1-i9-c1-patterns-2 4b7fdccf8fb1 3m: search n 11 win 9% net avg R -0.4289 | validation n 8 net avg R -0.5529 | 190 s -> research/runs/e1-i9-c1-patterns-2__4b7fdccf8fb1__3m.json
+e1-i9-c1-patterns-2 4b7fdccf8fb1 5m: search n 8 win 0% net avg R -1.0664 | validation n 7 net avg R -0.8148 | 88 s -> research/runs/e1-i9-c1-patterns-2__4b7fdccf8fb1__5m.json
+e1-i9-c1-patterns-2 4b7fdccf8fb1 15m: search n 5 win 40% net avg R -0.2132 | validation n 4 net avg R -0.0034 | 31 s -> research/runs/e1-i9-c1-patterns-2__4b7fdccf8fb1__15m.json
+e1-i9-e1-sizing-1 fd6dff4e6a62 3m: search n 70 win 37% net avg R -0.0799 | validation n 11 net avg R -0.6295 | 181 s -> research/runs/e1-i9-e1-sizing-1__fd6dff4e6a62__3m.json
+e1-i9-e1-sizing-1 fd6dff4e6a62 5m: search n 65 win 35% net avg R -0.1303 | validation n 18 net avg R -0.1787 | 90 s -> research/runs/e1-i9-e1-sizing-1__fd6dff4e6a62__5m.json
+e1-i9-e1-sizing-1 fd6dff4e6a62 15m: search n 183 win 44% net avg R +0.0795 | validation n 64 net avg R -0.1176 | 31 s -> research/runs/e1-i9-e1-sizing-1__fd6dff4e6a62__15m.json
+e1-i9-e1-sizing-2 de2ce5c14c5b 3m: search n 32 win 31% net avg R -0.2196 | validation n 16 net avg R +0.0869 | 191 s -> research/runs/e1-i9-e1-sizing-2__de2ce5c14c5b__3m.json
+e1-i9-e1-sizing-2 de2ce5c14c5b 5m: search n 32 win 50% net avg R +0.3398 | validation n 9 net avg R -0.2495 | 84 s -> research/runs/e1-i9-e1-sizing-2__de2ce5c14c5b__5m.json
+e1-i9-e1-sizing-2 de2ce5c14c5b 15m: search n 9 win 22% net avg R -0.6598 | validation n 1 net avg R -0.6138 | 40 s -> research/runs/e1-i9-e1-sizing-2__de2ce5c14c5b__15m.json
+e1-i8-comparator-1 ad607d3c6b61 3m: search n 54 win 30% net avg R +0.0654 | validation n 20 net avg R +0.3959 | 193 s -> research/runs/e1-i8-comparator-1__ad607d3c6b61__3m.json
+e1-i8-comparator-1 ad607d3c6b61 5m: search n 38 win 39% net avg R +0.5239 | validation n 16 net avg R -0.1484 | 87 s -> research/runs/e1-i8-comparator-1__ad607d3c6b61__5m.json
+e1-i8-comparator-1 ad607d3c6b61 15m: search n 17 win 29% net avg R -0.2051 | validation n 1 net avg R -1.1432 | 37 s -> research/runs/e1-i8-comparator-1__ad607d3c6b61__15m.json
+e1-i8-comparator-2 97890a3c8c56 3m: search n 69 win 29% net avg R +0.0745 | validation n 29 net avg R +0.0715 | 198 s -> research/runs/e1-i8-comparator-2__97890a3c8c56__3m.json
+e1-i8-comparator-2 97890a3c8c56 5m: search n 58 win 34% net avg R +0.4201 | validation n 23 net avg R -0.1419 | 100 s -> research/runs/e1-i8-comparator-2__97890a3c8c56__5m.json
+e1-i8-comparator-2 97890a3c8c56 15m: search n 20 win 35% net avg R -0.0208 | validation n 3 net avg R +1.5978 | 39 s -> research/runs/e1-i8-comparator-2__97890a3c8c56__15m.json
+batch: 24 run(s) written, 0 failed -> research/runs/batch-e1-i9-e2-trade-mgmt-1-24.json

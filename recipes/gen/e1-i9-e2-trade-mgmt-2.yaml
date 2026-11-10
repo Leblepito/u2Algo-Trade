@@ -1,0 +1,53 @@
+# e2-trade-mgmt challenger (H-e1-i9-15m-1), base = new (latest merged recipe recipes/gen/e1-i8-comparator-2.yaml:
+# pin_sweep 1h + choch + pre_choch_fvg, tp.single_target true, entry.fvg_body_min 0.6, trigger.disp_bars 6; no run of
+# its own yet): the same early break-even. Once a post-fill closed bar trades >= 0.3 R in favour (original risk) before
+# TP1, the stop moves to the entry from the next bar's stop check on (u2algo.engine.positions.step; tightening only, the
+# fill bar never arms; a stop while armed exits as BE, one taker leg like SL). With single_target the armed trade has
+# one target (TP1 closes the whole position), so the BE stop covers the full size until TP1 / max hold.
+# Evidence on this base's two 15m components (search_trades, losers = r <= 0.05):
+#   e1-i8-c2-fvg-ob-1 (research/runs/e1-i8-c2-fvg-ob-1__78aedd6ab907__15m.json): n 100, 69 losers, 45 with mfe_r >= 0.3;
+#     31 winners, all 31 with mfe_r >= 0.3; why SL 68.
+#   e1-i8-s2-levels-1 (research/runs/e1-i8-s2-levels-1__0d7615a26729__15m.json): n 20, 14 losers, 7 with mfe_r >= 0.3;
+#     6 winners, all 6 with mfe_r >= 0.3; why SL 13.
+# Change (one field): lifecycle.be_at_r null -> 0.3. Everything else = e1-i8-comparator-2.
+name: e1-i9-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e1-i9-15m-1
+  base: e1-i8-comparator-2
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 6
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3               # H-e1-i9-15m-1: stop to entry from the bar after a closed post-fill bar trades >= 0.3R

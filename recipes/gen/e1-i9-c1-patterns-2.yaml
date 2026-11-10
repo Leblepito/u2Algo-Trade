@@ -1,0 +1,53 @@
+# c1-patterns challenger (H-e1-i9-3m-1), new base = latest merged recipe e1-i8-comparator-1 (3m merge of
+# e1-i8-s2-levels-1 + e1-i8-c1-patterns-1; no run yet).
+# Pin bar / hammer at a level (efloud_trade_agents_team.md "PIN BAR / HAMMER AT LEVEL - Long wick (>2x body)
+# rejecting level"; efloud_reference_videos_analysis.md "Liquidity sweeps, deviation zones"): the level the pin rejects
+# becomes an unswept 1h 5-bar swing instead of any 15m 5-bar fractal swept inside the pin hour.
+# Evidence = the 3m champion run (`.venv/Scripts/python -m u2algo losses
+# research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`): never_worked losers 51, loss_share 0.5151515151515151;
+# funnel PINS 132910, NO_SWEEP 120309, SEEN 12601.
+# Mechanics (u2algo/parts/trigger.py _pin_setups with sweep_tf = trigger.tf = 1h): the sweep window
+# [pin.t, pin.t + 1h) holds one 1h bar, the pin itself, so the pin must take an unswept 1h swing (swing_len 5) and close
+# back inside (htf_sweeps). fvg_displacement then runs on 1h bars: middle candle in pin+1..pin+disp_bars (disp_bars 4
+# here), price beyond the pin tip first -> DISP_TAKEN, no FVG -> NO_15M_FVG (legacy key name). The CHoCH window counts
+# from the close of the 1h displacement candle. Risk: search n may fall below 30 (wick_mult 2.0 already narrows pins).
+# Change (one field): trigger.sweep_tf 15m -> 1h. Everything else = e1-i8-comparator-1.
+name: e1-i9-c1-patterns-2
+meta:
+  hypothesis: H-e1-i9-3m-1
+  base: e1-i8-comparator-1
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0
+  wick_min: 0.40
+  sweep_tf: 1h           # H-e1-i9-3m-1: the pin itself must sweep an unswept 1h swing; 1h displacement FVG
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

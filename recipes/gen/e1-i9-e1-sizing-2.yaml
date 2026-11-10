@@ -1,0 +1,54 @@
+# e1-sizing challenger (H-e1-i9-15m-2), new base e1-i8-comparator-2 (no run yet): the same stop rule as on wick_4h,
+# a flat 1.5 % buffer of the anchor, replacing the 0.20 % buffer (anchor ext unchanged; sl = ext * (1 -/+ 0.015)).
+# filters.min_risk_pct 0.5 stays and no longer binds (every stop >= 1.5 % from the entry).
+# Search evidence on the parents (15m, search_trades risk_pct = |entry - sl| * 100 / entry):
+#   research/runs/e1-i8-c2-fvg-ob-1__78aedd6ab907__15m.json n 100, median risk_pct 1.4533826564719359; 1-1.5 n 33 net
+#   0.23091427490722197, 1.5-2 n 24 -0.1668262070163853, 2-3 n 13 -0.3646970727169033, >=3 n 9 0.18564810092017198.
+#   research/runs/e1-i8-s2-levels-1__0d7615a26729__15m.json (base of comparator-2) n 20, median risk_pct
+#   1.4446589783309962; 1-1.5 n 7 avg_r -0.417610728830616, 1.5-2 n 7 net 0.11771810036594663.
+#   Wider stop on this family: research/runs/e1-i3-e1-sizing-2__779e29e41139__15m.json (buffer_atr 1.0) n 63 net
+#   -0.00823629303915773, avg_cost_r 0.04926748354040483; 2-3 n 20 net -0.36125085221003606.
+# Counter-evidence: this family's median stop already sits near 1.45 % and its 2-3 % bucket loses in e1-i8-c2-fvg-ob-1
+# and e1-i3-e1-sizing-2, so a 1.5 % buffer (median stop near 3 %) may hurt here; the transfer tests whether the
+# wick_4h effect carries to the pin_sweep family.
+# Change (one stop buffer): sl.buffer_pct 0.20 -> 1.5. Everything else = e1-i8-comparator-2.
+name: e1-i9-e1-sizing-2
+meta:
+  hypothesis: H-e1-i9-15m-2
+  base: e1-i8-comparator-2
+  agent: e1-sizing
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 6
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 1.5            # H-e1-i9-15m-2: 0.20 -> 1.5 % of the anchor
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

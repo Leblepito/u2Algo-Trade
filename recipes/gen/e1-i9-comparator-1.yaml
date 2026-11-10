@@ -1,0 +1,61 @@
+# e1-i9 comparator merge, 3m (H-e1-i9-merge-3m). Reference = 3m champion e1-i6-s3-regime-2 (de3f5dd33897)
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json), search net avg R -0.03547250319251671 (n 205).
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e1-i8-comparator-2 0.07451692147769634 (n 69), e1-i8-comparator-1 0.06541663543151931 (n 54),
+#   e1-i9-c1-patterns-1 0.024046485237274092 (n 54).
+# Below: e1-i9-e1-sizing-1 -0.07992900053176524 (n 70), e1-i9-e2-trade-mgmt-2 -0.0955471201013954 (n 69),
+#   e1-i9-e1-sizing-2 -0.2196030943595251 (n 32), e1-i9-c1-patterns-2 -0.4288907877158476 (n 11),
+#   e1-i9-e2-trade-mgmt-1 -0.42944719901539136 (n 76).
+# Base = e1-i8-comparator-2 (highest; diff vs the reference: filters.session_utc {0, 17} -> null,
+#   lifecycle.tp1_at_r 1.0 -> null, tp.single_target null -> true, trigger.disp_bars 2 -> 6).
+# Added one at a time in search net avg R order:
+#   e1-i8-comparator-1: diff vs the reference includes filters.session_utc, lifecycle.tp1_at_r, tp.single_target and
+#     trigger.disp_bars (taken from the base) -> skipped.
+#   e1-i9-c1-patterns-1: trigger.sweep_tf 15m -> 1h (no taken field) -> adopted (validate passes).
+# Result = e1-i8-comparator-2 + trigger.sweep_tf 1h (e1-i9-c1-patterns-1, H-e1-i9-3m-1), a combination no run tested.
+# Caveat (printed by a `.venv/Scripts/python` one-off over the 3m search_trades, keys (symbol, open_t)):
+#   e1-i8-comparator-2 and e1-i9-c1-patterns-1 share 0 search trades (54 vs 69), and e1-i9-c1-patterns-1 shares 2
+#   with the reference, so sweep_tf 1h replaces the base's trade set. The nearest tested analogue,
+#   e1-i9-c1-patterns-2 (e1-i8-comparator-1 + sweep_tf 1h), ran search n 11, net avg R -0.4288907877158476.
+#   Search n may fall below 30. The backtest of the next iteration decides.
+name: e1-i9-comparator-1
+meta:
+  hypothesis: H-e1-i9-merge-3m
+  base: e1-i8-comparator-2
+  agent: comparator
+  merges: [e1-i8-comparator-2, e1-i9-c1-patterns-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 1h               # from e1-i9-c1-patterns-1 (H-e1-i9-3m-1)
+  disp_bars: 6               # from e1-i8-comparator-2 (base, via e1-i8-c2-fvg-ob-1)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true        # from e1-i8-comparator-2 (base, via e1-i8-s2-levels-1)
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
