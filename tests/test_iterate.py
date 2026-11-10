@@ -51,6 +51,8 @@ def _fake_run(root, recipe_path, tf, search_net, n, val_net, val_n=20, sidecar=T
     h = recipe_hash(rec)
     kronos = recipe_uses_kronos(rec)
     nets = [search_net + (0.01 if k % 2 else -0.01) for k in range(n)]
+    if n % 2:                                                    # pairs cancel: mean == search_net (gate checks it)
+        nets[-1] = search_net
     run = {"recipe": rec.name, "hash": h, "entry_tf": tf, "costs": "fills", "fill_rule": "through",
            "uses_kronos": kronos,
            "splits": {"search": {"n": n, "wins": n // 2, "win_rate": 0.5, "total_r": 0.0, "avg_r": search_net,

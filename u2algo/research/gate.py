@@ -62,6 +62,10 @@ def sidecar_nets(run: dict, run_path) -> list[float]:
             and Path(str(side.get("run"))).name == Path(run_path).name):
         raise ValueError(f"gate sidecar {path.as_posix()} does not match its run (run file, hash, entry_tf, or one "
                          "float per search trade)")
+    want = run["splits"]["search"].get("net_avg_r")
+    if nets and want is not None and abs(sum(nets) / len(nets) - float(want)) > 1e-9:      # stale sidecar, same n
+        raise ValueError(f"gate sidecar {path.as_posix()} does not match its run (mean search net R "
+                         f"{sum(nets) / len(nets):+.6f} != run {float(want):+.6f})")
     return [float(x) for x in nets]
 
 

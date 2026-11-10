@@ -228,6 +228,7 @@ def test_overfit_auditor_marks_criteria_3_4_na_for_a_kronos_pair(agents):
     n/a for such a pair, never a BLOCK from two empty lists."""
     role = re.sub(r"\s+", " ", _section(agents["overfit-auditor"][1], "## Role"))
     assert "Kronos pair" in role and "criteria 3–4 are `n/a`" in role and "never BLOCK" in role
+    assert "a Kronos pair is never `OK`: its verdict is at least `WARN`" in role       # controller sign-off
 
 
 def test_comparator_reference_is_the_tf_champion(agents):

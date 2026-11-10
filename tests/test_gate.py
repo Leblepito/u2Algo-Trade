@@ -24,6 +24,8 @@ def _has(reasons, word):
 def _kronos(root, name, search_net, search_n, val_net=0.2, nets=None, sidecar=True):
     """A Kronos run JSON as ``batch`` writes it (no search trades) in ``<root>/research/runs-kronos/`` and, unless
     ``sidecar`` is False, its gate-only sidecar in ``research/runs-kronos/private/``; returns (run, run path)."""
+    if nets is not None and all(type(x) in (int, float) for x in nets) and nets:   # summaries match the sidecar
+        search_net, search_n = sum(nets) / len(nets), len(nets)
     run = _run(search_net, search_n, val_net=val_net, trades=[], uses_kronos=True, hash=f"h-{name}")
     path = root / "research" / "runs-kronos" / f"{name}__h-{name}__15m.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,7 +171,7 @@ def test_kronos_runs_bootstrap_on_their_gate_sidecars(tmp_path):
     assert _has(reasons, f"champion search net R from its gate sidecar {sidecar_path(champ_path).as_posix()}")
     same, same_path = _kronos(tmp_path, "same", 0.30, 60, nets=a)          # same summaries, the champion's trades
     ok, reasons = decide(same, champ, "OK", ch_path=same_path, champ_path=champ_path)
-    assert not ok and _has(reasons, "bootstrap") and not _has(reasons, "margin") and not _has(reasons, "sidecar")
+    assert not ok and _has(reasons, "bootstrap") and not _has(reasons, "sidecar")
 
 
 @pytest.mark.parametrize("who", ["challenger", "champion"])
@@ -197,6 +199,8 @@ def test_the_first_kronos_champion_needs_its_gate_sidecar(tmp_path):
 
 @pytest.mark.parametrize("field, value", [("hash", "other"), ("entry_tf", "5m"), ("run", "research/runs-kronos/x.json"),
                                           ("search_net_r", [0.3] * 39), ("search_net_r", [0.3] * 39 + ["0.3"]),
+                                          ("search_net_r", [0.3] * 39 + [0.31]),                 # stale: same n
+
                                           ("search_net_r", [0.3] * 39 + [True]), ("search_net_r", None)])
 def test_a_gate_sidecar_that_does_not_match_its_run_is_refused(tmp_path, field, value):
     ch, ch_path = _kronos(tmp_path, "ch", 0.30, 40)

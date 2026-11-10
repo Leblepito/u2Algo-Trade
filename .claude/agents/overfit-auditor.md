@@ -33,7 +33,7 @@ BLOCK criteria — any one blocks:
 
 Without a champion (first champion of a TF) only criteria 1–2 apply. For a Kronos pair (both runs `uses_kronos` true:
 neither run JSON has `search_trades`) criteria 3–4 are `n/a`, never BLOCK: their trades are masked, and the gate's
-bootstrap has already tested the search gain on them. WARN (record, do not block): 3–4 symbols carry the
+bootstrap has already tested the search gain on them. Because concentration cannot be checked on a 4-month masked window, a Kronos pair is never `OK`: its verdict is at least `WARN` (controller decision, 2026-11-12), and the trade-overlap WARN item is `n/a` for it. WARN (record, do not block): 3–4 symbols carry the
 gain; fewer than 30 search trades differ from the champion's by `(symbol, open_t)`; the challenger changes ≥ 3 fields;
 it uses a part added in the current epoch.
 
