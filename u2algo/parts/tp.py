@@ -14,6 +14,10 @@ fill; arming and the resting limit keep the picked pair.
 ``rr_gt_max`` (``tp.max_rr``) caps the picked TP1 at arming: a setup whose TP1 lies strictly beyond max_rr R of the
 limit (R = |limit − stop|, the risk ``tp.min_rr`` reads) does not arm (``RR_GT_MAX``); limit, stop and TP1 are all
 fixed on the closed arming bar (``u2algo.engine.core``).
+
+``tp2_present`` (``tp.single_target``) arms single-target setups only: a setup whose picked TP2 exists (the pick's
+next pool level strictly past TP1 in the trade direction) does not arm (``TP2_PRESENT``); the pick reads only the
+limit, stop and close of the closed arming bar and the pool as of it, so every armed setup has tp2 = nan.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ from u2algo.timeframes import TF_MS
 LIQ_TAGS = {"HTF_LIQ", "LIQ", "EQ"}
 _TAG = {"EQH": "EQ", "EQL": "EQ"}         # legacy tag -> pool tag (others unchanged)
 RR_GT_MAX = "RR_GT_MAX"
+TP2_PRESENT = "TP2_PRESENT"
 
 
 def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: list, min_rr: float):
@@ -61,6 +66,11 @@ def rr_gt_max(max_rr: Optional[float], limit: float, stop: float, tp1: float) ->
     """``RR_GT_MAX`` when ``max_rr`` is set and the picked ``tp1`` lies strictly beyond max_rr R of the ``limit``:
     |tp1 − limit| > max_rr · |limit − stop|; else None (arms)."""
     return RR_GT_MAX if max_rr is not None and abs(tp1 - limit) > max_rr * abs(limit - stop) else None
+
+
+def tp2_present(single_target: Optional[bool], tp2: float) -> Optional[str]:
+    """``TP2_PRESENT`` when ``single_target`` is true and the picked ``tp2`` is not nan; else None (arms)."""
+    return TP2_PRESENT if single_target and not math.isnan(tp2) else None
 
 
 class Targets:

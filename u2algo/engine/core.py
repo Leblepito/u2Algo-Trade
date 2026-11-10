@@ -20,8 +20,11 @@ NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_c
 middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
 ``u2algo.parts.entry``) → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
-f_sweepArm) → RR_LT_MIN / NO_TARGET → RR_GT_MAX (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the
-limit, |tp1 − limit| > max_rr · |limit − stop|, all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → KRONOS_EARLY /
+f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level
+strictly past TP1 in the trade direction, from the limit, stop and close of bar i and the pool as of bar i; armed
+setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) → RR_GT_MAX
+(``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the limit, |tp1 − limit| > max_rr · |limit − stop|,
+all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → KRONOS_EARLY /
 KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
 ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
 before SL_INVALID and has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken
@@ -52,7 +55,7 @@ from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d, min_risk, off_session
 from u2algo.parts.kronos_filter import KronosFilter
-from u2algo.parts.tp import Targets, fill_targets, rr_gt_max
+from u2algo.parts.tp import Targets, fill_targets, rr_gt_max, tp2_present
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe, SessionUtc
 from u2algo.timeframes import TF_MS
@@ -228,6 +231,10 @@ class _Run:
         tp1, tp2, miss = self.targets.pick(i, d, z.px, abs(z.px - stop), cl)
         if miss:
             f[miss] += 1
+            return
+        stacked = tp2_present(r.tp.single_target, tp2)
+        if stacked:
+            f[stacked] += 1
             return
         far = rr_gt_max(r.tp.max_rr, z.px, stop, tp1)
         if far:

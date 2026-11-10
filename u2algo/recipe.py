@@ -19,7 +19,9 @@ for the block ``filters.session_utc`` ``{start_h, end_h}`` (integers, 0 <= start
 midnight; both keys required, no other key): a resting limit reached on an entry bar whose open hour (UTC) lies outside
 [start_h, end_h) is cancelled instead of filled (``u2algo.parts.filters.off_session``). The same holds for the scalar
 ``tp.max_rr`` (a number > tp.min_rr: a setup whose picked TP1 lies strictly beyond that many R of the limit does not
-arm, ``u2algo.parts.tp.rr_gt_max``), which may be absent from the tp block (= null = off).
+arm, ``u2algo.parts.tp.rr_gt_max``), which may be absent from the tp block (= null = off). The boolean
+``tp.single_target`` (absent / null / false = off; only true enters the hash): a setup whose picked TP2 exists does not
+arm, so every armed setup is single-target (``u2algo.parts.tp.tp2_present``); it may be absent from the tp block.
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -86,6 +88,8 @@ class TakeProfit:
     pool: tuple
     source_tf: str
     min_rr: float
+    # keyword-only, declared before max_rr: the earlier keys keep their positional order and max_rr stays last
+    single_target: Optional[bool] = field(default=None, kw_only=True)
     max_rr: Optional[float] = None
 
 
@@ -191,7 +195,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
     TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float,
-                 "max_rr": _opt(_float)},
+                 "max_rr": _opt(_float), "single_target": _opt(_bool)},
     Bias1d: {"len": _int},
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
@@ -200,7 +204,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float)},
 }
 # keys that may be absent (= null = the default, off)
-_OPTIONAL = {Entry: {"fvg_body_min"}, TakeProfit: {"max_rr"}, Lifecycle: {"be_at_r", "tp1_at_r"}}
+_OPTIONAL = {Entry: {"fvg_body_min"}, TakeProfit: {"max_rr", "single_target"}, Lifecycle: {"be_at_r", "tp1_at_r"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -360,13 +364,15 @@ def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` / ``tp.max_rr`` is
-    left out, as before it existed)."""
+    left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min"), ("tp", "max_rr")):
         if d[sec][k] is None:
             del d[sec][k]
+    if d["tp"]["single_target"] is not True:
+        del d["tp"]["single_target"]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 
