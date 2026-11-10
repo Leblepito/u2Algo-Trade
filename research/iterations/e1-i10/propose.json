@@ -1,0 +1,55 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i10-c3-po3-1.yaml",
+  "recipes/gen/e1-i10-c2-fvg-ob-1.yaml",
+  "recipes/gen/e1-i10-c2-fvg-ob-2.yaml",
+  "recipes/gen/e1-i10-s2-levels-1.yaml",
+  "recipes/gen/e1-i10-s2-levels-2.yaml",
+  "recipes/gen/e1-i9-comparator-1.yaml",
+  "recipes/gen/e1-i9-comparator-3.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e1-i10-15m-1",
+   "change": "filters.session_utc: null -> {start_h: 8, end_h: 17} (the same window as e1-i6, hours not re-tuned); a resting limit reached on an entry bar opening outside 08:00-16:59 UTC is cancelled (funnel OFF_SESSION). Write ONLY the new-base challenger: on the old base the recipe is byte-identical to the ledgered e1-i6-c3-po3-1 (`u2algo diff recipes/wick_4h.yaml recipes/gen/e1-i6-c3-po3-1.yaml` -> only filters.session_utc null -> {8,17} plus name; hash 9497ec18d747, ledger row 102, 15m search n 80 / +0.1934, validation n 25 / +0.0327, promote false).",
+   "loss_share": 0.5985,
+   "rationale": "79 of the 132 losers were filled outside [8,17) UTC (0.5985). By bucket: 16-24 is n 71 / 52 losers / avg_net_r -0.3161, 00-08 is n 53 / 39 / -0.2627, 08-16 is n 62 / +0.1992. Inside the window, net avg R beats the rest of the day on 8 of 10 symbols in wick_4h and on 7 of 10 in the buffer_pct 1.5 run (fd6dff4e6a62). This exact change is already in the ledger on the old base: line 102, e1-i6-c3-po3-1, hash 9497ec18d747, search n 80 / +0.1934, validation n 25 / +0.0327. It failed only one test, 'bootstrap ... -0.0966 <= 0'. Its trade set is identical to the champion's [8,17) subset (80 trades with the same symbol, open_t and net_r), so on this family the filter just removes trades. New evidence not available in e1-i6: the same [8,17) subset gives n 88 / 44 losers / +0.2748 / bootstrap lower bound vs the champion +0.0781 on the buffer_pct 1.5 run; n 80 / +0.2718 / +0.0606 on the be_at_r 0.3 run (5c451a812a68); and n 85 / +0.1850 / -0.0367 on the buffer_pct 1.0 run (418cd18c0cb2). The window raises net avg R on every 15m wick variant, and its bootstrap lower bound is above zero on both parents of the new base, e1-i9-comparator-3 (buffer_pct 1.5 + be_at_r 0.3). On the old base the challenger hashes to 9497ec18d747 and must be skipped, so the new base is the test. Falsifiable: no search trade has hour_utc outside 8-16; search n >= 30; validation n >= 15; search net avg R >= champion -0.1291 + 0.05 margin.",
+   "needs_part": false,
+   "domain_agent": "c3-po3",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i9-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i10-5m-1",
+   "change": "entry.zone: pre_choch_fvg -> choch_ob (limit at the near edge of the CHoCH's own unmitigated order block instead of the latest same-direction FVG before the break; entry.price touch, stop, targets unchanged). On the new base e1-i9-comparator-1 the dependent field entry.fvg_body_min 0.6 must be set to null in the same challenger: u2algo/recipe.py:320 rejects fvg_body_min with any zone other than pre_choch_fvg (one lever, its dependent field cleared).",
+   "loss_share": 0.3922413793103448,
+   "rationale": "L1 never_worked 91 of 232 losers (0.3922), all SL, on all 10 symbols (5-13 each) and in all 3 search years (32 / 37 / 22); 33 of the 91 stop within 5 bars of the fill and 47 never traded 0.1R in favour (median bars_held 12): the shallowest zone of the break leg did not hold (c2 signature 'fills that stop out within a few bars'). The share is invariant under every pre-arm filter ledgered on this lineage: fvg_body_min 0.6 -> 0.3780 (e1-i5 report), wick_mult 2.0 (e1-i2-comparator-1, losses) -> 0.3757, session {0,17} (e1-i7-s3-regime-1, losses) -> 0.3787, single_target -> 0.3714 (e1-i8 report); no trade fact separates it (NW rate by dir 0.302 / 0.269, by TP2 presence 0.298 / 0.232, by risk bucket 0.273 / 0.31 / 0.242, by TP1 R:R 0.241-0.308; with-bias 48 of 123 losers vs counter/undef 43 of 109). entry.zone was never changed on 39b39faeef6a (u2algo diff of every e1 recipe), so the zone itself is the remaining untested lever. Evidence for the lever is mechanism-only: no run has choch_ob on the pin_sweep lineage. Stated risks: the OB sits nearer the pin-extreme stop, so RISK_LT_MIN (132) and NO_OB rise and n falls; MISSED (120) may rise. Falsifiable: never_worked share < 0.3714 and search net avg R >= -0.0198 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i9-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i10-5m-2",
+   "change": "tp.source_tf: 15m -> entry (LIQ = unswept 50-bar swing and EQ read from the entry chart; HTF_LIQ stays the 1h trigger swing; nearest_strict, pool [HTF_LIQ, LIQ, EQ] and min_rr 1.8 unchanged).",
+   "loss_share": 0.3146551724137931,
+   "rationale": "L5 reached_1r_then_lost 73 of 232 losers (0.3147: 69 SL + 4 MAX_HOLD) is the s2 signature 'reached >= 1R without hitting a target (target too far)': their median mfe 1.663 vs median picked TP1 R:R 3.5166 (mfe/TP1 0.536); 33 of them (0.1422) traded beyond the recipe's own 1.8R floor and still stopped; winners' median TP1 R:R 2.9676 vs losers' 3.4072, and R1 losers' median TP1 sits farther than winners' on 9 of 10 symbols; TP1 R:R bucket 3.5-5 has the highest R1 rate (21 of 58 = 0.362 vs 0.175-0.228 elsewhere). The MAX_HOLD runners show the same gap: 39 trades close at median r 1.9759 after a median mfe 3.0435, short of their median TP1 3.2793. The e2 levers on this category are ledgered and failed through the runners (be_at_r 1.0 / 0.3, tp1_at_r 1.0: e1-i3 item 1, e1-i5 item 3, e1-i9 item 3); trade-level check of be_at_r 1.0 on this lineage (e1-i3-e2-trade-mgmt-2 1ed166e16070 vs e1-i2-comparator-1 91285028e8f5, 239 shared trades): 56 losers -> BE but 25 winners scratched, shared net +0.206 -> -27.273. The target side is untested here: tp.source_tf never changed on 39b39faeef6a (only pool OB/BB -> HTF_LIQ/LIQ/EQ in e1-i1, single_target in e1-i8). Nearer intraday magnets should place TP1 inside the move these losers made. Stated risk: under nearest_strict a setup whose nearest 5m level is <= 1.8R is rejected, so RR_LT_MIN (442) rises and n falls. Falsifiable: reached_1r_then_lost share < 0.3147, losers' median TP1 R:R < 3.4072, search net avg R >= -0.0198 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i9-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

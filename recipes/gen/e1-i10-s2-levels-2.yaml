@@ -1,0 +1,51 @@
+# e1-i10 improve, H-e1-i10-5m-2 (S2 target choice: nearer intraday magnets), new base = latest merged recipe
+# e1-i9-comparator-1. Only change: tp.source_tf 15m -> entry. LIQ (unswept 50-bar swing) and EQ (equal highs / lows)
+# are read from the entry chart at the arming bar instead of the last closed 15m bar; HTF_LIQ stays the 1h trigger-TF
+# swing; tp.pick nearest_strict, tp.pool [HTF_LIQ, LIQ, EQ], tp.min_rr 1.8 and tp.single_target true are unchanged.
+# Evidence: the 5m champion run (`.venv/Scripts/python -m u2algo losses
+# research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): reached_1r_then_lost losers 73, loss_share
+# 0.3146551724137931; funnel RR_LT_MIN 442, NO_TARGET 69. The base has no run in research/runs yet.
+# Risks: single_target true also drops any setup whose entry-chart pool holds a second level past TP1 (TP2_PRESENT);
+# a denser 5m pool makes that likelier, on top of the RR_LT_MIN rise under nearest_strict, so search n may fall
+# below 30.
+# Keys expected to move: funnel RR_LT_MIN / NO_TARGET / TP2_PRESENT / ARMED, search n.
+name: e1-i10-s2-levels-2
+meta:
+  hypothesis: H-e1-i10-5m-2
+  base: e1-i9-comparator-1
+  agent: s2-levels
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 1h
+  disp_bars: 6
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: entry           # H-e1-i10-5m-2: was 15m; LIQ / EQ now from the entry chart
+  min_rr: 1.8
+  single_target: true
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

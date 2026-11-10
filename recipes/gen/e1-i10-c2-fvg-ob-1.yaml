@@ -1,0 +1,46 @@
+# c2-fvg-ob challenger (H-e1-i10-5m-1), old base = 5m champion e1-i2-e1-sizing-2 (39b39faeef6a).
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`, search split):
+#   all n 318, losers 232, avg_net_r -0.019776001649690633; never_worked losers 91, loss_share 0.3922413793103448;
+#   by_why SL losers 228; median_bars_held losers 33.0; funnel NO_FVG 2265, MISSED 120, RISK_LT_MIN 132.
+# Change (one field): entry.zone pre_choch_fvg -> choch_ob: rest the limit at the near edge (entry.price touch,
+#   unchanged) of the CHoCH's own unmitigated order block instead of the latest same-direction FVG before the break.
+#   Stop, targets, filters and lifecycle = e1-i2-e1-sizing-2. Funnel key of a missing zone becomes NO_OB.
+# Falsifiable: never_worked share < 0.3714 and search net avg R >= -0.0198 + 0.05.
+name: e1-i10-c2-fvg-ob-1
+meta:
+  hypothesis: H-e1-i10-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: choch_ob           # H-e1-i10-5m-1: was pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

@@ -1,0 +1,49 @@
+# e1-i10 improve, H-e1-i10-5m-2 (S2 target choice: nearer intraday magnets), old base = 5m champion
+# e1-i2-e1-sizing-2 (39b39faeef6a). Only change: tp.source_tf 15m -> entry. LIQ (unswept 50-bar swing) and EQ (equal
+# highs / lows) are read from the 5m entry chart at the arming bar instead of the last closed 15m bar; HTF_LIQ stays
+# the 1h trigger-TF swing; tp.pick nearest_strict, tp.pool [HTF_LIQ, LIQ, EQ] and tp.min_rr 1.8 are unchanged.
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`):
+#   search n 318, avg_net_r -0.019776001649690633; reached_1r_then_lost losers 73, loss_share 0.3146551724137931
+#   (target too far: these losers made >= 1R but no target was hit); MAX_HOLD n 39, avg_r 2.2487645647432686.
+#   Funnel: RR_LT_MIN 442, NO_TARGET 69, ARMED 655.
+# Risks: under nearest_strict a setup whose nearest 5m level is <= 1.8R from the limit is rejected, so RR_LT_MIN
+# rises and search n falls; a 5m 50-bar swing can sit inside the stop's reach and replace a good 15m target.
+# Keys expected to move: funnel RR_LT_MIN / NO_TARGET / ARMED, search n, TP1 / TP2 exit counts.
+name: e1-i10-s2-levels-1
+meta:
+  hypothesis: H-e1-i10-5m-2
+  base: e1-i2-e1-sizing-2
+  agent: s2-levels
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: entry           # H-e1-i10-5m-2: was 15m; LIQ / EQ now from the 5m entry chart
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

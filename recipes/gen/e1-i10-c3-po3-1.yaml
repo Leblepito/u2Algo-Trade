@@ -1,0 +1,53 @@
+# e1-i10 c3-po3, improve, 15m (H-e1-i10-15m-1). Base = latest merged recipe e1-i9-comparator-3 (wick_4h +
+# sl.buffer_pct 1.5 + lifecycle.be_at_r 0.3), unchanged except filters.session_utc {start_h: 8, end_h: 17}: a resting
+# limit may fill only on an entry bar whose open time is 08:00-16:59 UTC (London session); a touch on a bar that opens
+# outside the window cancels the limit (funnel OFF_SESSION). Arming, expiry and MISSED unchanged.
+# Window from the reference, not from the losses (same window as e1-i6-c3-po3-1, hours not re-tuned):
+# efloud_reference_videos_analysis.md:471 "London (08:00-17:00): True breakouts, BEST for trend entries";
+# efloud_trade_agents_team.md:160 "London (08-17): Breakout bias, best trend entries".
+# Old-base challenger not written: wick_4h + this filter is ledgered e1-i6-c3-po3-1 (hash 9497ec18d747).
+# Evidence (search_trades, hour_utc = fill bar open hour, printed by C:/tmp/c3po3_e1i6_split.py), in [8,17) vs out:
+#   wick_4h 15m (2f7ff8bf04e4): in n 80 avg_net_r 0.19339153321402963 / out n 106 -0.37248412055428365
+#   e1-i9-e1-sizing-1 15m (fd6dff4e6a62): in n 88 avg_net_r 0.27481510316444613 / out n 95 -0.10150610954514885
+#   e1-i9-e2-trade-mgmt-1 15m (5c451a812a68): in n 80 avg_net_r 0.27175981271560656 / out n 106 -0.21481592732217972
+# The kept set is an estimate only: cancelling a limit can free the one-position slot for another fill.
+name: e1-i10-c3-po3-1
+meta:
+  hypothesis: H-e1-i10-15m-1
+  base: e1-i9-comparator-3
+  agent: c3-po3
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 1.5
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}   # H-e1-i10-15m-1: fill only on entry bars opening 08:00-16:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3

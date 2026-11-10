@@ -1,0 +1,25 @@
+e1-i10-c3-po3-1 3m: auditor - promote False
+e1-i10-c3-po3-1 5m: auditor - promote False
+e1-i10-c3-po3-1 15m: auditor - promote False
+e1-i10-c2-fvg-ob-1 3m: auditor - promote False
+e1-i10-c2-fvg-ob-1 5m: auditor - promote False
+e1-i10-c2-fvg-ob-1 15m: auditor - promote False
+e1-i10-c2-fvg-ob-2 3m: auditor - promote False
+e1-i10-c2-fvg-ob-2 5m: auditor - promote False
+e1-i10-c2-fvg-ob-2 15m: auditor - promote False
+e1-i10-s2-levels-1 3m: auditor - promote False
+e1-i10-s2-levels-1 5m: auditor - promote False
+e1-i10-s2-levels-1 15m: auditor - promote False
+e1-i10-s2-levels-2 3m: auditor - promote False
+e1-i10-s2-levels-2 5m: auditor - promote False
+e1-i10-s2-levels-2 15m: auditor - promote False
+e1-i9-comparator-1 3m: auditor - promote False
+e1-i9-comparator-1 5m: auditor - promote False
+e1-i9-comparator-1 15m: auditor - promote False
+e1-i9-comparator-3 3m: auditor - promote False
+e1-i9-comparator-3 5m: auditor - promote False
+e1-i9-comparator-3 15m: auditor - promote False
+report docs/reports/research/e1-i10.md; champions after e1-i10:
+3m    e1-i6-s3-regime-2             de3f5dd33897   research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json        kept
+5m    e1-i2-e1-sizing-2             39b39faeef6a   research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json        kept
+15m   wick_4h                       2f7ff8bf04e4   docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json    kept
