@@ -1,0 +1,19 @@
+e2-i1-s3-regime-1 de35968eadf8 3m: search n 27 win 30% net avg R +0.0240 | validation n 27 net avg R -0.3225 | 565 s -> research/runs-kronos/e2-i1-s3-regime-1__de35968eadf8__3m.json
+e2-i1-s3-regime-1 de35968eadf8 5m: search n 20 win 40% net avg R +0.1697 | validation n 22 net avg R -0.0309 | 201 s -> research/runs-kronos/e2-i1-s3-regime-1__de35968eadf8__5m.json
+e2-i1-s3-regime-1 de35968eadf8 15m: search n 5 win 40% net avg R -0.2806 | validation n 7 net avg R +0.5756 | 72 s -> research/runs-kronos/e2-i1-s3-regime-1__de35968eadf8__15m.json
+e2-i1-s3-regime-2 55f4c65d3ced 3m: search n 21 win 29% net avg R -0.3245 | validation n 26 net avg R -0.2582 | 524 s -> research/runs-kronos/e2-i1-s3-regime-2__55f4c65d3ced__3m.json
+e2-i1-s3-regime-2 55f4c65d3ced 5m: search n 16 win 38% net avg R -0.0001 | validation n 24 net avg R +0.5680 | 181 s -> research/runs-kronos/e2-i1-s3-regime-2__55f4c65d3ced__5m.json
+e2-i1-s3-regime-2 55f4c65d3ced 15m: search n 6 win 33% net avg R -0.2998 | validation n 6 net avg R +1.2211 | 68 s -> research/runs-kronos/e2-i1-s3-regime-2__55f4c65d3ced__15m.json
+e2-i1-c3-po3-1 a9d1e94cd6d9 3m: search n 1141 win 33% net avg R -0.2674 | validation n 362 net avg R -0.3104 | 152 s -> research/runs/e2-i1-c3-po3-1__a9d1e94cd6d9__3m.json
+e2-i1-c3-po3-1 a9d1e94cd6d9 5m: search n 978 win 35% net avg R -0.2418 | validation n 298 net avg R -0.2752 | 73 s -> research/runs/e2-i1-c3-po3-1__a9d1e94cd6d9__5m.json
+e2-i1-c3-po3-1 a9d1e94cd6d9 15m: search n 502 win 39% net avg R -0.1404 | validation n 161 net avg R -0.1240 | 24 s -> research/runs/e2-i1-c3-po3-1__a9d1e94cd6d9__15m.json
+e2-i1-c3-po3-2 d8218be67ba0 3m: search n 1135 win 34% net avg R -0.2475 | validation n 365 net avg R -0.2882 | 154 s -> research/runs/e2-i1-c3-po3-2__d8218be67ba0__3m.json
+e2-i1-c3-po3-2 d8218be67ba0 5m: search n 919 win 37% net avg R -0.2144 | validation n 283 net avg R -0.2770 | 76 s -> research/runs/e2-i1-c3-po3-2__d8218be67ba0__5m.json
+e2-i1-c3-po3-2 d8218be67ba0 15m: search n 461 win 38% net avg R -0.1245 | validation n 143 net avg R -0.1230 | 22 s -> research/runs/e2-i1-c3-po3-2__d8218be67ba0__15m.json
+e2-i1-e3-guardian-1 5555bbdb609d 3m: search n 427 win 24% net avg R -0.2048 | validation n 136 net avg R -0.1291 | 129 s -> research/runs/e2-i1-e3-guardian-1__5555bbdb609d__3m.json
+e2-i1-e3-guardian-1 5555bbdb609d 5m: search n 308 win 27% net avg R -0.0387 | validation n 101 net avg R +0.1250 | 69 s -> research/runs/e2-i1-e3-guardian-1__5555bbdb609d__5m.json
+e2-i1-e3-guardian-1 5555bbdb609d 15m: search n 95 win 33% net avg R +0.0816 | validation n 22 net avg R +0.4523 | 23 s -> research/runs/e2-i1-e3-guardian-1__5555bbdb609d__15m.json
+e2-i1-e3-guardian-2 20b447761faf 3m: search n 377 win 24% net avg R -0.1889 | validation n 113 net avg R -0.0791 | 132 s -> research/runs/e2-i1-e3-guardian-2__20b447761faf__3m.json
+e2-i1-e3-guardian-2 20b447761faf 5m: search n 274 win 27% net avg R -0.0307 | validation n 90 net avg R +0.2009 | 68 s -> research/runs/e2-i1-e3-guardian-2__20b447761faf__5m.json
+e2-i1-e3-guardian-2 20b447761faf 15m: search n 90 win 32% net avg R +0.0588 | validation n 22 net avg R +0.4523 | 22 s -> research/runs/e2-i1-e3-guardian-2__20b447761faf__15m.json
+batch: 18 run(s) written, 0 failed -> research/runs/batch-e2-i1-s3-regime-1-18.json

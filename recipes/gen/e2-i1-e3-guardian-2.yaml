@@ -1,0 +1,54 @@
+# e3-guardian seed (H-e2-i1-seed-3, epoch-2 family 6): cross-symbol same-direction concentration cap, cap 1.
+# Reference: docs/reference/efloud_trade_agents_team.md Agent E3 'Sector Exposure Tracking' line 439 ("Rule: Long BTC
+# + Long ETH + Long ALT = 1 BET"), read as at most one open position per direction across the 10 coins.
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): search n 318, losers 232,
+# avg_net_r -0.0198; same_day_multi_symbol_losers groups 30 / losers 70 / loss_share 0.3017.
+# Change (one field, part request max_open_same_dir, lifecycle): lifecycle.max_open_same_dir null -> 1. Everything
+# else = e1-i2-e1-sizing-2 (5m champion; lineage pin_fvg_touch -> e1-i1-c2-fvg-ob-2 -> e1-i2-e1-sizing-2).
+# Rule: as e2-i1-e3-guardian-1 with cap 1 (fills ordered by (open_t, symbol); refused when 1 accepted same-dir
+# position is open at the candidate's open_t; funnel CONCENTRATED). Same slot-effect approximation: the per-symbol
+# simulation is NOT re-run, so limits a symbol skipped while its refused position was open are not resurrected.
+# In-sample preview (this rule on the champion's search_trades only, warm-up trades before 2023-01-01 unseen; a stdin
+# script calling u2algo.research.losses.facts on the kept set): kept n 274, net avg R -0.0307, net total R -8.4097;
+# refused n 44 (24 long, 20 short) with net R sum +2.1209; kept same_day_multi_symbol_losers 16 / 33 / loss_share
+# 0.165. loss_share falls below 0.20, but the refused set is net positive and net avg R falls: expect the family to be
+# ledgered as tested, not promoted.
+name: e2-i1-e3-guardian-2
+meta:
+  hypothesis: H-e2-i1-seed-3
+  base: e1-i2-e1-sizing-2
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1   # NEW (part request max_open_same_dir): at most 1 open position per direction across the 10 symbols

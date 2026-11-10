@@ -1,0 +1,61 @@
+# e2-i1 c3-po3, seed (H-e2-i1-seed-2). Base = anchor sweep_1h (3232a3fd1675). Same hypothesis, same side reading and
+# same clock values as e2-i1-c3-po3-1; the only difference from it is trigger.tf 1h -> 15m (the brief allows the second
+# recipe to vary trigger.tf, never the reading): the Asian range is the high / low of the 15m bars opening in [0, 8)
+# UTC (the same hours, so the same range on gap-free data), and a manipulation bar is any closed 15m bar opening in
+# [8, 13) UTC (08:00 ... 12:45) whose wick goes beyond that range and whose close is back inside — a 15m reclaim instead
+# of a 1h reclaim, registered at the 15m close.
+# WAITS FOR TWO PARTS (validated: false until built): trigger.kind asian_range_sweep (request `asian_range_sweep`) and
+# lifecycle.close_at_utc_h (request `close_at_utc_h`, exit why SESSION_END). filters.session_utc exists today.
+# SIDE READING: the §4.2 reversal reading — wick ABOVE the Asian high + close back inside -> SHORT (below the low +
+#   close back inside -> long); efloud_reference_videos_analysis.md:311 "Candle closes BACK INSIDE level (reclaim)",
+#   :316 "... = Trap = High probability reversal.", :271 "4. Target: Opposite side liquidity". Never the §4.1 step-2
+#   reading (:268 "Up deviation + reclaim → Long bias") in this challenger.
+# Clock values from the reference, not from the search losses: efloud_trade_agents_team.md:294 "ACCUMULATION
+#   (00:00-08:00 UTC / Asian)", :299-300 "MANIPULATION (08:00-13:00 UTC / London)" / "wick beyond Asian range",
+#   :305 "DISTRIBUTION (13:00-21:00 UTC / NY)", :413 "Intraday: Max 1 day, force close NY close".
+# Kept from the anchor: structure choch (window_h 12) + entry choch_ob, sl, tp pool, bias_1d {len: 25}, lifecycle values.
+# ASIAN_OPP tp pool member deferred to i2 (anchor 15m funnel: ARMED 2017, RR_LT_MIN 111, no NO_TARGET key).
+# Evidence and FALSIFIABLE / KILL criteria: as e2-i1-c3-po3-1 (15m champion wick_4h by_hour_utc 16-24 n 71
+#   avg_net_r -0.3160906836624225, median_bars_held losers 9.0; 5m champion e1-i2-e1-sizing-2 16-24 n 99
+#   -0.24847607416468406, median_bars_held losers 33.0). trigger.tf 15m runs on entry TFs 3m / 5m / 15m (a multiple of
+#   each).
+name: e2-i1-c3-po3-2
+meta:
+  hypothesis: H-e2-i1-seed-2
+  base: sweep_1h
+  agent: c3-po3
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep (requested)
+  kind: asian_range_sweep  # H-e2-i1-seed-2: Asian range [0, 8) UTC swept in [8, 13) UTC, close back inside (reversal)
+  tf: 15m                # H-e2-i1-seed-2 variant: 15m manipulation / reclaim bar (recipe -1 keeps the anchor's 1h)
+  swing_len: 5           # required by the schema for every kind; unused by asian_range_sweep (anchor value kept)
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 12
+entry:
+  zone: choch_ob
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 0.10
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 21}   # H-e2-i1-seed-2: fills only on entry bars opening 08:00-20:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  close_at_utc_h: 21     # H-e2-i1-seed-2 (requested part): force close at the NY close, why SESSION_END

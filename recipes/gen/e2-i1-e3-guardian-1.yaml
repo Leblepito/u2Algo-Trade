@@ -1,0 +1,57 @@
+# e3-guardian seed (H-e2-i1-seed-3, epoch-2 family 6): cross-symbol same-direction concentration cap, cap 2.
+# Reference: docs/reference/efloud_trade_agents_team.md Agent E3 'Portfolio Heat Metrics' line 444 ("Directional
+# Concentration: Max 2 trades same direction") and the Orchestrator line 58 ("max 3 concurrent trades, max 2 per
+# direction"; only the per-direction cap here, no max_open_total).
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): search n 318, losers 232,
+# avg_net_r -0.0198; same_day_multi_symbol_losers groups 30 / losers 70 / loss_share 0.3017.
+# Change (one field, part request max_open_same_dir, lifecycle): lifecycle.max_open_same_dir null -> 2. Everything
+# else = e1-i2-e1-sizing-2 (5m champion; lineage pin_fvg_touch -> e1-i1-c2-fvg-ob-2 -> e1-i2-e1-sizing-2).
+# Rule: after the per-symbol workers, all symbols' fills ordered by (open_t, symbol); a fill is refused (funnel
+# CONCENTRATED, its trade dropped) when 2 accepted positions of the same dir are open at its open_t
+# (accepted open_t <= candidate open_t < accepted close_t; a position still open at the last bar counts as open).
+# Slot-effect approximation: the per-symbol simulation is NOT re-run, so a refused fill's symbol stays "busy" in its
+# own replay - limits it skipped while the refused position was open are not resurrected.
+# In-sample preview (this rule on the champion's search_trades only, warm-up trades before 2023-01-01 unseen; a stdin
+# script calling u2algo.research.losses.facts on the kept set): kept n 308, net avg R -0.0387, net total R -11.9137;
+# refused n 10 (6 long, 4 short) with net R sum +5.6249; kept same_day_multi_symbol_losers 30 / 65 / loss_share
+# 0.2876. The preview fails the brief's bounds (loss_share < 0.20, net avg R > -0.0198 + 0.05, refused net R sum < 0):
+# expect the family to be ledgered as tested, not promoted.
+name: e2-i1-e3-guardian-1
+meta:
+  hypothesis: H-e2-i1-seed-3
+  base: e1-i2-e1-sizing-2
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 2   # NEW (part request max_open_same_dir): at most 2 open positions per direction across the 10 symbols

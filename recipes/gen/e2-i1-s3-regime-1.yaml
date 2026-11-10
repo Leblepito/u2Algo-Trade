@@ -1,0 +1,64 @@
+# s3-regime seed challenger (H-e2-i1-seed-1, variant a: 1h forecast). Base = the 5m champion e1-i2-e1-sizing-2
+# (lineage pin_fvg_touch); the only change is a new filters.kronos block, so the pin family gets a directional gate.
+# Evidence: `losses` on research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json -> by_bias_1d.none n 318 of 318
+# (winners 86, losers 232, avg_net_r -0.019776): no setup of the family is gated by any direction/regime rule.
+# Reference: docs/reference/efloud_trade_agents_team.md "Agent S3" (regime decides when a setup may trade) and
+# docs/reference/efloud_reference_videos_analysis.md §1.3 (trend phase -> continuation only); the Kronos forecast
+# direction is the regime proxy: a setup arms only when the forecast points its way.
+# Kronos parameters: lookback 256, sample_count 1 (rule; run time); pred_len 24 = the horizon the controller's seed
+# bands were measured at (24 x 1h = 24 h, the recipe's expiry_h), so the band widths below apply as measured; seed 1 is
+# a fixed value, not tuned.
+# min_move_pct derivation (controller notes, 1h band widths across 5 seeds, pp): sorted [0.56, 0.83, 0.85, 0.88, 0.91,
+# 1.2, 1.37, 1.45, 1.85, 3.75], min 0.56, median 1.055 (printed by a python one-liner). With sample_count 1 a forecast
+# is one draw; a draw with |move| < w/2 sits inside the seed half-band, so its sign can be seed noise. min/2 = 0.28 is
+# the floor below which the sign is seed noise on every coin: the lowest threshold that drops pure-noise forecasts.
+# Chosen over median/2 = 0.5275 to keep n: the base's search split ran 42.4 trades per 4 months at 5m (318 x 4 / 30),
+# so search n >= 30 at 5m needs the gate to pass 0.708 of them (3m: 58.0 per 4 months, 0.517; 15m: 12.8, n >= 30 out
+# of reach). Not fitted to trades (a Kronos run writes no search trades).
+# Change (one block): filters.kronos absent -> {tf 1h, lookback 256, pred_len 24, min_move_pct 0.28, sample_count 1,
+# seed 1}. Everything else = e1-i2-e1-sizing-2.
+name: e2-i1-s3-regime-1
+meta:
+  hypothesis: H-e2-i1-seed-1
+  base: e1-i2-e1-sizing-2
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  kronos:                # NEW: arm only if sign(1h forecast move 24 bars ahead) == dir and |move| >= 0.28 %
+    tf: 1h
+    lookback: 256
+    pred_len: 24
+    min_move_pct: 0.28
+    sample_count: 1
+    seed: 1
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

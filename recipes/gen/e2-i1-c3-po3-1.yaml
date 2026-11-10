@@ -1,0 +1,72 @@
+# e2-i1 c3-po3, seed (H-e2-i1-seed-2). Base = anchor sweep_1h (3232a3fd1675). Po3 as the setup, not a filter:
+#   ACCUMULATION 00:00-08:00 UTC = Asian range (high / low of the trigger.tf bars opening in [0, 8) of the UTC day),
+#   MANIPULATION 08:00-13:00 UTC = a closed trigger.tf bar opening in [8, 13) whose wick goes beyond the Asian range and
+#   whose close is back inside, DISTRIBUTION 13:00-21:00 UTC = fills bound to [8, 21), force close at the NY close.
+# WAITS FOR TWO PARTS (validated: false until built): trigger.kind asian_range_sweep (request `asian_range_sweep`) and
+# lifecycle.close_at_utc_h (request `close_at_utc_h`, exit why SESSION_END). filters.session_utc exists today.
+# SIDE READING (one per challenger): the §4.2 reversal reading — wick ABOVE the Asian high + close back inside -> SHORT
+# (wick below the low + close back inside -> long), the swept Asian extreme is the trap, the target the opposite side.
+#   efloud_reference_videos_analysis.md:311 "Candle closes BACK INSIDE level (reclaim)", :316 "Likiditeyi temizleyip
+#   geri içeri girme = Trap = High probability reversal.", :271 "4. Target: Opposite side liquidity (SSL for longs, BSL
+#   for shorts)". Not the §4.1 step-2 reading (:268 "Up deviation + reclaim → Long bias"), which is never mixed in here.
+# Clock values from the reference, not from the search losses: efloud_trade_agents_team.md:294 "ACCUMULATION
+#   (00:00-08:00 UTC / Asian)", :299-300 "MANIPULATION (08:00-13:00 UTC / London)" / "wick beyond Asian range",
+#   :305 "DISTRIBUTION (13:00-21:00 UTC / NY)", :308 "Target: Opposite liquidity", :413 "Intraday: Max 1 day, force
+#   close NY close". session_utc {8, 21}: no fill before the manipulation window opens or after the NY close.
+# Kept from the anchor: trigger.tf 1h, structure choch (window_h 12) + entry choch_ob (§4.1 :267-270 step 3 "Confirm on
+#   15m/5m: Structure shift at reclamation" = the entry-TF CHoCH), sl, tp (pool [OB, BB, FVG, HTF_LIQ, LIQ, EQ] is the
+#   opposite-liquidity stand-in), bias_1d {len: 25}, expiry / max_hold / tp1 / BE / max_pending.
+# ASIAN_OPP tp pool member deferred to i2: the anchor's funnel does not show RR_LT_MIN / NO_TARGET dominating
+#   (docs/reports/baseline-runs/sweep_1h__3232a3fd1675__15m.json funnel: ARMED 2017, RR_LT_MIN 111, no NO_TARGET key;
+#   COUNTER_BIAS 5939 of SEEN 12274 is the largest veto).
+# Evidence (`python -m u2algo losses`, search split): 15m champion wick_4h (2f7ff8bf04e4) by_hour_utc 00-08 n 53
+#   avg_net_r -0.2626765478693005, 08-16 n 62 0.19923066863666497, 16-24 n 71 -0.3160906836624225 (loss_share
+#   0.3939393939393939); median_bars_held losers 9.0. 5m champion e1-i2-e1-sizing-2 (39b39faeef6a) 00-08 n 100
+#   0.0967240198079093, 08-16 n 119 0.07258790619253083, 16-24 n 99 -0.24847607416468406; median_bars_held losers 33.0.
+# FALSIFIABLE (search split of the batch runs): by_hour_utc.00-08.n = 0 on every TF; by_hour_utc.16-24.avg_net_r > 0
+#   with the clock exit on; median_bars_held.losers < 9.0 at 15m; search n >= 30 at 15m and 5m; search net_avg_r above
+#   the TF champion + 0.05 (champion search net_avg_r: 15m -0.12909674258941772, 5m -0.019776001649690633,
+#   3m -0.03547250319251671). KILL: 16-24 stays negative with the clock exit on -> the NY-distribution premise is false
+#   for these 10 coins; the family is ledgered as tested, not tuned.
+# Known leak (kept, not tuned): expiry_h 24 lets a limit armed late in the day rest overnight; a touch in [21, 8) is
+#   cancelled (OFF_SESSION), an untouched one can still fill in the next day's [8, 21) and is then closed at 21:00.
+name: e2-i1-c3-po3-1
+meta:
+  hypothesis: H-e2-i1-seed-2
+  base: sweep_1h
+  agent: c3-po3
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep (requested)
+  kind: asian_range_sweep  # H-e2-i1-seed-2: Asian range [0, 8) UTC swept in [8, 13) UTC, close back inside (reversal)
+  tf: 1h
+  swing_len: 5           # required by the schema for every kind; unused by asian_range_sweep (anchor value kept)
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 12
+entry:
+  zone: choch_ob
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 0.10
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 21}   # H-e2-i1-seed-2: fills only on entry bars opening 08:00-20:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  close_at_utc_h: 21     # H-e2-i1-seed-2 (requested part): force close at the NY close, why SESSION_END
