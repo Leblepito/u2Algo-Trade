@@ -25,7 +25,10 @@ arm, so every armed setup is single-target (``u2algo.parts.tp.tp2_present``); it
 The same holds for the scalar ``lifecycle.close_at_utc_h`` (an integer in [0, 23], bool rejected: a clock exit — a
 post-fill bar opening at or after the first close_at_utc_h:00 UTC strictly after the fill bar's open closes the
 position at its close, why ``SESSION_END``; ``u2algo.engine.positions.step``), which may be absent from the lifecycle
-block (= null = off).
+block (= null = off), and for the scalar ``lifecycle.max_open_same_dir`` (an integer >= 1, bool rejected: at most that
+many accepted positions per direction open at once across the run's symbols, a post-pass over every symbol's replay;
+a refused fill's trade is dropped and counted under ``CONCENTRATED``; ``u2algo.parts.portfolio.cap_same_dir``), which
+may be absent from the lifecycle block (= null = off).
 
 The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the Asian range [0, 8) h UTC swept in
 [8, 13) h UTC, close back inside) uses none of the optional trigger keys (all must be null) and needs trigger.tf <= 1h,
@@ -140,6 +143,7 @@ class Lifecycle:
     max_pending: int
     # keyword-only, declared before be_at_r: the earlier keys keep their positional order and tp1_at_r stays last
     close_at_utc_h: Optional[int] = field(default=None, kw_only=True)
+    max_open_same_dir: Optional[int] = field(default=None, kw_only=True)
     be_at_r: Optional[float] = None
     tp1_at_r: Optional[float] = None
 
@@ -213,11 +217,11 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     SessionUtc: {"start_h": _int, "end_h": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float),
-                "close_at_utc_h": _opt(_int)},
+                "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
 }
 # keys that may be absent (= null = the default, off)
 _OPTIONAL = {Entry: {"fvg_body_min"}, TakeProfit: {"max_rr", "single_target"},
-             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h"}}
+             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -284,6 +288,7 @@ def _consistency(r: Recipe) -> list:
                     ("tp.max_rr", r.tp.max_rr),
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
                     ("lifecycle.max_pending", r.lifecycle.max_pending),
+                    ("lifecycle.max_open_same_dir", r.lifecycle.max_open_same_dir),
                     ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None),
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
@@ -384,13 +389,13 @@ def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``lifecycle.close_at_utc_h`` /
-    ``entry.fvg_body_min`` / ``tp.max_rr`` is left out, as before it existed; so is a ``tp.single_target`` that is not
-    true)."""
+    ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` is left out, as before it existed; so is a
+    ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("lifecycle", "close_at_utc_h"),
-                   ("entry", "fvg_body_min"), ("tp", "max_rr")):
+                   ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"), ("tp", "max_rr")):
         if d[sec][k] is None:
             del d[sec][k]
     if d["tp"]["single_target"] is not True:

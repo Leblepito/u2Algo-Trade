@@ -42,6 +42,14 @@ before SL_INVALID and has no cap. For the pin recipes the two checks cannot both
 extreme, the close inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so
 max_pending never binds (Task 3 report).
 
+Cross-symbol funnel key (not counted here: the replay is per symbol and ignores the key): CONCENTRATED
+(``lifecycle.max_open_same_dir``: a fill refused because that many accepted positions of its direction were already
+open across the run's symbols at its open time; its trade is dropped, a refused position still open at the last bar
+included, and FILLED / SKIPPED keep the replay's counts; ``u2algo.parts.portfolio.cap_same_dir``, applied once over all
+symbols' results in ``u2algo.__main__._run_symbols``). Slot-effect approximation: the replay is not re-run, so the
+refused fill's symbol stays busy in its own replay for the refused position's life (limits it SKIPPED, or fills it could
+have taken, in that time are not simulated).
+
 ``SymbolResult.events`` logs the lifecycle for the paper runner (``u2algo.runner.paper``), in engine order, each at the
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
 ``sl``, ``tp1``, ``tp2``, ``src``: the picked pair), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``,
@@ -92,7 +100,8 @@ class RunConfig:
 class SymbolResult:
     trades: list = field(default_factory=list)
     funnel: dict = field(default_factory=dict)
-    events: list = field(default_factory=list)       # lifecycle log (module docstring); not serialized by the worker
+    events: list = field(default_factory=list)       # lifecycle log (module docstring); the worker carries only the
+    #                                                  FILLED of the position open at the last bar (portfolio.still_open)
 
 
 def _px(x: float) -> Optional[float]:

@@ -3,8 +3,10 @@
 Child: ``python -m u2algo.engine.worker --recipe PATH --tf TF --symbol SYM --fill-rule RULE --start MS --end MS
 --out PATH`` loads the symbol's klines through the monthly cache (``u2algo.data.klines.load``: cached months are read,
 missing ones — in practice the current month — are fetched), runs ``run_symbol`` and writes
-``{"symbol", "entry_tf", "trades", "funnel"}`` JSON. It writes ALL trades, so ``--out`` must be a private temp file of
-the parent, which keeps only what ``u2algo.engine.metrics.run_result`` exposes.
+``{"symbol", "entry_tf", "trades", "funnel", "open"}`` JSON (``open``: the ``FILLED`` event of the position still open
+at the last bar, a list of at most one, ``u2algo.parts.portfolio.still_open``; the cross-symbol
+``lifecycle.max_open_same_dir`` cap needs it). It writes ALL trades, so ``--out`` must be a private temp file of the
+parent, which keeps only what ``u2algo.engine.metrics.run_result`` exposes.
 
 Parent: ``run_workers`` runs one subprocess per symbol, at most ``MAX_WORKERS`` at a time, waiting on them from
 threads — never ``multiprocessing.Pool`` (it hangs on the research machine).
@@ -25,6 +27,7 @@ import pandas as pd
 from u2algo.data import klines
 from u2algo.engine.core import ENTRY_TFS, RunConfig, SymbolResult, required_intervals, run_symbol
 from u2algo.engine.positions import FILL_RULES, Trade
+from u2algo.parts.portfolio import still_open
 from u2algo.recipe import Recipe, load_recipe
 from u2algo.research.ledger import json_safe
 
@@ -68,8 +71,10 @@ def run_workers(jobs: dict[str, list[str]], env: dict, max_workers: int = MAX_WO
 
 
 def read_output(path: Path) -> SymbolResult:
+    """The worker's ``SymbolResult``: its trades, its funnel and, as ``events``, only the ``FILLED`` of the position
+    still open at its last bar (if any)."""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    return SymbolResult([Trade.from_dict(d) for d in payload["trades"]], payload["funnel"])
+    return SymbolResult([Trade.from_dict(d) for d in payload["trades"]], payload["funnel"], payload["open"])
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -86,7 +91,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     res = run_symbol(recipe, RunConfig(entry_tf=args.tf, fill_rule=args.fill_rule),
                      load_data(recipe, args.tf, args.symbol, args.start, args.end), args.symbol)
     payload = {"symbol": args.symbol, "entry_tf": args.tf, "trades": [t.to_dict() for t in res.trades],
-               "funnel": res.funnel}
+               "funnel": res.funnel, "open": still_open(res.events)}
     out = Path(args.out)
     tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(json_safe(payload), allow_nan=False), encoding="utf-8")

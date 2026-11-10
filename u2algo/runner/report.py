@@ -21,6 +21,8 @@ the last ``days`` days against a backtest replay of the same days, per symbol:
   ``status``, ``r``, ``close_t``; floats within a relative 1e-9). A paper position left ``open`` whose backtest twin
   closed shows as ``differs`` on ``status``.
 - Exit 1 when a symbol's replay failed (the others are still reported), else 0, mismatches or not.
+- A recipe that sets the cross-symbol ``lifecycle.max_open_same_dir`` is refused (exit 2): the per-symbol replay cannot
+  apply it (``u2algo.parts.portfolio.per_symbol_only``).
 
 The recipe and TF are arguments because the state does not record which champion wrote it (``docs/runner.md``).
 """
@@ -40,6 +42,7 @@ from u2algo.engine.costs import cost_r
 from u2algo.engine.metrics import summarize
 from u2algo.engine.positions import Trade
 from u2algo.engine.worker import D1_WARMUP_MS
+from u2algo.parts.portfolio import per_symbol_only
 from u2algo.recipe import Recipe, load_recipe
 from u2algo.runner.paper import DAY_MS, Loader, _px, _utc
 from u2algo.runner.state import DEFAULT_PATH, Store, event_id
@@ -237,6 +240,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             ap.error("--drift needs --recipe and --tf (the champion the runner ran)")
         try:
             recipe = load_recipe(Path(args.recipe))
+            per_symbol_only(recipe)                  # the drift replay is per symbol: a capped recipe fails closed
         except (OSError, ValueError) as e:
             ap.error(str(e))
     if not STATE.is_file():

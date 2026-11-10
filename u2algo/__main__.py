@@ -2,7 +2,8 @@
 
 - ``backtest --recipe PATH --tf {3m,5m,15m} [--symbols CSV] [--costs fills|flat] [--fill-rule through|touch]
   [--out PATH] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--open-holdout --reason TEXT]``: one worker subprocess per
-  symbol (``python -m u2algo.engine.worker``, at most 4 at a time), pooled into the run JSON (default
+  symbol (``python -m u2algo.engine.worker``, at most 4 at a time), capped across symbols by a set
+  ``lifecycle.max_open_same_dir`` (``u2algo.parts.portfolio.cap_same_dir``), pooled into the run JSON (default
   ``research/runs/<recipe>__<hash>__<tf>.json``; ``research/runs-kronos/...`` for a recipe with ``filters.kronos``).
   Validation trades are never written; holdout metrics only with ``--open-holdout``, which also appends the opening
   to ``research/ledger/holdout.jsonl`` and writes to its own file (default ``...__<tf>__holdout.json``; the
@@ -52,6 +53,7 @@ from u2algo.engine.core import COST_MODELS, ENTRY_TFS, RunConfig
 from u2algo.engine.costs import cost_r
 from u2algo.engine.metrics import run_result, search_net_r
 from u2algo.engine.positions import FILL_RULES
+from u2algo.parts import portfolio
 from u2algo.recipe import diff_recipes, load_recipe, recipe_hash
 from u2algo.research import gate, iterate, ledger, losses
 from u2algo.research.bootstrap import lower_bound
@@ -139,7 +141,9 @@ def _run_symbols(recipe_path, tf: str, symbols: list, fill_rule: str, start: int
                  ) -> tuple[Optional[dict], list]:
     """The backtest's worker stage: one ``u2algo.engine.worker`` subprocess per symbol (at most 4 at a time; feature
     cache ``U2ALGO_FEATURES``, default ``data/features``) → ({symbol: SymbolResult}, []), or (None, failed symbols) after
-    printing each failed worker's stderr tail."""
+    printing each failed worker's stderr tail. The recipe's ``lifecycle.max_open_same_dir`` (None = off) caps the
+    workers' outputs across the symbols here (``portfolio.cap_same_dir``), before ``run_result``, the Kronos gate
+    sidecar and a holdout opening read them."""
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault(features.ENV, str(features.DEFAULT_ROOT))
     with tempfile.TemporaryDirectory(prefix="u2algo-run-") as tmp:
@@ -151,7 +155,8 @@ def _run_symbols(recipe_path, tf: str, symbols: list, fill_rule: str, start: int
             print(f"worker {s} failed (exit {done[s].returncode}):\n{done[s].stderr[-4000:]}", file=sys.stderr)
         if failed:
             return None, failed
-        return {s: worker.read_output(outs[s]) for s in symbols}, []
+        results = {s: worker.read_output(outs[s]) for s in symbols}
+    return portfolio.cap_same_dir(results, load_recipe(Path(recipe_path)).lifecycle.max_open_same_dir), []
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:

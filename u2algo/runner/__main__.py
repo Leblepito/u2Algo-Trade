@@ -4,7 +4,9 @@ Wakes at start, then at each entry-TF close + 15 s (UTC-aligned); each wake is o
 (default: the 10 research coins) on live closed klines (``u2algo.data.klines.load``: cached past months read, the
 current month fetched), with the state in ``state/paper.sqlite`` under the working directory and Telegram notifications
 when ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID`` are set (log-only otherwise; see ``.env.example``). ``--once``: one
-wake, then exit. Ctrl+C stops the loop. No exchange keys, no orders.
+wake, then exit. Ctrl+C stops the loop. No exchange keys, no orders. A recipe that sets the cross-symbol
+``lifecycle.max_open_same_dir`` is refused (exit 2): the per-symbol replay cannot apply it
+(``u2algo.parts.portfolio.per_symbol_only``).
 
 ``python -m u2algo.runner report {--daily,--drift} ...``: the paper reports (``u2algo.runner.report``). Running the
 runner continuously and switching champion: ``docs/runner.md``.
@@ -21,6 +23,7 @@ from typing import Optional
 from u2algo.__main__ import SYMBOLS, _csv
 from u2algo.data import klines
 from u2algo.engine.core import ENTRY_TFS
+from u2algo.parts.portfolio import per_symbol_only
 from u2algo.recipe import load_recipe
 from u2algo.runner import notify, paper, report
 from u2algo.runner.state import DEFAULT_PATH, Store
@@ -51,6 +54,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = ap.parse_args(argv)
     try:
         recipe = load_recipe(Path(args.recipe))
+        per_symbol_only(recipe)
     except (OSError, ValueError) as e:
         ap.error(str(e))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
