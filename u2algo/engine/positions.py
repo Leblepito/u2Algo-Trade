@@ -1,6 +1,7 @@
 """Position model: one open position per symbol, stepped on closed entry-TF bars (port of legacy ``Pos`` /
 ``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``; the optional
-``lifecycle.be_at_r`` break-even has no legacy counterpart and is off when unset)."""
+``lifecycle.be_at_r`` break-even and ``lifecycle.close_at_utc_h`` clock exit have no legacy counterpart and are off
+when unset)."""
 from __future__ import annotations
 
 import math
@@ -11,6 +12,14 @@ from u2algo.recipe import Lifecycle
 
 FILL_RULES = ("touch", "through")
 HOUR_MS = 3_600_000
+DAY_MS = 86_400_000
+
+
+def session_deadline(open_t: int, h: int) -> int:
+    """``lifecycle.close_at_utc_h``: the first instant strictly after the fill bar's open time ``open_t`` (ms UTC) whose
+    UTC clock reads ``h``:00 — h:00 of the fill day when that is later than ``open_t``, else h:00 of the next day."""
+    at = int(open_t) - int(open_t) % DAY_MS + h * HOUR_MS
+    return at if at > open_t else at + DAY_MS
 
 
 def reached(up: bool, high: float, low: float, level: float, fill_rule: str) -> bool:
@@ -63,7 +72,9 @@ def excursion(pos: Position, high: float, low: float, fill_bar: bool) -> None:
 
 def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle,
          fill_rule: str) -> bool:
-    """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 → max hold →
+    """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 →
+    ``lc.close_at_utc_h``: a bar opening at or after ``session_deadline(pos.open_t, close_at_utc_h)`` closes the rest at
+    its close, why ``SESSION_END`` (before max hold, so it wins a tie; the fill bar never exits by clock) → max hold →
     ``lc.be_at_r``: a still-open position without TP1 whose bar trades >= ``be_at_r`` R in favour (original risk, as
     ``excursion``'s mfe) is armed and its stop moves to the entry (tightening only) from the next bar's stop check on;
     the fill bar never arms (its extreme may precede the fill) and TP1 never moves an armed stop back. A stop while
@@ -92,6 +103,9 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
     if pos.tp1_hit and not math.isnan(pos.tp2) and reached(pos.dir == 1, high, low, pos.tp2, fill_rule):
         pos.r, pos.why = w1 * r1 + (1.0 - w1) * (pos.tp2 - pos.entry) * pos.dir / pos.risk, "TP2"
         return True
+    if lc.close_at_utc_h is not None and t >= session_deadline(pos.open_t, lc.close_at_utc_h):
+        pos.r, pos.why = live(close), "SESSION_END"
+        return True
     if t - pos.open_t >= lc.max_hold_h * HOUR_MS:
         pos.r, pos.why = live(close), "MAX_HOLD"
         return True
@@ -104,7 +118,7 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
 
 def legs(pos: Position, lc: Lifecycle) -> list[tuple[float, str]]:
     """Exit legs of a closed position as (weight, "maker" | "taker"): TP fills are resting limits (maker); stops,
-    break-even and max-hold exits are taker."""
+    break-even, session-end and max-hold exits are taker."""
     if not pos.tp1_hit:
         return [(1.0, "maker")] if pos.why == "TP1" else [(1.0, "taker")]
     w1 = lc.tp1_close_pct / 100.0

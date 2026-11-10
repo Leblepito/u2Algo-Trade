@@ -10,6 +10,10 @@ known at i (SEEN, bias gate, replace same-direction pending); (3) advance pendin
 and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
 (the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
 ``positions.step``: not a veto, so no funnel key and no event kind of its own; its exits are ``CLOSED``, why ``BE``).
+The ``lifecycle.close_at_utc_h`` clock exit also lives in ``positions.step``: a post-fill bar of the open position whose
+open time is at or after ``positions.session_deadline(open_t, close_at_utc_h)`` (the first close_at_utc_h:00 UTC
+strictly after the fill bar's open) closes it at the bar's close after the stop / TP1 / TP2 checks and before MAX_HOLD;
+not a veto either (no funnel key, no event kind): its exits are ``CLOSED``, why ``SESSION_END``, the rest a taker leg.
 ``lifecycle.tp1_at_r`` acts on the fill only (``u2algo.parts.tp.fill_targets``): the position's TP1 is the limit ±
 tp1_at_r · |limit − stop| and its TP2 the picked TP1 (the picked TP2 is dropped); arming (RR_LT_MIN / NO_TARGET) and
 the resting limit (MISSED, EXPIRED, BIAS_FLIP) keep the picked pair. Not a veto: no funnel key, no event kind of its
@@ -28,7 +32,8 @@ middle candle has no range or |close − open| below fvg_body_min · (high − l
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level
 strictly past TP1 in the trade direction, from the limit, stop and close of bar i and the pool as of bar i; armed
-setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) → RR_GT_MAX
+setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / SESSION_END / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) →
+RR_GT_MAX
 (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the limit, |tp1 − limit| > max_rr · |limit − stop|,
 all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → KRONOS_EARLY /
 KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
