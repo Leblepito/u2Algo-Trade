@@ -23,6 +23,11 @@ arm, ``u2algo.parts.tp.rr_gt_max``), which may be absent from the tp block (= nu
 ``tp.single_target`` (absent / null / false = off; only true enters the hash): a setup whose picked TP2 exists does not
 arm, so every armed setup is single-target (``u2algo.parts.tp.tp2_present``); it may be absent from the tp block.
 
+The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the Asian range [0, 8) h UTC swept in
+[8, 13) h UTC, close back inside) uses none of the optional trigger keys (all must be null) and needs trigger.tf <= 1h,
+so every bar opening in [8, 13) closes by 13:00; ``swing_len`` stays required (> 0), unused by the trigger itself (the
+``HTF_LIQ`` tp pool still reads it, as for every kind). A new enum value: existing recipe hashes are unchanged.
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -40,7 +45,7 @@ import yaml
 from u2algo.kronos.predictor import MAX_CONTEXT as KRONOS_MAX_CONTEXT
 from u2algo.timeframes import TF_MS
 
-TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep")
+TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep")
 STRUCTURE_KINDS = ("none", "choch")
 ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
 PRICES = ("touch", "ce")
@@ -210,7 +215,8 @@ _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": S
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
 _TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
                  "htf_sweep": set(),
-                 "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"}}
+                 "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"},
+                 "asian_range_sweep": set()}
 _TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars"}
 
 
@@ -308,6 +314,9 @@ def _consistency(r: Recipe) -> list:
             e.append(f"trigger.{k}: required by trigger kind {r.trigger.kind!r}")
         elif k not in uses and v is not None and not (k == "sweep_tf" and r.trigger.kind == "pin_sweep"):
             e.append(f"trigger.{k}: not used by trigger kind {r.trigger.kind!r}; must be null")
+    if r.trigger.kind == "asian_range_sweep" and TF_MS[r.trigger.tf] > TF_MS["1h"]:
+        e.append(f"trigger.tf: trigger kind 'asian_range_sweep' needs a bar of at most 1h (every bar opening in "
+                 f"[8, 13) UTC closes by 13:00), got {r.trigger.tf!r}")
     if (r.structure.kind == "choch") != (r.structure.window_h is not None):
         e.append("structure.window_h: must be set exactly when structure.kind is 'choch'")
     if r.entry.zone == "break_window_ob_bb" and (r.trigger.kind != "htf_wick" or r.structure.kind != "none"):

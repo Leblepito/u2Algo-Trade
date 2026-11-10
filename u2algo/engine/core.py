@@ -15,6 +15,12 @@ tp1_at_r · |limit − stop| and its TP2 the picked TP1 (the picked TP2 is dropp
 the resting limit (MISSED, EXPIRED, BIAS_FLIP) keep the picked pair. Not a veto: no funnel key, no event kind of its
 own. Only data closed by bar i's close is used.
 
+Setup-stage funnel keys (``trigger.build_setups``, counted before the bar loop, the funnel the run starts from): pin
+PINS / NO_SWEEP; ``trigger.kind`` ``asian_range_sweep`` counts UTC days with at least one ``trigger.tf`` bar opening in
+[8, 13): NO_ASIAN_RANGE (the day's [0, 8) bars incomplete or of zero height; the day emits nothing) and
+NO_MANIPULATION (a range, but no bar in [8, 13) with a wick beyond it and a close back inside); each of its setups is
+then SEEN on the entry bar opening at its trigger bar's close (``u2algo.parts.trigger``).
+
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
 middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;

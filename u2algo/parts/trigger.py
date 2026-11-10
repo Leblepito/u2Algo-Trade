@@ -3,6 +3,17 @@
 - ``htf_wick``  legacy ``htf_wicks`` (Pine f_mpaHtf): structure break, then a small-body rejection-wick candle.
 - ``htf_sweep`` legacy ``htf_sweeps`` (Pine f_sweepHtf): wick beyond an unswept swing, close back inside.
 - ``pin_sweep`` legacy pin ``build_setups``: pin candle → same-direction sweep inside it → FVG displacement.
+- ``asian_range_sweep`` (H-e2-i1-seed-2): the Asian range of the UTC day swept in the London window, close back
+  inside — the §4.2 reversal reading (efloud_reference_videos_analysis.md:311, :316): wick above the Asian high + close
+  back inside → short, below the low → long. Fixed clock, not recipe keys (efloud_trade_agents_team.md:294, :299-300):
+  ASIA = [0, 8) h UTC, LONDON = [8, 13) h UTC, hour = (t // 1 h) % 24 of the bar open. Per UTC day D, on the closed
+  ``trigger.tf`` bars (<= 1h, ``u2algo.recipe``): range = max(high) / min(low) of the bars of D opening in ASIA, defined
+  only when all 8 h / trigger.tf of them are present and high > low. Each bar k of D opening in LONDON: SHORT when
+  high > range high and close < range high, LONG when low < range low and close > range low (strict; both → the short,
+  as htf_sweeps). Every qualifying bar is a setup in the htf_sweep shape (key = anchor_t = t[k], ext = its high / low,
+  level = the swept range side); no once-per-day state (a later one replaces / takes an earlier pending one in the
+  engine). Funnel, per day D with at least one bar opening in LONDON: ``NO_ASIAN_RANGE`` (no range; D emits nothing),
+  ``NO_MANIPULATION`` (a range, no qualifying bar). The range is complete at 08:00, before any LONDON bar opens.
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
@@ -21,6 +32,12 @@ from u2algo.legacy.ict_pin_fvg_eval import NEVER, fvg_displacement, pin_bars
 from u2algo.legacy.ict_sweep_eval import htf_sweeps, htf_wicks
 from u2algo.recipe import Trigger
 from u2algo.timeframes import TF_MS
+
+ASIA_H = (0, 8)          # ACCUMULATION, UTC hours [start, end): efloud_trade_agents_team.md:294
+LONDON_H = (8, 13)       # MANIPULATION, UTC hours [start, end): efloud_trade_agents_team.md:299-300
+NO_ASIAN_RANGE = "NO_ASIAN_RANGE"
+NO_MANIPULATION = "NO_MANIPULATION"
+_HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
 
 
 @dataclass(frozen=True)
@@ -97,11 +114,48 @@ def _pin_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel:
     return out
 
 
+def _asian_setups(trig: Trigger, t: np.ndarray, data: dict, funnel: Counter) -> list:
+    """``asian_range_sweep`` (module docstring); each setup registers on the entry bar opening exactly at its bar's
+    close t[k] + trigger.tf (``_bar_at``; none → dropped, as htf_sweep)."""
+    df, ms = data[trig.tf], TF_MS[trig.tf]
+    tt = df.index.to_numpy(dtype=np.int64)
+    h, l, c = (df[k].to_numpy(dtype=float) for k in ("high", "low", "close"))
+    hour = (tt // _HOUR) % 24
+    n_asia = (ASIA_H[1] - ASIA_H[0]) * _HOUR // ms
+    out = []
+    for day in np.unique(tt[(hour >= LONDON_H[0]) & (hour < LONDON_H[1])] // _DAY):
+        d0 = int(day) * _DAY
+        a0, a1, m0, m1 = (int(x) for x in np.searchsorted(tt, [d0 + hh * _HOUR for hh in (*ASIA_H, *LONDON_H)]))
+        complete = np.array_equal(tt[a0:a1], d0 + ASIA_H[0] * _HOUR + ms * np.arange(n_asia, dtype=np.int64))
+        hi, lo = (h[a0:a1].max(), l[a0:a1].min()) if complete else (math.nan, math.nan)
+        if not hi > lo:                                  # incomplete, zero height (or NaN prices): no range
+            funnel[NO_ASIAN_RANGE] += 1
+            continue
+        hit = False
+        for k in range(m0, m1):
+            if h[k] > hi and c[k] < hi:
+                d, ext, level = -1, h[k], hi
+            elif l[k] < lo and c[k] > lo:
+                d, ext, level = 1, l[k], lo
+            else:
+                continue
+            hit = True
+            i = _bar_at(t, int(tt[k]) + ms)
+            if i is not None:
+                out.append(Setup(d, int(tt[k]), float(ext), int(tt[k]), i, i, i, level=float(level)))
+        if not hit:
+            funnel[NO_MANIPULATION] += 1
+    return out
+
+
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
-    """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP)."""
+    """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP;
+    asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel
     if trig.kind == "htf_sweep":
         return _sweep_setups(trig, t, data), funnel
+    if trig.kind == "asian_range_sweep":
+        return _asian_setups(trig, t, data, funnel), funnel
     return _pin_setups(trig, entry_tf, t, data, funnel), funnel
