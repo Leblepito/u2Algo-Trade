@@ -20,8 +20,10 @@ NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_c
 middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
 ``u2algo.parts.entry``) → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
-f_sweepArm) → RR_LT_MIN / NO_TARGET → KRONOS_EARLY / KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model
-only sees setups that would otherwise arm; ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
+f_sweepArm) → RR_LT_MIN / NO_TARGET → RR_GT_MAX (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the
+limit, |tp1 − limit| > max_rr · |limit − stop|, all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → KRONOS_EARLY /
+KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
+``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
 before SL_INVALID and has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken
 extreme, the close inside it), and on the legacy 10-coin cache the pin candidate list is empty whenever a setup arms, so
 max_pending never binds (Task 3 report).
@@ -50,7 +52,7 @@ from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d, min_risk, off_session
 from u2algo.parts.kronos_filter import KronosFilter
-from u2algo.parts.tp import Targets, fill_targets
+from u2algo.parts.tp import Targets, fill_targets, rr_gt_max
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe, SessionUtc
 from u2algo.timeframes import TF_MS
@@ -226,6 +228,10 @@ class _Run:
         tp1, tp2, miss = self.targets.pick(i, d, z.px, abs(z.px - stop), cl)
         if miss:
             f[miss] += 1
+            return
+        far = rr_gt_max(r.tp.max_rr, z.px, stop, tp1)
+        if far:
+            f[far] += 1
             return
         veto = self.kronos.check(int(self.ch.t[i]) + self.entry_ms, d) if self.kronos is not None else None
         if veto:

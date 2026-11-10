@@ -10,6 +10,10 @@ entry bar's close.
 
 ``fill_targets`` (``lifecycle.tp1_at_r``) turns the armed limit's picked pair into the open position's targets on the
 fill; arming and the resting limit keep the picked pair.
+
+``rr_gt_max`` (``tp.max_rr``) caps the picked TP1 at arming: a setup whose TP1 lies strictly beyond max_rr R of the
+limit (R = |limit − stop|, the risk ``tp.min_rr`` reads) does not arm (``RR_GT_MAX``); limit, stop and TP1 are all
+fixed on the closed arming bar (``u2algo.engine.core``).
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ from u2algo.timeframes import TF_MS
 
 LIQ_TAGS = {"HTF_LIQ", "LIQ", "EQ"}
 _TAG = {"EQH": "EQ", "EQL": "EQ"}         # legacy tag -> pool tag (others unchanged)
+RR_GT_MAX = "RR_GT_MAX"
 
 
 def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: list, min_rr: float):
@@ -50,6 +55,12 @@ def fill_targets(tp1_at_r: Optional[float], dir: int, limit: float, stop: float,
     if tp1_at_r is None:
         return tp1, tp2
     return limit + dir * tp1_at_r * abs(limit - stop), tp1
+
+
+def rr_gt_max(max_rr: Optional[float], limit: float, stop: float, tp1: float) -> Optional[str]:
+    """``RR_GT_MAX`` when ``max_rr`` is set and the picked ``tp1`` lies strictly beyond max_rr R of the ``limit``:
+    |tp1 − limit| > max_rr · |limit − stop|; else None (arms)."""
+    return RR_GT_MAX if max_rr is not None and abs(tp1 - limit) > max_rr * abs(limit - stop) else None
 
 
 class Targets:

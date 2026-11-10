@@ -17,7 +17,9 @@ many R of the original risk and the picked TP1 becomes its TP2, the picked TP2 i
 pair, ``u2algo.parts.tp.fill_targets``), which may be absent from the lifecycle block (= null = off). The same holds
 for the block ``filters.session_utc`` ``{start_h, end_h}`` (integers, 0 <= start_h < end_h <= 24, no wrap past
 midnight; both keys required, no other key): a resting limit reached on an entry bar whose open hour (UTC) lies outside
-[start_h, end_h) is cancelled instead of filled (``u2algo.parts.filters.off_session``).
+[start_h, end_h) is cancelled instead of filled (``u2algo.parts.filters.off_session``). The same holds for the scalar
+``tp.max_rr`` (a number > tp.min_rr: a setup whose picked TP1 lies strictly beyond that many R of the limit does not
+arm, ``u2algo.parts.tp.rr_gt_max``), which may be absent from the tp block (= null = off).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -84,6 +86,7 @@ class TakeProfit:
     pool: tuple
     source_tf: str
     min_rr: float
+    max_rr: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -187,7 +190,8 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
     Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
-    TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float},
+    TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float,
+                 "max_rr": _opt(_float)},
     Bias1d: {"len": _int},
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
@@ -196,7 +200,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float)},
 }
 # keys that may be absent (= null = the default, off)
-_OPTIONAL = {Entry: {"fvg_body_min"}, Lifecycle: {"be_at_r", "tp1_at_r"}}
+_OPTIONAL = {Entry: {"fvg_body_min"}, TakeProfit: {"max_rr"}, Lifecycle: {"be_at_r", "tp1_at_r"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -259,6 +263,7 @@ def _consistency(r: Recipe) -> list:
                     ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
                     ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
                     ("structure.window_h", r.structure.window_h), ("tp.min_rr", r.tp.min_rr),
+                    ("tp.max_rr", r.tp.max_rr),
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
                     ("lifecycle.max_pending", r.lifecycle.max_pending),
                     ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None),
@@ -272,6 +277,9 @@ def _consistency(r: Recipe) -> list:
     v = r.lifecycle.tp1_at_r
     if v is not None and v >= r.tp.min_rr:               # the picked TP1 (reward >= / > min_rr) lies beyond the leg
         e.append(f"lifecycle.tp1_at_r: must be < tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
+    v = r.tp.max_rr
+    if v is not None and v <= r.tp.min_rr:               # a cap at or below the floor would reject every pick
+        e.append(f"tp.max_rr: must be > tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
         e.append(f"filters.kronos.lookback: must be <= {KRONOS_MAX_CONTEXT} (Kronos max_context), got {k.lookback!r}")
     for path, v in (("filters.kronos.min_move_pct", k.min_move_pct if k else None),
@@ -351,12 +359,12 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` is left out, as
-    before it existed)."""
+    ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``entry.fvg_body_min`` / ``tp.max_rr`` is
+    left out, as before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
-                   ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min")):
+                   ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("entry", "fvg_body_min"), ("tp", "max_rr")):
         if d[sec][k] is None:
             del d[sec][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
