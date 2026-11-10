@@ -3,6 +3,15 @@
 - ``htf_wick``  legacy ``htf_wicks`` (Pine f_mpaHtf): structure break, then a small-body rejection-wick candle.
 - ``htf_sweep`` legacy ``htf_sweeps`` (Pine f_sweepHtf): wick beyond an unswept swing, close back inside.
 - ``pin_sweep`` legacy pin ``build_setups``: pin candle → same-direction sweep inside it → FVG displacement.
+  ``trigger.sweep_vol_mult`` (H-e2-i2-3m-1; efloud_reference_videos_analysis.md:309-312 step 3 'Volume spike on sweep
+  candle', :364 'volume > 2x average'), set: after sw = the earliest same-direction sweep inside the pin (the unchanged
+  legacy pick) and before the displacement, with df_sw = data[sweep_tf or entry_tf] and j = the row of sw.t in df_sw,
+  the pin needs volume[j] >= sweep_vol_mult · mean(volume[j - 20 .. j - 1]) (``VOL_SMA_LEN`` = 20 rows, a constant:
+  SMA(volume, 20) of the sweep_tf rows closed before the sweep candle opens; the sweep candle lies inside the pin, so it
+  has closed when the pin registers; sweep_tf = trigger.tf makes it the pin bar itself). Fail-closed: fewer than 20
+  rows before j, a NaN volume in the window (or on row j) or a mean <= 0 fails. A failing pin emits no setup and counts
+  ``NO_VOL_SPIKE`` (so never NO_SWEEP / NO_15M_FVG / DISP_TAKEN); no later sweep of the pin is tried, so the setups are
+  a subset of the key-null ones. Null: volume is not read.
 - ``asian_range_sweep`` (H-e2-i1-seed-2): the Asian range of the UTC day swept in the London window, close back
   inside — the §4.2 reversal reading (efloud_reference_videos_analysis.md:311, :316): wick above the Asian high + close
   back inside → short, below the low → long. Fixed clock, not recipe keys (efloud_trade_agents_team.md:294, :299-300):
@@ -37,6 +46,8 @@ ASIA_H = (0, 8)          # ACCUMULATION, UTC hours [start, end): efloud_trade_ag
 LONDON_H = (8, 13)       # MANIPULATION, UTC hours [start, end): efloud_trade_agents_team.md:299-300
 NO_ASIAN_RANGE = "NO_ASIAN_RANGE"
 NO_MANIPULATION = "NO_MANIPULATION"
+NO_VOL_SPIKE = "NO_VOL_SPIKE"
+VOL_SMA_LEN = 20         # trigger.sweep_vol_mult baseline: SMA(volume, 20) of the sweep_tf rows before the sweep candle
 _HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
 
 
@@ -84,8 +95,21 @@ def _sweep_setups(trig: Trigger, t: np.ndarray, data: dict) -> list:
     return out
 
 
+def _vol_spike(v: np.ndarray, j: int, mult: float) -> bool:
+    """``trigger.sweep_vol_mult``: v[j] >= mult · mean(v[j - VOL_SMA_LEN .. j - 1]); False (fail-closed) for fewer than
+    VOL_SMA_LEN rows before j, a NaN in the window or a mean <= 0 (a NaN v[j] compares False)."""
+    if j < VOL_SMA_LEN:
+        return False
+    base = v[j - VOL_SMA_LEN:j]
+    if np.isnan(base).any():
+        return False
+    mean = float(base.mean())
+    return mean > 0 and bool(v[j] >= mult * mean)
+
+
 def _pin_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel: Counter) -> list:
-    """Port of legacy pin ``build_setups`` with the entry TF instead of 5m and the pin TF instead of 1h."""
+    """Port of legacy pin ``build_setups`` with the entry TF instead of 5m and the pin TF instead of 1h; a set
+    ``trigger.sweep_vol_mult`` drops pins whose earliest sweep has no volume spike (module docstring)."""
     tf, pin_ms = TF_MS[entry_tf], TF_MS[trig.tf]
     sw_tf = trig.sweep_tf or entry_tf
     df_sw, sw_ms = data[sw_tf], TF_MS[sw_tf]
@@ -93,6 +117,7 @@ def _pin_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel:
     sw_t = [s.t for s in sweeps]
     t_sw = df_sw.index.to_numpy(dtype=np.int64)
     o, h, l, c = (df_sw[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    vol = None if trig.sweep_vol_mult is None else df_sw["volume"].to_numpy(dtype=float)
     out = []
     for pin in pin_bars(data[trig.tf], trig.body_max, trig.wick_mult, trig.wick_min):
         if pin.t + pin_ms - tf < t[0] or pin.t + pin_ms > t[-1] + tf:
@@ -103,8 +128,12 @@ def _pin_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel:
             funnel["NO_SWEEP"] += 1
             continue
         sw = min(hits, key=lambda s: s.t)                    # earliest sweep inside the pin (legacy sweep_in_pin)
+        j = int(np.searchsorted(t_sw, sw.t))                 # the sweep candle's row in df_sw
+        if vol is not None and not _vol_spike(vol, j, trig.sweep_vol_mult):
+            funnel[NO_VOL_SPIKE] += 1                        # pure filter: no later sweep of the pin is tried
+            continue
         ext = pin.low if pin.dir == 1 else pin.high
-        k, why = fvg_displacement(o, h, l, c, int(np.searchsorted(t_sw, sw.t)), pin.dir, ext, trig.disp_bars)
+        k, why = fvg_displacement(o, h, l, c, j, pin.dir, ext, trig.disp_bars)
         reg = _known_i(t, pin.t + pin_ms, tf)
         dk = _known_i(t, int(t_sw[k]) + sw_ms, tf)
         if why:
@@ -149,8 +178,8 @@ def _asian_setups(trig: Trigger, t: np.ndarray, data: dict, funnel: Counter) -> 
 
 
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
-    """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP;
-    asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days)."""
+    """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP,
+    NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel

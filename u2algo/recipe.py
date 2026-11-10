@@ -35,6 +35,11 @@ The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the 
 so every bar opening in [8, 13) closes by 13:00; ``swing_len`` stays required (> 0), unused by the trigger itself (the
 ``HTF_LIQ`` tp pool still reads it, as for every kind). A new enum value: existing recipe hashes are unchanged.
 
+The scalar ``trigger.sweep_vol_mult`` (a number > 0, bool rejected; only with ``trigger.kind`` 'pin_sweep', non-null
+with any other kind is an error: the pin's earliest same-direction sweep candle needs volume >= sweep_vol_mult x the
+mean volume of the 20 sweep_tf rows before it, else the pin emits no setup, funnel ``NO_VOL_SPIKE``;
+``u2algo.parts.trigger``) may be absent from the trigger block (= null = off) and is then left out of the hash.
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -72,6 +77,7 @@ class Trigger:
     wick_min: Optional[float]
     sweep_tf: Optional[str]
     disp_bars: Optional[int]
+    sweep_vol_mult: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -205,7 +211,7 @@ _INTERVAL = _enum(*TF_MS)
 SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Trigger: {"kind": _enum(*TRIGGER_KINDS), "tf": _INTERVAL, "swing_len": _int, "wait_bars": _opt(_int),
               "body_max": _opt(_float), "wick_mult": _opt(_float), "wick_min": _opt(_float),
-              "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int)},
+              "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int), "sweep_vol_mult": _opt(_float)},
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
     Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
@@ -220,7 +226,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
                 "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
 }
 # keys that may be absent (= null = the default, off)
-_OPTIONAL = {Entry: {"fvg_body_min"}, TakeProfit: {"max_rr", "single_target"},
+_OPTIONAL = {Trigger: {"sweep_vol_mult"}, Entry: {"fvg_body_min"}, TakeProfit: {"max_rr", "single_target"},
              Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
@@ -229,7 +235,8 @@ _TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
                  "htf_sweep": set(),
                  "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"},
                  "asian_range_sweep": set()}
-_TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars"}
+_TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars", "sweep_vol_mult"}
+_PIN_MAY_SET = {"sweep_tf", "sweep_vol_mult"}           # pin_sweep: null or set; every other kind: null
 
 
 def _keys(raw: Any, path: str, allowed: set, required: set, errors: list) -> bool:
@@ -284,6 +291,7 @@ def _consistency(r: Recipe) -> list:
     for path, v in [("trigger.swing_len", r.trigger.swing_len), ("trigger.wait_bars", r.trigger.wait_bars),
                     ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
                     ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
+                    ("trigger.sweep_vol_mult", r.trigger.sweep_vol_mult),
                     ("structure.window_h", r.structure.window_h), ("tp.min_rr", r.tp.min_rr),
                     ("tp.max_rr", r.tp.max_rr),
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
@@ -328,7 +336,7 @@ def _consistency(r: Recipe) -> list:
         v = getattr(r.trigger, k)
         if k in uses and v is None:
             e.append(f"trigger.{k}: required by trigger kind {r.trigger.kind!r}")
-        elif k not in uses and v is not None and not (k == "sweep_tf" and r.trigger.kind == "pin_sweep"):
+        elif k not in uses and v is not None and not (k in _PIN_MAY_SET and r.trigger.kind == "pin_sweep"):
             e.append(f"trigger.{k}: not used by trigger kind {r.trigger.kind!r}; must be null")
     if r.trigger.kind == "asian_range_sweep" and TF_MS[r.trigger.tf] > TF_MS["1h"]:
         e.append(f"trigger.tf: trigger kind 'asian_range_sweep' needs a bar of at most 1h (every bar opening in "
@@ -389,13 +397,14 @@ def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``lifecycle.close_at_utc_h`` /
-    ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` is left out, as before it existed; so is a
-    ``tp.single_target`` that is not true)."""
+    ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` / ``trigger.sweep_vol_mult`` is left out,
+    as before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("lifecycle", "close_at_utc_h"),
-                   ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"), ("tp", "max_rr")):
+                   ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"), ("tp", "max_rr"),
+                   ("trigger", "sweep_vol_mult")):
         if d[sec][k] is None:
             del d[sec][k]
     if d["tp"]["single_target"] is not True:
