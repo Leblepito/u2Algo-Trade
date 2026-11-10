@@ -161,6 +161,7 @@ def _arm(monkeypatch, recipe, d, px, ext, close, cands=(), targets=None, kronos=
     run.r, run.rule, run.entry_ms, run.kronos = recipe, "through", M5, kronos
     run.ch = SimpleNamespace(t=np.array([T0 + 80 * H], dtype=np.int64), c=np.array([close]), atr14=np.array([atr]))
     run.funnel, run.cands, run.pending, run.targets = Counter(), list(cands), [], targets or _Targets()
+    run.events = []                                                   # paper-runner lifecycle log (Plan C)
     run.arm(0, Setup(dir=d, key=7, ext=ext, anchor_t=0, reg_i=0, act_i=0, win_i=0), None)
     return run
 
