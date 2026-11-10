@@ -1,0 +1,52 @@
+# c2-fvg-ob challenger (H-e1-i8-15m-2), new base e1-i4-c2-fvg-ob-1 (15m pin lineage, 481751f933ec): sample size.
+# pin_sweep displacement window (u2algo/legacy/ict_pin_fvg_eval.py fvg_displacement, n_bars = trigger.disp_bars):
+# after the sweep candle s on sweep_tf (15m), the FVG's middle candle k-1 must lie in s+1..s+disp_bars, so the
+# FVG-completing candle k in s+2..s+disp_bars+1; outcome known only when candle k has closed (no look-ahead).
+# disp_bars 4 -> 6 widens that window by two 15m candles; a pin whose sweep is followed by price beyond the pin tip
+# inside the window still fails (DISP_TAKEN), so the wider window only adds late displacements, never earlier ones.
+# Evidence (research/runs/e1-i4-c2-fvg-ob-1__481751f933ec__15m.json): search n 89, net_avg_r 0.12314643833853334;
+# funnel NO_15M_FVG 5325, DISP_TAKEN 2630, ARMED 171, FILLED 124.
+# Champion 15m (`python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`): n 186,
+# losers 132, never_worked 43, loss_share 0.32575757575757575.
+# Falsifiable: search n > 89, the added trades' net avg R > 0, NO_15M_FVG falls.
+# Old base wick_4h gets no challenger: _consistency requires disp_bars null for htf_wick.
+# Change (one field): trigger.disp_bars 4 -> 6. Everything else = e1-i4-c2-fvg-ob-1.
+name: e1-i8-c2-fvg-ob-1
+meta:
+  hypothesis: H-e1-i8-15m-2
+  base: e1-i4-c2-fvg-ob-1
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 6           # CHANGED 4 -> 6: displacement FVG may complete within 6 sweep_tf candles after the sweep candle
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

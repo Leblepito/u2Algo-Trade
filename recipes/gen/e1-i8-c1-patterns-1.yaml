@@ -1,0 +1,61 @@
+# e1-i8 improve, H-e1-i8-3m-2 (C1 confirmation quality), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897):
+# the closed 1h pin's rejection wick must carry the reference 2:1 wick/body ratio (c1-patterns.md: "the reference
+# 2:1 wick/body is wick_mult: 2.0"; efloud_trade_agents_team.md "Min wick/body ratio: 2:1";
+# efloud_reference_videos_analysis.md "Long wick (>2x body)") before a 15m sweep inside it can arm the setup.
+# Base flow: 1h pin (body <= 0.40 range, wick >= wick_mult * body and >= 0.40 range) -> 15m sweep inside the pin's
+# hour -> 15m FVG displacement within disp_bars 2 -> entry-TF CHoCH within 4h -> limit at the pre-CHoCH FVG edge;
+# fills only 00-17 UTC; TP1 = opposite liquidity (HTF_LIQ, LIQ, EQ), tp1_at_r 1.0.
+# Change (one field): trigger.wick_mult 1.5 -> 2.0. body_max / wick_min / sweep_tf / disp_bars / structure / entry /
+# filters / lifecycle unchanged.
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`, search):
+# n 205, 106 winners / 99 losers, avg_net_r -0.03547250319251671; by_why SL n 99, avg_net_r -1.0976612985234273;
+# never_worked 51 losers, loss_share 0.5151515151515151; reached_1r_then_lost 1
+# loser, loss_share 0.010101010101010102; median_bars_held winners 107.5 vs losers 25. Funnel (same run JSON): PINS
+# 132910, SEEN 12601, ARMED 566, FILLED 334, TAKEN 335.
+# The pin-level split (trades on pins seen only in the wick_mult 1.5 runs vs pins that also pass 2.0) is the
+# controller's measurement in H-e1-i8-3m-2's rationale; this file only implements it.
+# Ledger: wick_mult 2.0 on the pin lineage = e1-i2-c1-patterns-2 (9e70df3a2882) 3m n 392 net -0.15910839008863414 and
+# e1-i2-comparator-1 (91285028e8f5) 3m n 336 net -0.1533883266049473; never on the de3f5dd33897 lineage.
+# Funnel keys this should move: PINS / SEEN / ARMED / FILLED down; never_worked loss_share down.
+# Expected side effect (from the hypothesis): the 15m run loses n and mean (the 15m pin lineage gains from looser pins).
+name: e1-i8-c1-patterns-1
+meta:
+  hypothesis: H-e1-i8-3m-2
+  base: e1-i6-s3-regime-2
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0             # H-e1-i8-3m-2: was 1.5; reference 2:1 rejection wick / body
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

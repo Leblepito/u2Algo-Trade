@@ -1,0 +1,57 @@
+# e1-i8 improve, H-e1-i8-5m-1 (S2 target choice: a further unswept opposite level past TP1 = stacked opposite
+# liquidity), old base = 5m champion e1-i2-e1-sizing-2 (39b39faeef6a). Only change: tp.single_target absent -> true
+# (NEW tp part, part request `tp_single_target`; until it exists this file does not validate: tp.single_target is an
+# unknown key). At arming, on the closed bar, right after RR_LT_MIN / NO_TARGET: a setup whose picked TP2 exists (the
+# nearest_strict `beyond` list holds another pool level past the picked TP1 in the trade direction) does not arm,
+# funnel TP2_PRESENT. Limit, stop and TP1 are unchanged, so every fill is single-target and closes 100 % at TP1.
+# Evidence (search_trades of research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json, printed by `.venv/Scripts/python
+# -c` over trade['tp2'] is None / not None; loser = r <= 0.05 as `u2algo losses`):
+#   all losers 232; two-target n 262, losers 197, avg_net_r -0.12641994667279563, net_total -33.12202602827246;
+#   single-target n 56, losers 35, avg_net_r 0.47916531256555067, net_total 26.833257503670836.
+#   Median TP1 R:R single 3.8241351118699116 vs two 3.162732425718835 (the kept TP1 is not nearer).
+#   By year single / two avg_net_r: 2023 0.5030001178591869 / 0.04905080244555016, 2024 0.5771542751450262 /
+#   -0.227712091793017, 2025 0.337245280085045 / -0.2610686356078377. Long 0.5439207093585633 / -0.1708794826809005,
+#   short 0.4044475470351515 / -0.08127641780302763. 61 of the 73 reached_1r_then_lost losers are two-target.
+# Risks: LINKUSDT n 6 supplies 13.221680478591862 of the single-target net 26.833257503670836 (single-target ex-LINK
+# n 50, avg_net_r 0.2722315405015795); search n falls to ~56 (in-sample subset; freed max_pending slots and the
+# one-position rule can admit other trades); validation may stay under 15. The backtest decides.
+# Keys expected to move: funnel TP2_PRESENT appears, ARMED 655 down, search n 318 down, TP2 / BE exits vanish.
+name: e1-i8-s2-levels-1
+meta:
+  hypothesis: H-e1-i8-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: s2-levels
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true    # H-e1-i8-5m-1 (new part tp_single_target): picked TP2 exists -> TP2_PRESENT, no arm
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

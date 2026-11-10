@@ -1,0 +1,60 @@
+# e1-i8 improve, H-e1-i8-3m-2 (C1 confirmation quality), new base = latest merged recipe e1-i7-comparator-3: the
+# closed 4h rejection candle must carry the reference 2:1 wick/body ratio (c1-patterns.md: "the reference 2:1
+# wick/body is wick_mult: 2.0"; efloud_trade_agents_team.md "Min wick/body ratio: 2:1";
+# efloud_reference_videos_analysis.md "Long wick (>2x body)") before the setup arms.
+# Base flow: 4h structure break -> within wait_bars 6 a closed 4h candle with body <= 0.40 range, wick >= wick_mult *
+# body and >= 0.40 range -> limit in the break-window OB/BB; bias_1d, fills only 08-17 UTC, min_risk_pct 1.0,
+# tp.max_rr 2.0, be_at_r 0.3. structure none, so the closed 4h wick candle is the only confirmation.
+# Change (one field): trigger.wick_mult 1.5 -> 2.0. Everything else = e1-i7-comparator-3. In htf_wick the scan keeps
+# looking until wait_bars when a candle fails the ratio, so a later, cleaner rejection can still arm.
+# Evidence: e1-i7-comparator-3 has no run yet. Ledger (research/ledger/iterations.jsonl, search split):
+# e1-i7-e2-trade-mgmt-2 (a8a3e5756aa6; = this base without tp.max_rr) 3m n 1, net -1.0739653621835408; 15m n 25, net
+# 0.2896074525415882. e1-i7-s2-levels-1 (cef189379fff) 3m n 10, net -0.8752424414262514. The same one-field change on
+# bare wick_4h = e1-i2-c1-patterns-1 (e7366c9d4b6f): 3m n 65, net -0.34360766900063355 vs wick_4h (2f7ff8bf04e4) 3m
+# n 76, net -0.5298068786747617; 15m n 174, net -0.2175635986065278 vs wick_4h 15m n 186, net -0.12909674258941772.
+# Caveat: at 3m this base's lineage already sits at n 1-10 (controller e1-i7: stacked filters leave n < 30), and this
+# change can only remove arms, so this 3m challenger is not expected to reach the n gate; written because the improve
+# contract requires one challenger per base.
+# Funnel keys this should move: SEEN / ARMED / FILLED down; never_worked loss_share down.
+name: e1-i8-c1-patterns-2
+meta:
+  hypothesis: H-e1-i8-3m-2
+  base: e1-i7-comparator-3
+  agent: c1-patterns
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 2.0             # H-e1-i8-3m-2: was 1.5; reference 2:1 rejection wick / body
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 2.0
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}
+  min_risk_pct: 1.0
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3

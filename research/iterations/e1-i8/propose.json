@@ -1,0 +1,56 @@
+{
+ "recipes": [
+  "recipes/gen/e1-i8-c1-patterns-1.yaml",
+  "recipes/gen/e1-i8-c1-patterns-2.yaml",
+  "recipes/gen/e1-i8-c2-fvg-ob-1.yaml",
+  "recipes/gen/e1-i8-s2-levels-1.yaml",
+  "recipes/gen/e1-i8-s2-levels-2.yaml",
+  "recipes/gen/e1-i7-comparator-3.yaml"
+ ],
+ "parts": [
+  "tp_single_target"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e1-i8-5m-1",
+   "change": "New tp part `tp.single_target: true` (bool, absent = off): at arming, after RR_LT_MIN / NO_TARGET, a setup whose picked TP2 exists (the nearest_strict `beyond` list holds another pool level past the picked TP1 in the trade direction) does not arm (funnel key TP2_PRESENT). Limit, stop and TP1 are unchanged and fixed on the closed arming bar, so every filled position is single-target and closes 100 % at TP1, as today's single-target trades do.",
+   "loss_share": 0.8491379310344828,
+   "rationale": "Champion search_trades (python -c, C:/tmp/l5m_i8 inline): 197 of 232 losers (0.8491) come from setups armed with a TP2. Two-target n 262 avg_net -0.12641994667279563, TP1 reached 46 (0.17557251908396945), median TP1 R:R 3.162732425718835; single-target n 56, 21 winners, avg_net +0.47916531256555067, TP1 reached 17 (0.30357142857142855) although its median TP1 R:R is farther (3.8241351118699116). Before TP1 both groups are managed identically, and closing 100 % at TP1 on every trade only moves search -0.0198 -> -0.013036702852076065 (lb -0.24156844086509446), so the gap comes from which setups are picked, not from how they are managed. One reading: a further unswept opposite level means stacked opposite liquidity, e.g. lower highs above a long. The split holds by year (single vs two-target net 2023 9.557/5.052, 2024 11.543/-22.771, 2025 5.733/-15.403), by direction (long +0.5439 vs -0.1709, short +0.4044 vs -0.0813) and on every 5m sibling: comparator-1 +0.5239/-0.098, fvg-ob-1 +0.4651/-0.0748, c1-patterns-1 +0.1723/-0.1274, s1-structure-1 +0.4896/-0.1772, s3-regime-1 +0.5683/-0.084. It also holds on the champion recipe at 3m (+0.0465/-0.2665). It reverses at 15m (n 20, -0.1059/+0.1161). In-sample keep-single: n 56, lb vs champion -0.008793597058501945, the best lower bound of every lever checked this iteration. No ledger entry has tested it. Risks: LINKUSDT supplies 13.222 of single-target's 26.833 net (n 6), and search n 56 may leave validation under VALIDATION_MIN_N 15. Slot effects are ignored.",
+   "needs_part": true,
+   "domain_agent": "s2-levels",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e1-i7-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i8-3m-2",
+   "change": "trigger.wick_mult: 1.5 -> 2.0. The closed 1h pin's rejection wick must be >= 2x its body. No other field changes.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "L1: never_worked is 51 of 99 losers (0.5151515151515151). This is the champion-run trade fact that the e1-i5/e1-i7 reports required before any pre-arm change. Each champion trade's pin was matched by (symbol, dir, sl); every run of the lineage sets sl = pin tip + 0.2 %. The match ran against the 3m search trades of the two wick_mult 1.5 runs (e1-i2-e1-sizing-2, e1-i1-c2-fvg-ob-2) and the two wick_mult 2.0 runs (e1-i2-comparator-1, e1-i2-c1-patterns-2). The 2.0 runs' pins are near-exact subsets of the 1.5 runs' pins (0 of 336 and 1 of 392 outside). Result: 40 champion trades sit on pins seen only in the 1.5 runs, with 18 winners / 22 losers (14 never_worked), avg_net -0.3005, net -12.0181, negative on 6 of 9 symbols. The 162 trades on wick >= 2.0 pins average +0.0308. never_worked per trade: 14/40 on the weak pins vs 37/162 on the rest. The same split holds on the lineage: e1-i5-comparator-1 3m 63 / -0.3645, e1-i5-c1-patterns-2 3m 63 / -0.4863, this recipe at 5m 35 / -0.1617. The 2.0 is the reference pin bar, not a fitted value: efloud_trade_agents_team.md:190 'Min wick/body ratio: 2:1', efloud_reference_videos_analysis.md:140 'Long wick (>2x body)'. In-sample preview (165 kept, including 3 unmatched trades): avg +0.0288, which meets the margin; lb vs champion -0.1523. Ledger: wick_mult 2.0 was tested on 1280269ec1f5 (e1-i2-c1-patterns-2 3m -0.1591 vs base -0.2214) and on 39b39faeef6a (e1-i2-comparator-1 3m -0.1534 vs base -0.2183). Both improved 3m search and failed only the bootstrap vs wick_4h (-0.0502, -0.0270). It was never tried on the de3f5dd33897 lineage; the split above is the new evidence. Interactions: it partly substitutes for H-1, because the weak-pin cut set is +1.6351 in 00-08 (n 19) but -13.6531 outside it (n 21), and wick 2.0 + 00-08 gives in-sample n 71 / +0.0232, below 00-08 alone at +0.0365. It complements H-3: wick 2.0 + risk < 2 gives n 151 / +0.0622 / lb -0.1221. Cross-TF: at 15m the split reverses (this recipe's 15m run: 1.5-only pins n 10 / +0.2898; e1-i5-c1-patterns-2 15m: n 11 / +0.2555). So the 15m pin lineage gains from looser pins, which bears on the controller's 15m n request (a 15m fact, not a 3m loss). This challenger's 15m run should be expected to lose n and mean. Slot and REPLACED effects of the removed pins are ignored.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i7-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e1-i8-15m-2",
+   "change": "trigger.disp_bars: 4 -> 6 on the 15m pin-lineage recipe recipes/gen/e1-i4-c2-fvg-ob-1.yaml (481751f933ec -> 78aedd6ab907, not in the ledger). One challenger only: the field cannot go on wick_4h / e1-i7-comparator-3 because _consistency requires disp_bars null for htf_wick",
+   "loss_share": 0.32575757575757575,
+   "rationale": "L6: the champion's 43 never_worked losers (0.3258) arm straight off the 4h wick (structure none), and price slices through them: median 3 bars held, median mae_r -1.276. The 15m confirmation family (1h pin, then a 15m sweep, then an FVG displacement, then a CHoCH) is positive on search: e1-i4-c2-fvg-ob-1 15m n 89 / +0.1231. Its only failed gate reason is 'bootstrap 5% quantile ... -0.1273 <= 0' (ledger): it lacks n (controller note). Honest: it does not lower the never_worked rate (21 of 59 losers, 0.3559; 21 of 89 trades vs 43 of 186). It differs in reached_1r_then_lost (10 of 89 trades vs 44 of 186) and in MAX_HOLD exits (16, avg_net +2.1924). Widening the displacement window is the measured n-lever that kept the mean. The ledgered disp_bars 2 -> 4 step on this lineage is nested at 15m: shared 55 / +0.1216; the 34 trades only the wider window admits average +0.1256 (22 losers); tighter-only 0. At 5m the wider-only set is 92 / +0.1116, but at 3m it is 117 / -0.3676. Funnel of the base 15m run: NO_15M_FVG 5325, DISP_TAKEN 2630, ARMED 171, FILLED 124. Falsifiable: search n > 89, the added trades' net avg R > 0, and NO_15M_FVG falls. disp_bars 6 is untested (the ledger has only 2). c2 owns 'displacement after a sweep -> pin_sweep with disp_bars' and NO_FVG-heavy funnels; it was last active in e1-i4.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e1-i4-c2-fvg-ob-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

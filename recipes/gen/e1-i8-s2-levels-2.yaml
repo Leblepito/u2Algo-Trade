@@ -1,0 +1,59 @@
+# e1-i8 improve, H-e1-i8-5m-1 (S2 target choice: a further unswept opposite level past TP1 = stacked opposite
+# liquidity), new base = e1-i7-comparator-3 (latest merged recipe; wick_4h + session_utc {8, 17} + min_risk_pct 1.0 +
+# be_at_r 0.3 + tp.max_rr 2.0). Only change: tp.single_target absent -> true (NEW tp part, part request
+# `tp_single_target`; until it exists this file does not validate: tp.single_target is an unknown key). At arming, on
+# the closed bar, right after RR_LT_MIN / NO_TARGET: a setup whose picked TP2 exists (first_meeting_rr: another pool
+# level past the picked TP1 in the trade direction) does not arm, funnel TP2_PRESENT. Limit, stop and TP1 unchanged.
+# Evidence is thin on this lineage at 5m (search_trades split by trade['tp2'] is None / not None, `.venv/Scripts/python
+# -c`; single / two n, avg_net_r):
+#   e1-i7-s2-levels-1 (wick_4h + max_rr 2.0) 5m: single 4, 1.0443233841159671 / two 21, -0.23869479889975054.
+#   e1-i7-s2-levels-2 (= this base without be_at_r) 5m: single 1, 1.90632845778266 / two 1, -1.0841744215599263.
+#   e1-i7-e2-trade-mgmt-2 5m: single 1, -0.05966901791550443 / two 4, 0.6204639774233209.
+#   wick_4h 5m (no session / min_risk / max_rr): single 28, -0.4072328237013984 / two 85, -0.3904481870648692 -> the
+#   split seen on the pin champion does not hold on uncapped wick_4h.
+# Risk: this base already yields n 2 at 5m (its be-less twin), so this challenger will sit far under search n 30;
+# written because the improve contract asks for one challenger per base. The backtest decides.
+# Keys expected to move: funnel TP2_PRESENT appears, ARMED down, search n down (to 0-1 likely).
+name: e1-i8-s2-levels-2
+meta:
+  hypothesis: H-e1-i8-5m-1
+  base: e1-i7-comparator-3
+  agent: s2-levels
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 2.0
+  single_target: true    # H-e1-i8-5m-1 (new part tp_single_target): picked TP2 exists -> TP2_PRESENT, no arm
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 8, end_h: 17}
+  min_risk_pct: 1.0
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.3

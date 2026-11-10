@@ -1,0 +1,54 @@
+# e1-i8 comparator merge, 3m (H-e1-i8-merge-3m). Reference = 3m champion e1-i6-s3-regime-2 (de3f5dd33897), search
+# net avg R -0.03547250319251671. Challengers above it (search net avg R): e1-i8-s2-levels-1 0.04651665440454164,
+# e1-i8-c1-patterns-1 0.026589252698007354. Below it: e1-i8-c2-fvg-ob-1 -0.14254418578019734. Search n 0 (net avg R
+# null): e1-i8-c1-patterns-2, e1-i8-s2-levels-2, e1-i7-comparator-3.
+# Base = e1-i8-s2-levels-1 (highest; diff vs the reference: entry.fvg_body_min 0.6 -> null, filters.session_utc
+# {0, 17} -> null, lifecycle.tp1_at_r 1.0 -> null, tp.single_target null -> true, trigger.disp_bars 2 -> 4).
+# Added one at a time in search net avg R order:
+#   e1-i8-c1-patterns-1: trigger.wick_mult 1.5 -> 2.0 (no overlap) -> adopted.
+# Result = e1-i2-e1-sizing-2 + tp.single_target true (e1-i8-s2-levels-1) + trigger.wick_mult 2.0 (e1-i8-c1-patterns-1).
+# Caveat (estimate only, printed by `.venv/Scripts/python -c` over the 3m search_trades of the three run JSONs, keys
+# (symbol, open_t)): of e1-i8-s2-levels-1's 67 trades, 28 are also in e1-i8-c1-patterns-1 (pin passes wick 2.0),
+# net_total_r 11.359150651698375; 5 are in the reference but not in e1-i8-c1-patterns-1, net_total_r
+# -1.5255006956735422; 34 are not in the reference (wick ratio unknown), net_total_r -6.717034110920542. Search n
+# will fall below 67; slot effects ignored. The backtest of the next iteration decides.
+name: e1-i8-comparator-1
+meta:
+  hypothesis: H-e1-i8-merge-3m
+  base: e1-i8-s2-levels-1
+  agent: comparator
+  merges: [e1-i8-s2-levels-1, e1-i8-c1-patterns-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 2.0         # from e1-i8-c1-patterns-1 (H-e1-i8-3m-2)
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4           # from e1-i8-s2-levels-1 (via e1-i2-e1-sizing-2)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  single_target: true    # from e1-i8-s2-levels-1 (H-e1-i8-5m-1)
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
