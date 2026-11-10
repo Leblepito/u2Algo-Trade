@@ -4,7 +4,9 @@ evaluators, with the parts of ``u2algo.parts``).
 Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → MISSED (TP1 reached first) → BIAS_FLIP;
 (2) register the setups known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through
 the structure stage and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
-(the fill bar checks the stop only; same-bar stop first). Only data closed by bar i's close is used.
+(the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
+``positions.step``: not a veto, so no funnel key and no event kind of its own; its exits are ``CLOSED``, why ``BE``).
+Only data closed by bar i's close is used.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly

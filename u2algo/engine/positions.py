@@ -1,5 +1,6 @@
 """Position model: one open position per symbol, stepped on closed entry-TF bars (port of legacy ``Pos`` /
-``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``)."""
+``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``; the optional
+``lifecycle.be_at_r`` break-even has no legacy counterpart and is off when unset)."""
 from __future__ import annotations
 
 import math
@@ -37,6 +38,7 @@ class Position:
     why: str = field(init=False)
     mae_r: float = field(init=False)
     mfe_r: float = field(init=False)
+    be_armed: bool = field(init=False)
 
     def __post_init__(self) -> None:
         self.risk = abs(self.entry - self.sl)
@@ -46,6 +48,7 @@ class Position:
         self.why = ""
         self.mae_r = 0.0                 # excursions in R from the fill price (0 at the fill)
         self.mfe_r = 0.0
+        self.be_armed = False            # lifecycle.be_at_r reached before TP1: the stop sits at the entry
 
 
 def excursion(pos: Position, high: float, low: float, fill_bar: bool) -> None:
@@ -60,8 +63,12 @@ def excursion(pos: Position, high: float, low: float, fill_bar: bool) -> None:
 
 def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar: bool, lc: Lifecycle,
          fill_rule: str) -> bool:
-    """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 → max hold.
-    True when the position closed (``pos.r`` / ``pos.why`` set). An unknown ``fill_rule`` is a ValueError."""
+    """One closed bar: stop (always on touch) → fill bar stops here → TP1 (partial, SL to BE) → TP2 → max hold →
+    ``lc.be_at_r``: a still-open position without TP1 whose bar trades >= ``be_at_r`` R in favour (original risk, as
+    ``excursion``'s mfe) is armed and its stop moves to the entry (tightening only) from the next bar's stop check on;
+    the fill bar never arms (its extreme may precede the fill) and TP1 never moves an armed stop back. A stop while
+    armed is why ``BE``. True when the position closed (``pos.r`` / ``pos.why`` set). An unknown ``fill_rule`` is a
+    ValueError."""
     if fill_rule not in FILL_RULES:
         raise ValueError(f"unknown fill_rule {fill_rule!r}; expected one of {list(FILL_RULES)}")
     w1 = 1.0 if math.isnan(pos.tp2) else lc.tp1_close_pct / 100.0
@@ -72,7 +79,7 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
                 + ((1.0 - w1) if pos.tp1_hit else 1.0) * (px - pos.entry) * pos.dir / pos.risk)
 
     if (low <= pos.sl_now) if pos.dir == 1 else (high >= pos.sl_now):
-        pos.r, pos.why = live(pos.sl_now), ("BE" if pos.tp1_hit and lc.move_sl_to_be else "SL")
+        pos.r, pos.why = live(pos.sl_now), ("BE" if (pos.tp1_hit and lc.move_sl_to_be) or pos.be_armed else "SL")
         return True
     if fill_bar:
         return False
@@ -81,13 +88,17 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
             pos.r, pos.why = r1, "TP1"
             return True
         pos.tp1_hit = True
-        pos.sl_now = pos.entry if lc.move_sl_to_be else pos.sl
+        pos.sl_now = pos.entry if lc.move_sl_to_be or pos.be_armed else pos.sl
     if pos.tp1_hit and not math.isnan(pos.tp2) and reached(pos.dir == 1, high, low, pos.tp2, fill_rule):
         pos.r, pos.why = w1 * r1 + (1.0 - w1) * (pos.tp2 - pos.entry) * pos.dir / pos.risk, "TP2"
         return True
     if t - pos.open_t >= lc.max_hold_h * HOUR_MS:
         pos.r, pos.why = live(close), "MAX_HOLD"
         return True
+    if (lc.be_at_r is not None and not pos.tp1_hit
+            and max((x - pos.entry) * pos.dir / pos.risk for x in (low, high)) >= lc.be_at_r):
+        pos.be_armed = True
+        pos.sl_now = max(pos.sl_now, pos.entry) if pos.dir == 1 else min(pos.sl_now, pos.entry)
     return False
 
 

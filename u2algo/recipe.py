@@ -7,7 +7,9 @@ invalid enum values and part combinations the engine cannot run, listing every p
 ``filters.kronos`` (Plan B Task 4) is the Kronos direction filter (``u2algo.parts.kronos_filter``); unset, it is left out
 of the hash, so recipe hashes from before it existed are unchanged. The same holds for the scalar
 ``filters.min_risk_pct`` (a number > 0: the minimum stop distance in % of the limit at arming,
-``u2algo.parts.filters.min_risk``).
+``u2algo.parts.filters.min_risk``) and for the scalar ``lifecycle.be_at_r`` (a number > 0: the stop moves to the entry
+from the bar after a closed post-fill bar trades that many R in favour, before TP1; ``u2algo.engine.positions.step``),
+which may be absent from the lifecycle block (= null = off).
 
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
@@ -104,6 +106,7 @@ class Lifecycle:
     tp1_close_pct: float
     move_sl_to_be: bool
     max_pending: int
+    be_at_r: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -172,8 +175,9 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
-                "max_pending": _int},
+                "max_pending": _int, "be_at_r": _opt(_float)},
 }
+_OPTIONAL = {Lifecycle: {"be_at_r"}}          # section keys that may be absent (= null = the dataclass default, off)
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -195,13 +199,13 @@ def _keys(raw: Any, path: str, allowed: set, required: set, errors: list) -> boo
 
 
 def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
-    spec = SCHEMA[cls]
-    if not _keys(raw, path, set(spec), set(spec), errors):
+    spec, opt = SCHEMA[cls], _OPTIONAL.get(cls, set())
+    if not _keys(raw, path, set(spec), set(spec) - opt, errors):
         return None
     out, ok = {}, True
     for k, check in spec.items():
         if k not in raw:
-            ok = False
+            ok = ok and k in opt
             continue
         try:
             out[k] = check(raw[k])
@@ -242,7 +246,7 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
                     ("filters.kronos.sample_count", k.sample_count if k else None),
-                    ("filters.min_risk_pct", r.filters.min_risk_pct)]:
+                    ("filters.min_risk_pct", r.filters.min_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
@@ -309,13 +313,13 @@ def load_recipe(path: Path) -> Recipe:
 
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
-    a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` is left out, as
-    before it existed)."""
+    a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
+    ``lifecycle.be_at_r`` is left out, as before it existed)."""
     d = asdict(r)
     del d["name"], d["meta"]
-    for k in ("kronos", "min_risk_pct"):
-        if d["filters"][k] is None:
-            del d["filters"][k]
+    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("lifecycle", "be_at_r")):
+        if d[sec][k] is None:
+            del d[sec][k]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 
