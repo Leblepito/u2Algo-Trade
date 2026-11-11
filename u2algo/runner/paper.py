@@ -8,7 +8,10 @@ records the replay's lifecycle events (``SymbolResult.events``) that are new. It
   ``cut``, preceded by the interval's warm-up ``WARMUP_DAYS``: entry TFs 10 days, 1h / 4h 60, 1d 200 — the fetch
   warm-up of the legacy evaluators the ported recipes were validated with (``scripts/parity_legacy.py``). On the test
   fixtures the paper events then equal a replay of the whole fixture (``tests/test_runner.py``); the window start still
-  moves every wake, so a distant drift remains possible and is what the drift report measures.
+  moves every wake, so a distant drift remains possible and is what the drift report measures. The interval of a set
+  ``filters.atr_regime`` gets at least len + median_len + 1 of its bars (the ratio's len - 1 NaN ATR bars, median_len
+  window bars and the read bar, one more for a window start inside a bar), in whole days; otherwise the check would
+  fail-close every setup of the window.
 - New event: at a bar after the symbol's mark (the last entry bar of its previous wake) and inside the 30 days, with an
   id ``f"{symbol}:{kind}:{t}:{dir}"`` not stored yet. Once emitted an event is final: an older bar replayed differently
   by a later window never emits again, and a bar the exchange had not published at the previous wake (the mark is the
@@ -52,7 +55,11 @@ def window(recipe: Recipe, entry_tf: str, now_ms: int) -> tuple[int, dict[str, t
     tf = TF_MS[entry_tf]
     cut = now_ms // tf * tf
     start = cut - WINDOW_DAYS * DAY_MS
-    return cut, {iv: (start - WARMUP_DAYS[iv] * DAY_MS, cut) for iv in required_intervals(recipe, entry_tf)}
+    warm = {iv: WARMUP_DAYS[iv] for iv in required_intervals(recipe, entry_tf)}
+    a = recipe.filters.atr_regime
+    if a is not None:
+        warm[a.tf] = max(warm[a.tf], -(-(a.len + a.median_len + 1) * TF_MS[a.tf] // DAY_MS))
+    return cut, {iv: (start - days * DAY_MS, cut) for iv, days in warm.items()}
 
 
 def _utc(ms: int) -> str:

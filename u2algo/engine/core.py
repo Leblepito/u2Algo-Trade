@@ -44,7 +44,11 @@ strictly past TP1 in the trade direction, from the limit, stop and close of bar 
 setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / SESSION_END / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) →
 RR_GT_MAX
 (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the limit, |tp1 − limit| > max_rr · |limit − stop|,
-all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → KRONOS_EARLY /
+all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → VOL_REGIME (``filters.atr_regime``: on the ``tf`` frame the
+RMA true-range ATR(len) of the last tf bar k closed by bar i's close (open + tf <= t[i] + entry TF) over the median of
+that ATR on tf bars k - median_len .. k - 1 lies outside [lo, hi]; fail-closed — also VOL_REGIME — when no tf bar has
+closed, k < median_len, a NaN in the ATR of bar k or of the window, or a median <= 0; for structure ``choch`` bar i is
+the CHoCH bar; ``u2algo.parts.filters.vol_regime``) → KRONOS_EARLY /
 KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
 ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
 before SL_INVALID and has no cap. For the pin recipes the two checks cannot both fail (the stop lies beyond the untaken
@@ -81,7 +85,7 @@ from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excurs
 from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
-from u2algo.parts.filters import bias_1d, min_risk, off_session
+from u2algo.parts.filters import bias_1d, min_risk, off_session, regime_ratio, vol_regime
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets, fill_targets, rr_gt_max, tp2_present
 from u2algo.parts.trigger import Setup
@@ -133,6 +137,8 @@ def required_intervals(recipe: Recipe, entry_tf: str) -> list[str]:
         ivs.append("1d")
     if recipe.filters.kronos is not None:
         ivs.append(recipe.filters.kronos.tf)
+    if recipe.filters.atr_regime is not None:
+        ivs.append(recipe.filters.atr_regime.tf)
     return list(dict.fromkeys(ivs))
 
 
@@ -140,6 +146,7 @@ class _Run:
     """State of one (recipe, symbol) replay."""
 
     session: Optional[SessionUtc] = None        # filters.session_utc (None = off); set per run in __init__
+    regime: Optional[tuple] = None              # filters.atr_regime: (cfg, ratio per tf bar, tf bar close times)
 
     def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
                  forecaster: Optional[Forecaster] = None):
@@ -149,6 +156,11 @@ class _Run:
         b = recipe.filters.bias_1d
         self.bias: Optional[np.ndarray] = bias_1d(data["1d"], b.len, t) if b else None
         self.session = recipe.filters.session_utc
+        a = recipe.filters.atr_regime
+        if a is not None:
+            tf_df = data[a.tf]
+            self.regime = (a, regime_ratio(tf_df, a.len, a.median_len),
+                           tf_df.index.to_numpy(dtype=np.int64) + TF_MS[a.tf])
         k = recipe.filters.kronos
         self.kronos = None if k is None else KronosFilter(
             k, data[k.tf], symbol, default_forecaster() if forecaster is None else forecaster)
@@ -268,6 +280,10 @@ class _Run:
         far = rr_gt_max(r.tp.max_rr, z.px, stop, tp1)
         if far:
             f[far] += 1
+            return
+        wild = vol_regime(*self.regime, int(self.ch.t[i]) + self.entry_ms) if self.regime is not None else None
+        if wild:
+            f[wild] += 1
             return
         veto = self.kronos.check(int(self.ch.t[i]) + self.entry_ms, d) if self.kronos is not None else None
         if veto:

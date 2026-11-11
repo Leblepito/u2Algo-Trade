@@ -47,6 +47,12 @@ with any other kind is an error: the pin's earliest same-direction sweep candle 
 mean volume of the 20 sweep_tf rows before it, else the pin emits no setup, funnel ``NO_VOL_SPIKE``;
 ``u2algo.parts.trigger``) may be absent from the trigger block (= null = off) and is then left out of the hash.
 
+The block ``filters.atr_regime`` ``{tf, len, median_len, lo, hi}`` (all five required, no other key; tf an interval,
+len and median_len integers > 0, lo a number > 0, hi a number > lo; bool rejected): a setup arms only when the ratio of
+the RMA true-range ATR(len) of the last ``tf`` bar closed by the arming entry bar's close over the median of that ATR on
+the median_len ``tf`` bars closed before it lies in [lo, hi], else funnel ``VOL_REGIME``, fail-closed on a short
+window, a NaN or a median <= 0 (``u2algo.parts.filters.vol_regime``). Absent or null it is off and left out of the hash.
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -140,10 +146,21 @@ class SessionUtc:
 
 
 @dataclass(frozen=True)
+class AtrRegime:
+    tf: str
+    len: int
+    median_len: int
+    lo: float
+    hi: float
+
+
+@dataclass(frozen=True)
 class Filters:
     bias_1d: Optional[Bias1d] = None
     kronos: Optional[Kronos] = None
     min_risk_pct: Optional[float] = None
+    # keyword-only, declared before session_utc: the earlier keys keep their positional order and session_utc stays last
+    atr_regime: Optional[AtrRegime] = field(default=None, kw_only=True)
     session_utc: Optional[SessionUtc] = None
 
 
@@ -228,6 +245,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Kronos: {"tf": _INTERVAL, "lookback": _int, "pred_len": _int, "min_move_pct": _float, "sample_count": _int,
              "seed": _int},
     SessionUtc: {"start_h": _int, "end_h": _int},
+    AtrRegime: {"tf": _INTERVAL, "len": _int, "median_len": _int, "lo": _float, "hi": _float},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float),
                 "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
@@ -276,7 +294,7 @@ def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
     return cls(**out) if ok else None
 
 
-_FILTERS = {"bias_1d": Bias1d, "kronos": Kronos, "session_utc": SessionUtc}
+_FILTERS = {"bias_1d": Bias1d, "kronos": Kronos, "session_utc": SessionUtc, "atr_regime": AtrRegime}
 
 
 def _filters(raw: Any, errors: list) -> Optional[Filters]:
@@ -296,7 +314,7 @@ def _filters(raw: Any, errors: list) -> Optional[Filters]:
 def _consistency(r: Recipe) -> list:
     """Value ranges and part combinations the engine can run."""
     e = []
-    k = r.filters.kronos
+    k, a = r.filters.kronos, r.filters.atr_regime
     for path, v in [("trigger.swing_len", r.trigger.swing_len), ("trigger.wait_bars", r.trigger.wait_bars),
                     ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
                     ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
@@ -311,7 +329,10 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.pred_len", k.pred_len if k else None),
                     ("filters.kronos.sample_count", k.sample_count if k else None),
                     ("filters.min_risk_pct", r.filters.min_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r),
-                    ("lifecycle.tp1_at_r", r.lifecycle.tp1_at_r)]:
+                    ("lifecycle.tp1_at_r", r.lifecycle.tp1_at_r),
+                    ("filters.atr_regime.len", a.len if a else None),
+                    ("filters.atr_regime.median_len", a.median_len if a else None),
+                    ("filters.atr_regime.lo", a.lo if a else None)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
     v = r.lifecycle.tp1_at_r
@@ -320,6 +341,8 @@ def _consistency(r: Recipe) -> list:
     v = r.tp.max_rr
     if v is not None and v <= r.tp.min_rr:               # a cap at or below the floor would reject every pick
         e.append(f"tp.max_rr: must be > tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
+    if a is not None and a.hi <= a.lo:                  # an empty band would reject every setup
+        e.append(f"filters.atr_regime: hi must be > lo, got lo {a.lo!r}, hi {a.hi!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
         e.append(f"filters.kronos.lookback: must be <= {KRONOS_MAX_CONTEXT} (Kronos max_context), got {k.lookback!r}")
     for path, v in (("filters.kronos.min_move_pct", k.min_move_pct if k else None),
@@ -407,15 +430,15 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``filters.session_utc`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` / ``lifecycle.close_at_utc_h`` /
-    ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` / ``trigger.sweep_vol_mult`` is left out,
-    as before it existed; so is a ``tp.single_target`` that is not true)."""
+    ``filters.session_utc`` / ``filters.atr_regime`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` /
+    ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` /
+    ``trigger.sweep_vol_mult`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
-                   ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"), ("lifecycle", "close_at_utc_h"),
-                   ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"), ("tp", "max_rr"),
-                   ("trigger", "sweep_vol_mult")):
+                   ("filters", "atr_regime"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
+                   ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"),
+                   ("tp", "max_rr"), ("trigger", "sweep_vol_mult")):
         if d[sec][k] is None:
             del d[sec][k]
     if d["tp"]["single_target"] is not True:
@@ -425,8 +448,8 @@ def recipe_hash(r: Recipe) -> str:
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
     """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
-    present on one side only (``filters.bias_1d``, ``filters.kronos``, ``filters.session_utc``) is one entry with its
-    plain dict / None."""
+    present on one side only (``filters.bias_1d``, ``filters.kronos``, ``filters.session_utc``,
+    ``filters.atr_regime``) is one entry with its plain dict / None."""
     out: list = []
 
     def walk(x: Any, y: Any, path: str) -> None:
