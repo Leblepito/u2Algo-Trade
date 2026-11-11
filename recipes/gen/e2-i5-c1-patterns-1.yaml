@@ -1,0 +1,61 @@
+# e2-i5 improve, 5m (H-e2-i5-5m-1). Old base = 5m champion e1-i2-e1-sizing-2
+# (research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json), search n 318, net avg R -0.019776001649690633.
+# NEW FAMILY (controller direction e2-i5 (b), displacement continuation; e2-brainstorm family 3): the trigger is a
+# closed 1h displacement candle that breaks structure, the retest is the base's unchanged entry-TF CHoCH back in the
+# break direction (structure choch window_h 4) with the limit at the pre-CHoCH FVG touch.
+# WAITS FOR A PART (validated: false until built): trigger.kind bos_displacement (request `bos_displacement`, the same
+# request s1-structure files for H-e2-i5-15m-2; one part, built once). Behaviour: a closed 1h candle closes beyond the
+# last confirmed, still unbroken 1h swing high (long) or swing low (short) (swing_len 5), and its |close - open| >
+# 1.5 x SMA(high - low, 14) of the 1h bars closed before it. Setup dir = the break direction; ext = that candle's low
+# (long) / high (short) = TAKEN level and sl.anchor ext; anchor_t = the candle's close; funnel NO_BOS / NO_DISPLACEMENT.
+# Change (trigger only): kind pin_sweep -> bos_displacement; the pin-only keys body_max 0.4, wick_mult 1.5,
+# wick_min 0.4, sweep_tf 15m, disp_bars 4 -> null. structure, entry, sl, tp, filters (min_risk_pct 0.5), lifecycle =
+# e1-i2-e1-sizing-2, unchanged.
+# Evidence (`python -m u2algo losses` on the champion run, search split): losers 232, never_worked (mfe_r < 0.3)
+# losers 91, loss_share 0.3922413793103448; by_why.SL losers 228. From the run JSON's search_trades (losers r <= 0.05,
+# mfe_r < 0.3): the 91 never_worked losers all exit SL, median bars_held 12, 46 of them with bars_held <= 12 (1 h at 5m):
+# the swept 1h level gave way at once and price continued, a move the counter-move pin cannot take.
+# Funnel of the champion: PINS 132910, NO_SWEEP 120309, SEEN 12601, ARMED 655.
+# References: mpa_youtube_analysis.md:58 "Breakout Candle | Large body candle (>1.5x ATR) closing beyond key level";
+#   efloud_reference_videos_analysis.md:138 "Break & Retest | 1. Candle closes beyond level (break) 2. Price returns
+#   to level 3. Retest candle rejects (wick/close) 4. Next candle continues".
+# Falsifier: search n < 30 on any TF, never_worked.loss_share not below 0.3922, or search net avg R <= -0.0198 + 0.05.
+# Kill: 5m funnel ARMED < 200 -> the family is not expressible and is dropped, not tuned.
+name: e2-i5-c1-patterns-1
+meta:
+  hypothesis: H-e2-i5-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: c1-patterns
+trigger:                   # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement (requested)
+  kind: bos_displacement   # H-e2-i5-5m-1: closed 1h BOS candle with body > 1.5 x SMA(high - low, 14) of prior 1h bars
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: null           # pin-only key (was 0.40)
+  wick_mult: null          # pin-only key (was 1.5)
+  wick_min: null           # pin-only key (was 0.40)
+  sweep_tf: null           # pin-only key (was 15m)
+  disp_bars: null          # pin-only key (was 4)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

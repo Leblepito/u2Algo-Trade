@@ -1,0 +1,70 @@
+# e2-i5 improve, 15m (H-e2-i5-15m-2). Old base = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search n 186, net avg R -0.12909674258941772.
+# NEW FAMILY (controller direction e2-i5 (b), displacement continuation; e2-brainstorm family 3): the trigger is a
+# closed 1h displacement candle that breaks the last unbroken 1h swing; the retest is the base's unchanged zone
+# break_window_ob_bb (structure none): the unmitigated same-direction OB (or still-respected breaker) of the entry TF
+# created inside the break candle's window, limit at its touch edge, nearest the close on the pullback side.
+# For the displacement trigger the break candle IS the displacement candle, so the window = [its open, its close)
+# (htf_wick's (bt, btc) is the same break-candle window, ict_sweep_eval.py:189).
+# WAITS FOR A PART (validated: false until built): trigger.kind bos_displacement (request `bos_displacement`, the
+# same request c1-patterns files for H-e2-i5-5m-1; one part, built once). Behaviour: a closed 1h candle closes beyond
+# the last confirmed, still unbroken 1h swing high (long) or swing low (short) (swing_len 5), and its |close - open| >
+# 1.5 x SMA(high - low, 14) of the 1h bars closed before it. Setup dir = the break direction; ext = that candle's low
+# (long) / high (short); anchor_t = the candle's close; funnel NO_BOS / NO_DISPLACEMENT. This recipe additionally needs
+# the setup's window = (candle open, candle close) and break_window_ob_bb allowed with this trigger kind (both in the
+# request).
+# Change (trigger only): kind htf_wick -> bos_displacement, tf 4h -> 1h; the wick-only keys wait_bars 6,
+# body_max 0.40, wick_mult 1.5, wick_min 0.40 -> null. structure none, entry break_window_ob_bb touch, sl min_ext_zone
+# + 0.5 ATR, tp first_meeting_rr [OB, BB, FVG] min_rr 1.5, filters.bias_1d {len: 25} (kept: the break is taken only in
+# the 1d-bias direction), lifecycle = wick_4h, unchanged.
+# Evidence (`python -m u2algo losses` on the champion run, search split): by_bias_1d.with n 186 (against 0, none 0);
+# by_dir.long n 120, losers 89, loss_share 0.6742424242424242, avg_net_r -0.22976050483676638, net_total_r
+# -27.571260580411966; by_dir.short n 66, net_total_r 3.5592664587802716. From search_trades (long losers r <= 0.05):
+# never_worked (mfe_r < 0.3) 27, reached 1R (mfe_r >= 1.0) 29. Removing the bias filter did not help (ledger
+# e2-i4-s1-structure-1 15m: search n 332, net avg R -0.1235911778260355): the lever is the trigger's reading of the
+# bias (buy a 4h wick below a swing low) -> the continuation reading buys the retest after a bullish 1h break.
+# Funnel of the champion: SEEN 3190, COUNTER_BIAS 1529, NO_ZONE 323, RR_LT_MIN 392, ARMED 902, FILLED 293.
+# References: mpa_youtube_analysis.md:58 "Breakout Candle | Large body candle (>1.5x ATR) closing beyond key level";
+#   efloud_reference_videos_analysis.md:138 "Break & Retest ... Trend continuation, BOS/CHoCH zones" (5 stars);
+#   efloud_reference_videos_analysis.md:482 TC "Pullback to ITF OB/FVG"; efloud_trade_agents_team.md:254-257 OB
+#   DISPLACEMENT FILTER.
+# Falsifier: search n < 30, long-side net_total <= 0, or search net avg R <= -0.1291 + 0.05.
+# Kill: 15m funnel ARMED < 200 -> the family is dropped, not tuned.
+name: e2-i5-s1-structure-1
+meta:
+  hypothesis: H-e2-i5-15m-2
+  base: wick_4h
+  agent: s1-structure
+trigger:                   # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement (requested)
+  kind: bos_displacement   # H-e2-i5-15m-2: closed 1h BOS candle with body > 1.5 x SMA(high - low, 14) of prior 1h bars
+  tf: 1h                   # H-e2-i5-15m-2 (was 4h)
+  swing_len: 5
+  wait_bars: null          # wick-only key (was 6)
+  body_max: null           # wick-only key (was 0.40)
+  wick_mult: null          # wick-only key (was 1.5)
+  wick_min: null           # wick-only key (was 0.40)
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb # window = the displacement (break) candle [open, close)
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

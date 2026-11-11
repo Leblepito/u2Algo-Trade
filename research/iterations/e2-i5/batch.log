@@ -1,0 +1,13 @@
+e2-i5-s1-structure-1 b8ccd6a0c309 3m: search n 159 win 37% net avg R -0.0860 | validation n 57 net avg R +0.0317 | 166 s -> research/runs/e2-i5-s1-structure-1__b8ccd6a0c309__3m.json
+e2-i5-s1-structure-1 b8ccd6a0c309 5m: search n 271 win 38% net avg R -0.0661 | validation n 107 net avg R -0.1268 | 85 s -> research/runs/e2-i5-s1-structure-1__b8ccd6a0c309__5m.json
+e2-i5-s1-structure-1 b8ccd6a0c309 15m: search n 461 win 34% net avg R -0.1412 | validation n 169 net avg R -0.1935 | 43 s -> research/runs/e2-i5-s1-structure-1__b8ccd6a0c309__15m.json
+e2-i5-s1-structure-2 2ab2e48a3bf7 3m: search n 39 win 49% net avg R -0.0113 | validation n 19 net avg R -0.2998 | 180 s -> research/runs/e2-i5-s1-structure-2__2ab2e48a3bf7__3m.json
+e2-i5-s1-structure-2 2ab2e48a3bf7 5m: search n 14 win 64% net avg R +0.1062 | validation n 10 net avg R -0.4717 | 82 s -> research/runs/e2-i5-s1-structure-2__2ab2e48a3bf7__5m.json
+e2-i5-s1-structure-2 2ab2e48a3bf7 15m: search n 2 win 50% net avg R -0.2818 | validation n 3 net avg R +0.0722 | 33 s -> research/runs/e2-i5-s1-structure-2__2ab2e48a3bf7__15m.json
+e2-i5-c1-patterns-1 a590a6c42429 3m: search n 155 win 34% net avg R -0.0277 | validation n 72 net avg R -0.3205 | 177 s -> research/runs/e2-i5-c1-patterns-1__a590a6c42429__3m.json
+e2-i5-c1-patterns-1 a590a6c42429 5m: search n 45 win 29% net avg R -0.2891 | validation n 30 net avg R -0.3100 | 82 s -> research/runs/e2-i5-c1-patterns-1__a590a6c42429__5m.json
+e2-i5-c1-patterns-1 a590a6c42429 15m: search n 18 win 33% net avg R -0.4482 | validation n 11 net avg R +0.3465 | 26 s -> research/runs/e2-i5-c1-patterns-1__a590a6c42429__15m.json
+e2-i5-c1-patterns-2 797349553058 3m: search n 90 win 48% net avg R -0.0462 | validation n 38 net avg R -0.2161 | 182 s -> research/runs/e2-i5-c1-patterns-2__797349553058__3m.json
+e2-i5-c1-patterns-2 797349553058 5m: search n 29 win 52% net avg R +0.0222 | validation n 16 net avg R -0.5410 | 83 s -> research/runs/e2-i5-c1-patterns-2__797349553058__5m.json
+e2-i5-c1-patterns-2 797349553058 15m: search n 9 win 56% net avg R -0.1496 | validation n 9 net avg R +0.0465 | 26 s -> research/runs/e2-i5-c1-patterns-2__797349553058__15m.json
+batch: 12 run(s) written, 0 failed -> research/runs/batch-e2-i5-s1-structure-1-12.json

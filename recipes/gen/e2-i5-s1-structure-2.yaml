@@ -1,0 +1,71 @@
+# e2-i5 improve, 15m (H-e2-i5-15m-2). New base = latest merged e2-i3-comparator-2 (pin_sweep 1h -> 15m CHoCH ->
+# pre-CHoCH FVG touch; ledger 15m search n 24, net avg R -0.06364841440549558).
+# NEW FAMILY (controller direction e2-i5 (b), displacement continuation; e2-brainstorm family 3): the trigger is a
+# closed 1h displacement candle that breaks the last unbroken 1h swing; the retest is the base's unchanged pair
+# structure choch (window_h 4) + entry pre_choch_fvg: an entry-TF CHoCH back in the break direction after the candle
+# closes, whose break bar stayed beyond the candle's extreme, limit at the touch of the latest same-direction FVG
+# between the candle's close and that CHoCH ("Pullback to ITF OB/FVG + LTF Confirmation", TC setup).
+# WAITS FOR A PART (validated: false until built): trigger.kind bos_displacement (request `bos_displacement`, the
+# same request c1-patterns files for H-e2-i5-5m-1; one part, built once). Behaviour: a closed 1h candle closes beyond
+# the last confirmed, still unbroken 1h swing high (long) or swing low (short) (swing_len 5), and its |close - open| >
+# 1.5 x SMA(high - low, 14) of the 1h bars closed before it. Setup dir = the break direction; ext = that candle's low
+# (long) / high (short) = TAKEN level and sl.anchor ext; anchor_t = the candle's close; funnel NO_BOS / NO_DISPLACEMENT.
+# Change: trigger kind pin_sweep -> bos_displacement; the pin-only keys body_max 0.40, wick_mult 1.5, wick_min 0.66,
+# sweep_tf 15m, disp_bars 2 -> null; filters.bias_1d {len: 25} added: the hypothesis takes the break only in the
+# 1d-bias direction (the base has no bias filter; this also keeps the recipe distinct from e2-i5-c1-patterns-2, which
+# is this base + the trigger alone for H-e2-i5-5m-1). structure, entry (fvg_body_min 0.6), sl (ext + 0.20 %), tp
+# (nearest_strict [HTF_LIQ, LIQ, EQ] 15m, min_rr 1.8), filters (min_risk_pct 0.5, session_utc {0, 17}), lifecycle
+# (tp1_at_r 1.0, be_at_r 2.0) = e2-i3-comparator-2, unchanged.
+# Evidence (`python -m u2algo losses` on the 15m champion run wick_4h, search split): by_bias_1d.with n 186;
+# by_dir.long losers 89, loss_share 0.6742424242424242, net_total_r -27.571260580411966; by_dir.short net_total_r
+# 3.5592664587802716. The base's own 15m run (research/runs/e2-i3-comparator-2__96894ab9f518__15m.json funnel):
+# PINS 42026, NO_SWEEP 37267, SEEN 4759, ARMED 52, FILLED 32 -> the pin trigger starves the 15m funnel; a 1h
+# displacement break is the n lever (controller family b).
+# References: mpa_youtube_analysis.md:58 "Breakout Candle | Large body candle (>1.5x ATR) closing beyond key level";
+#   efloud_reference_videos_analysis.md:138 "Break & Retest ... Trend continuation, BOS/CHoCH zones" (5 stars);
+#   efloud_reference_videos_analysis.md:482 TC "Pullback to ITF OB/FVG + LTF Confirmation".
+# Falsifier: search n < 30, long-side net_total <= 0, or search net avg R <= -0.1291 + 0.05.
+# Kill: 15m funnel ARMED < 200 -> the family is dropped, not tuned.
+name: e2-i5-s1-structure-2
+meta:
+  hypothesis: H-e2-i5-15m-2
+  base: e2-i3-comparator-2
+  agent: s1-structure
+trigger:                   # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement (requested)
+  kind: bos_displacement   # H-e2-i5-15m-2: closed 1h BOS candle with body > 1.5 x SMA(high - low, 14) of prior 1h bars
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: null           # pin-only key (was 0.40)
+  wick_mult: null          # pin-only key (was 1.5)
+  wick_min: null           # pin-only key (was 0.66)
+  sweep_tf: null           # pin-only key (was 15m)
+  disp_bars: null          # pin-only key (was 2)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  bias_1d: {len: 25}       # H-e2-i5-15m-2: the break only in the 1d-bias direction (base: none)
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 2.0

@@ -1,0 +1,42 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i5-s1-structure-1.yaml",
+  "recipes/gen/e2-i5-s1-structure-2.yaml",
+  "recipes/gen/e2-i5-c1-patterns-1.yaml",
+  "recipes/gen/e2-i5-c1-patterns-2.yaml"
+ ],
+ "parts": [
+  "bos_displacement",
+  "bos_displacement"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e2-i5-15m-2",
+   "change": "New setup family (brainstorm family 3, displacement continuation), ONE new part shared with H-e2-i5-5m-1: trigger.kind `bos_displacement`, trigger.tf 1h, swing_len 5. A closed 1h candle closes beyond the last confirmed, still unbroken 1h swing high (long) or swing low (short), and its |close - open| > 1.5 x SMA(high - low, 14) of the 1h bars closed before it (the brainstorm's part spec; mpa_youtube_analysis.md:58). Setup dir = the break direction; ext = that candle's low (long) / high (short); anchor_t = the candle's close; funnel keys NO_BOS / NO_DISPLACEMENT. File the part request under exactly the name `bos_displacement` with exactly this behaviour (c1-patterns files the identical request for 5m; it is one part, built once). No other new part: the retest entry must use an existing zone (break_window_ob_bb with structure none, or structure choch + choch_ob / pre_choch_fvg), the stop an existing anchor (min_ext_zone or ext), the existing tp pool and min_rr 1.5; filters.bias_1d {len: 25} is kept so the break is taken only in the 1d-bias direction. One challenger per base (old wick_4h, new e2-i3-comparator-2), each = the base with this trigger and the zone / structure pair that fits it. Falsifier: search n < 30, long-side net_total <= 0, or search net avg R <= champion -0.1291 + 0.05 margin. Kill (brainstorm): 15m funnel ARMED < 200 -> the family is dropped, not tuned.",
+   "loss_share": 0.6742424242424242,
+   "rationale": "Cuts L3. All 186 search trades agree with the 1d bias (losses by_bias_1d.with n 186). Even so, the long side holds 89 of 132 losers (0.6742424242424242, avg_net_r -0.22976050483676638, net_total -27.5713; never_worked 27, reached-1R 29), while shorts net +3.5593 on n 66. The bias filter is not the lever: removing it (ledger line 261, e2-i4-s1-structure-1 15m n 332, -0.1236) left longs at -23.3931 on n 181 and pulled shorts down to -17.6392. What loses is how the trigger reads a bullish bias: it buys a 4h wick below a swing low. The continuation reading of the same bias buys the retest after a bullish break instead (TC 'Pullback to ITF OB/FVG' at efloud_reference_videos_analysis.md:482; Break & Retest 5-star 'Trend continuation, BOS/CHoCH zones' at line 138; displacement-filtered OBs at efloud_trade_agents_team.md:254-257). The champion funnel turns SEEN 3190 into only FILLED 293. A 1h break fires far more often than a 4h wick, so this family can add n (controller family b). Falsifier: search n < 30, long-side net_total <= 0, or search net avg R <= champion -0.1291 + 0.05 margin.",
+   "needs_part": true,
+   "domain_agent": "s1-structure",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i5-5m-1",
+   "change": "Same new family and the SAME single part as H-e2-i5-15m-2: trigger.kind `bos_displacement`, trigger.tf 1h, swing_len 5. A closed 1h candle closes beyond the last confirmed, still unbroken 1h swing high (long) or swing low (short), and its |close - open| > 1.5 x SMA(high - low, 14) of the 1h bars closed before it. Setup dir = the break direction; ext = that candle's low (long) / high (short), used as the TAKEN level and by sl.anchor ext; anchor_t = the candle's close; funnel keys NO_BOS / NO_DISPLACEMENT. File the part request under exactly the name `bos_displacement` with exactly this behaviour (s1-structure files the identical request for 15m; it is one part, built once; the second part-engineer finds it committed and only validates). Only the trigger changes: the setup feeds the base's unchanged structure choch (window_h 4), entry pre_choch_fvg touch, sl, tp, min_risk_pct and lifecycle, so the entry-TF pullback's CHoCH back in the break direction is the retest. The pin-only trigger keys (body_max, wick_mult, wick_min, sweep_tf, disp_bars) go to null. One challenger per base (old e1-i2-e1-sizing-2, new e2-i3-comparator-2). Falsifier: search n < 30 on any TF, never_worked.loss_share not below 0.3922, or search net avg R <= -0.0198 + 0.05. Kill: 5m funnel ARMED < 200 -> the family is dropped, not tuned.",
+   "loss_share": 0.3922413793103448,
+   "rationale": "L1 is the largest outcome bucket on the 5m champion: 91 of 232 losers had mfe_r < 0.3 (losses never_worked 0.3922). These losers have a median bars_held of 12, and 46 of 91 stopped out within 12 bars (1 h). Every one of them is an SL beyond the pin's own extreme (by_why.SL 228 of 232 losers). In these trades the swept 1h level gave way at once and price kept going in the original direction, which is a continuation move; the counter-move trigger (pin_sweep) cannot take it. The ledger has no continuation family (e2-brainstorm family 3). The trigger-side tweaks on this base already failed: disp_bars 2 (line 83 n 219 / -0.0726), fvg_body_min 0.6 (line 74 n 290 / +0.022), zone choch_ob (line 182 n 734 / -0.1772). References: mpa_youtube_analysis.md:58 'Breakout Candle ... (>1.5x ATR) closing beyond key level'; efloud_reference_videos_analysis.md:138 'Break & Retest'. Expect many setups because 1h BOS candles are frequent. Falsifier: search n < 30 on any TF, never_worked.loss_share not below 0.3922, or search net avg R <= -0.0198 + 0.05. Kill: 5m funnel ARMED < 200 means the family is not expressible and is dropped, not tuned.",
+   "needs_part": true,
+   "domain_agent": "c1-patterns",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
