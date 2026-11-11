@@ -1,0 +1,50 @@
+# e2-i9 improve, H-e2-i9-5m-1 (S2 target choice: a TP1 magnet too far to fill inside the 36 h hold), new base =
+# e2-i8-comparator-3 (wick_4h + sl.buffer_pct 2.0 + filters.session_utc {0, 17} + lifecycle.max_open_same_dir 1;
+# pool [OB, BB, FVG], first_meeting_rr, source_tf entry, min_rr 1.5), run here on the 5m entry TF.
+# Only change: tp.max_rr null -> 3.5 (existing part u2algo/parts/tp.py rr_gt_max): at arming,
+# |TP1 - limit| > 3.5 * |limit - stop| -> not armed, funnel RR_GT_MAX. Same value as e2-i9-s2-levels-1 (old base);
+# not refit per base; 3.5 > min_rr 1.5.
+# Evidence: the 5m champion run research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json (see e2-i9-s2-levels-1);
+# no 5m run of this base exists yet, so the effect here is untested in-sample.
+# Falsifier (hypothesis): search net avg R < -0.0198 + 0.05 or the L1 share does not fall.
+name: e2-i9-s2-levels-2
+meta:
+  hypothesis: H-e2-i9-5m-1
+  base: e2-i8-comparator-3
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # base (H-e2-i2-15m-2 lineage)
+  buffer_atr: null           # base
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5                # H-e2-i9-5m-1: picked TP1 > 3.5R from the limit -> RR_GT_MAX, no arm
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}   # base (H-e2-i8-15m-2)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # base (H-e2-i8-15m-3)

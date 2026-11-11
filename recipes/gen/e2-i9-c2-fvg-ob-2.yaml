@@ -1,0 +1,46 @@
+# c2-fvg-ob challenger (H-e2-i9-5m-2, 5m), new base (latest merge), break_window_ob_bb.
+# Loss signature: never_worked (mfe_r < 0.3) = 91 of 232 search losers (loss_share 0.3922413793103448) in
+# research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json (`u2algo losses`): fills that stop out fast = zone quality;
+# a near-edge touch fills on any poke into the zone.
+# Change (one field): entry.price touch -> ce (u2algo/parts/entry.py price_in: (top + bot) / 2). Stop, targets,
+# filters and lifecycle = e2-i8-comparator-3.
+name: e2-i9-c2-fvg-ob-2
+meta:
+  hypothesis: H-e2-i9-5m-2
+  base: e2-i8-comparator-3
+  agent: c2-fvg-ob
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce                 # H-e2-i9-5m-2: limit at the zone midpoint (was touch = near edge)
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i8-s3-regime-1 (base, H-e2-i2-15m-2 lineage)
+  buffer_atr: null           # from e2-i8-s3-regime-1 (base, H-e2-i2-15m-2 lineage)
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}   # from e2-i8-s3-regime-1 (base, H-e2-i8-15m-2)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # from e2-i8-e3-guardian-1 (H-e2-i8-15m-3)

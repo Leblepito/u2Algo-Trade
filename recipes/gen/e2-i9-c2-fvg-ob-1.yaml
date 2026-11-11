@@ -1,0 +1,44 @@
+# c2-fvg-ob challenger (H-e2-i9-5m-2, 5m), old base (5m champion), pre_choch_fvg.
+# Loss signature: never_worked (mfe_r < 0.3) = 91 of 232 search losers (loss_share 0.3922413793103448) in
+# research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json (`u2algo losses`): fills that stop out fast = zone quality;
+# a near-edge touch fills on any poke into the zone.
+# Change (one field): entry.price touch -> ce (u2algo/parts/entry.py price_in: (top + bot) / 2). Stop, targets,
+# filters and lifecycle = e1-i2-e1-sizing-2.
+name: e2-i9-c2-fvg-ob-1
+meta:
+  hypothesis: H-e2-i9-5m-2
+  base: e1-i2-e1-sizing-2
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: ce                 # H-e2-i9-5m-2: limit at the zone midpoint (was touch = near edge)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # NEW (part request min_risk_pct): skip at arming when |entry - sl| * 100 / entry < 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

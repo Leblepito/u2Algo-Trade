@@ -1,0 +1,54 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i9-s1-structure-1.yaml",
+  "recipes/gen/e2-i9-s2-levels-1.yaml",
+  "recipes/gen/e2-i9-s2-levels-2.yaml",
+  "recipes/gen/e2-i9-c2-fvg-ob-1.yaml",
+  "recipes/gen/e2-i9-c2-fvg-ob-2.yaml",
+  "recipes/gen/e2-i8-comparator-3.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e2-i9-3m-1",
+   "change": "structure.window_h 4 -> 2 (the entry-TF CHoCH that arms the pin_sweep setup must print within 2 h of activation; otherwise CHOCH_TIMEOUT). Everything else = the base recipe. Old base: recipes/gen/e1-i6-s3-regime-2.yaml. New base recipes/gen/e2-i8-comparator-3.yaml has structure.kind none (window_h null; recipe.py requires window_h to be set exactly when structure.kind is 'choch'), so the field does not exist there: write ONE challenger, on the old base only, and say so in its header.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "L1 never_worked is 51 of 99 losers (loss_share 0.5151515151515151) on all 10 symbols (ADA 8, BCH 6, BNB 5, BTC 4, DOGE 8, ETH 3, LINK 6, SOL 3, TRX 4, XRP 4). They fail at once: median bars_held 8 against 107.5 for winners, and 28 of 51 stop out within 10 bars. Every trade is a CHoCH-armed reversal (structure choch, window_h 4; funnel ARMED 566, CHOCH_TIMEOUT 28). These losers are reversals that never got going. A CHoCH that only prints late in the window means a slow, contested turn. The other levers for this category have been tried on this base and none was promoted: ledger line 136 wick_mult 2.0 (never_worked 0.4805194805194805, n 164, bootstrap -0.1494), line 238 wick_min 0.66 (0.36363636363636365, n 97, bootstrap -0.1567), line 160 sweep_tf 1h, line 229 sweep_vol_mult 2.0, line 262 entry ce, line 301 choch_ob. window_h has never been varied on the pin lineage: every pin recipe uses 4, and only the wick/sweep lineages used 12. CHoCH timing is not in search_trades, so there is no in-run preview. Falsifier: never_worked loss_share not below 0.5151515151515151, search net avg R <= -0.0355 + 0.05, or search n < 30. Risk: n falls (more CHOCH_TIMEOUT).",
+   "needs_part": false,
+   "domain_agent": "s1-structure",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i8-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i9-5m-1",
+   "change": "tp.max_rr: null -> 3.5 (existing part u2algo.parts.tp.rr_gt_max, funnel RR_GT_MAX): a setup whose picked TP1 lies strictly beyond 3.5R of the limit does not arm. Everything else = the base recipe. Two challengers: old base recipes/gen/e1-i2-e1-sizing-2.yaml and new base recipes/gen/e2-i8-comparator-3.yaml (tp.max_rr is null there; 3.5 > its tp.min_rr 1.5). Do not refit the value per base.",
+   "loss_share": 0.4827586206896552,
+   "rationale": "Targets that are too far rarely fill inside the 36 h hold. Median planned TP1 R is 3.40724764667182 for losers and 2.9676001640132723 for winners. 112 of 232 losers have TP1 > 3.5R, and 37 of the 73 reached_1r_then_lost losers are among them. In-sample subset (ignores slot and max_pending effects): the kept trades are n 182 with net_avg 0.0580, against the base -0.019776. The 136 dropped trades (112 losers, 24 winners) have net_tot -16.838 and are net negative on 7 of 10 symbols (ADA -2.744, BNB -8.746, BTC -0.224, DOGE -5.874, ETH -9.083, TRX -2.378, XRP -10.276; LINK +17.888, BCH +4.388, SOL +0.211), so the effect is spread over >= 6 symbols. Robustness: a 3.0 cut keeps n 131 at net_avg 0.0464 and is also negative on 7 symbols. Caveat: the buckets are not monotone (3.5-4 n 25 net_avg -0.7591; >=7 n 30 net_avg +0.1794). Ledger: max_rr has never run on this base. Its 5m runs were the wick_4h family (e1-i7-s2-levels-1, e2-i8-s2-levels-1); at 15m, e2-i8-s2-levels-1 (max_rr 2.0) was promoted. Falsified if search net avg R < -0.0198 + 0.05 or the L1 share does not fall.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i8-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i9-5m-2",
+   "change": "entry.price: touch -> ce (the limit rests at the midpoint of the picked zone instead of its near edge; stop, targets, filters and lifecycle unchanged). Two challengers: old base recipes/gen/e1-i2-e1-sizing-2.yaml (pre_choch_fvg midpoint) and new base recipes/gen/e2-i8-comparator-3.yaml (break_window_ob_bb midpoint; u2algo/parts/entry.py applies ce to the picked zone's top/bot).",
+   "loss_share": 0.3922413793103448,
+   "rationale": "never_worked has 91 of 232 losers (0.3922413793103448), spread over all 10 symbols (DOGE 13, ETH 10, SOL 10, BTC 10, LINK 10, BCH 9, XRP 9, BNB 8, ADA 7, TRX 5). They are fills that stop out fast: bars_held quartiles 4/12/27, and 33 of them within 6 bars. This is zone quality: a near-edge touch fills on any poke into the FVG. Sibling evidence: ledger line 263, e2-i4-c2-fvg-ob-1 = e1-i6-s3-regime-2 + only this field, 5m run. It cut never_worked from 33 to 26 (share 0.5323 -> 0.4127), moved search net from -0.0208 to -0.004, and improved per-symbol search net avg on 7 of 10 symbols. That base also has min_risk_pct 0.5, so the smaller ce risk vs RISK_LT_MIN is already priced in (median risk% 1.035 -> 0.95). It was not promoted on that base (validation +0.0027, bootstrap -0.2286). ce has never run on e1-i2-e1-sizing-2: every challenger on this base kept entry.price touch. Falsified if never_worked share stays >= 0.3922 or search net avg R < -0.0198 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i8-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

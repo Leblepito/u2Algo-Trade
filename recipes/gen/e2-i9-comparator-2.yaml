@@ -1,0 +1,63 @@
+# e2-i9 comparator merge, 5m (H-e2-i9-merge-5m). Reference = 5m champion e1-i2-e1-sizing-2
+# (research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json), search net avg R -0.019776001649690633 (n 318).
+# Challengers above the reference on search net avg R (5m run JSONs, splits.search.net_avg_r):
+#   e2-i8-comparator-3 0.33886598314459554 (n 27), e2-i9-c2-fvg-ob-2 0.3018302120158667 (n 27),
+#   e2-i9-s2-levels-2 0.20718827545217305 (n 26), e2-i9-s2-levels-1 0.08137552656051007 (n 184),
+#   e2-i9-c2-fvg-ob-1 -0.00773582125127531 (n 326).
+# Below: e2-i9-s1-structure-1 -0.04840238922041911 (n 129).
+# Base = e2-i8-comparator-3 (highest): its 18 diff fields vs the reference (trigger.*, structure.*, entry.zone, sl.*,
+#   tp.pick/pool/source_tf/min_rr, filters.bias_1d/min_risk_pct/session_utc, lifecycle.max_open_same_dir) are taken.
+# Added one at a time, in search net avg R order:
+#   e2-i9-c2-fvg-ob-2: diff includes entry.zone / sl.* / tp.* ... (taken) -> skipped.
+#   e2-i9-s2-levels-2: diff includes entry.zone / sl.* / tp.* ... (taken) -> skipped.
+#   e2-i9-s2-levels-1: only diff field tp.max_rr null -> 3.5; no taken field -> adopted (validate passes).
+#   e2-i9-c2-fvg-ob-1: only diff field entry.price touch -> ce; no taken field -> adopted (validate passes).
+# Caveat: both adopted single-field changes were already run on this base in this batch (`u2algo diff
+#   e2-i8-comparator-3 <x>` = one field each): e2-i9-s2-levels-2 (= base + tp.max_rr 3.5) 0.20718827545217305 and
+#   e2-i9-c2-fvg-ob-2 (= base + entry.price ce) 0.3018302120158667, each below the base's 0.33886598314459554.
+#   The merge = e2-i9-s2-levels-2 + entry.price ce = e2-i9-c2-fvg-ob-2 + tp.max_rr 3.5; base n 27 < 30 search trades.
+#   The next iteration's run decides.
+# Result: wick_4h + 2.0 % anchor stop buffer + session {0, 17} + max_open_same_dir 1 (e2-i8-comparator-3)
+#   + TP1 > 3.5R not armed (H-e2-i9-5m-1) + limit at the zone midpoint (H-e2-i9-5m-2).
+name: e2-i9-comparator-2
+meta:
+  hypothesis: H-e2-i9-merge-5m
+  base: e2-i8-comparator-3
+  agent: comparator
+  merges: [e2-i8-comparator-3, e2-i9-s2-levels-1, e2-i9-c2-fvg-ob-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce                  # from e2-i9-c2-fvg-ob-1 (H-e2-i9-5m-2)
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i8-comparator-3 (base)
+  buffer_atr: null           # from e2-i8-comparator-3 (base)
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5                # from e2-i9-s2-levels-1 (H-e2-i9-5m-1)
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}   # from e2-i8-comparator-3 (base)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # from e2-i8-comparator-3 (base)

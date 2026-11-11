@@ -1,0 +1,50 @@
+# e2-i9 improve, H-e2-i9-5m-1 (S2 target choice: a TP1 magnet too far to fill inside the 36 h hold), old base =
+# 5m champion e1-i2-e1-sizing-2 (39b39faeef6a: pin_sweep 1h + CHoCH + pre_choch_fvg, nearest_strict
+# [HTF_LIQ, LIQ, EQ] on 15m, min_rr 1.8, filters.min_risk_pct 0.5). Only change: tp.max_rr null -> 3.5 (existing part
+# u2algo/parts/tp.py rr_gt_max): at arming, |TP1 - limit| > 3.5 * |limit - stop| -> not armed, funnel RR_GT_MAX.
+# The cap is fixed at 3.5 for both bases (not refit per base); 3.5 > min_rr 1.8.
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`):
+#   all n 318, winners 86, losers 232, avg_net_r -0.019776001649690633; SL exits n 228 (loss_share
+#   0.9827586206896551). Hypothesis (controller): 112 of 232 losers have TP1 > 3.5R; in-sample kept subset n 182
+#   net_avg 0.0580; the dropped trades are net negative on 7 of 10 symbols.
+# In-sample subset only: freed max_pending slots can admit other trades; the backtest decides.
+# Falsifier (hypothesis): search net avg R < -0.0198 + 0.05 or the L1 share does not fall.
+name: e2-i9-s2-levels-1
+meta:
+  hypothesis: H-e2-i9-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: s2-levels
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  max_rr: 3.5            # H-e2-i9-5m-1: picked TP1 > 3.5R from the limit -> RR_GT_MAX, no arm
+filters:
+  min_risk_pct: 0.5      # base: skip at arming when |entry - sl| * 100 / entry < 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
