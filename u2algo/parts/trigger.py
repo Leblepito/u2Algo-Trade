@@ -38,6 +38,17 @@
   t[-1] + entry TF, the bars whose setup could register): ``NO_BOS`` (no break), ``NO_DISPLACEMENT`` (a break failing
   (2); it still consumes the swing). Only bars closed by the registration bar's open are read. H-e2-i5-5m-1 uses the
   same kind (tf 1h) with structure ``choch`` and zone ``pre_choch_fvg`` (the CHoCH search starts at anchor_t).
+- ``prior_day_deviation`` (H-e2-i7-15m-1, S2 range play; efloud_reference_videos_analysis.md:150 'Range Deviation +
+  Reclaim + LTF CHoCH'): on the closed ``trigger.tf`` bars (shorter than 1d, dividing 1d; ``u2algo.recipe``), per UTC
+  day D (d0 = D · 1d) with at least one bar opening in [d0, d0 + 1d): PDH = max(high), PDL = min(low) of the bars
+  opening in [d0 - 1d, d0), defined only when all 1d / trigger.tf of them are present on the exact grid and PDH > PDL
+  (a NaN fails). Each bar k of D: SHORT when high > PDH and close < PDH, LONG when low < PDL and close > PDL (strict;
+  both → the short, as htf_sweeps). Every qualifying bar is a setup in the htf_sweep shape (key = anchor_t = t[k],
+  ext = its high / low, level = the swept PDH / PDL) that also carries range_hi = PDH and range_lo = PDL (nan for every
+  other kind), read by the tp pool tags RANGE_EQ / RANGE_EXT (``u2algo.parts.tp.range_levels``); no once-per-day state
+  (a later one replaces / takes an earlier pending one in the engine). Funnel, per UTC day D with at least one
+  trigger.tf bar: ``NO_PRIOR_RANGE`` (no range — the first day of the data always; D emits nothing), ``NO_DEVIATION``
+  (a range, no qualifying bar). The range is complete at d0, before any bar of D opens.
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
@@ -46,7 +57,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -67,6 +78,8 @@ NO_BOS = "NO_BOS"
 NO_DISPLACEMENT = "NO_DISPLACEMENT"
 DISP_MULT = 1.5          # bos_displacement: body > 1.5 x SMA(high - low, 14) (mpa_youtube_analysis.md:58)
 DISP_SMA_LEN = 14        # rows of trigger.tf before the break candle
+NO_PRIOR_RANGE = "NO_PRIOR_RANGE"
+NO_DEVIATION = "NO_DEVIATION"
 _HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
 
 
@@ -83,6 +96,10 @@ class Setup:
     window: tuple = ()  # (bt, btc) HTF break-candle window, zone break_window_ob_bb (htf_wick, bos_displacement)
     fail: str = ""      # pin: "NO_15M_FVG" | "DISP_TAKEN", counted at fail_i
     fail_i: int = -1
+    # prior_day_deviation: the prior UTC day's high / low, tp pool RANGE_EQ / RANGE_EXT; compared, but left out of the
+    # repr so every other kind's setups print as before (tests/test_part_sweep_vol_mult.py pins a digest of the repr)
+    range_hi: float = field(default=math.nan, repr=False)
+    range_lo: float = field(default=math.nan, repr=False)
 
 
 def _bar_at(t: np.ndarray, at: int) -> Optional[int]:
@@ -196,6 +213,40 @@ def _asian_setups(trig: Trigger, t: np.ndarray, data: dict, funnel: Counter) -> 
     return out
 
 
+def _prior_day_setups(trig: Trigger, t: np.ndarray, data: dict, funnel: Counter) -> list:
+    """``prior_day_deviation`` (module docstring); each setup registers on the entry bar opening exactly at its bar's
+    close t[k] + trigger.tf (``_bar_at``; none → dropped, as htf_sweep)."""
+    df, ms = data[trig.tf], TF_MS[trig.tf]
+    tt = df.index.to_numpy(dtype=np.int64)
+    h, l, c = (df[k].to_numpy(dtype=float) for k in ("high", "low", "close"))
+    n_day = _DAY // ms
+    out = []
+    for day in np.unique(tt // _DAY):
+        d0 = int(day) * _DAY
+        p0, k0, k1 = (int(x) for x in np.searchsorted(tt, [d0 - _DAY, d0, d0 + _DAY]))
+        complete = np.array_equal(tt[p0:k0], d0 - _DAY + ms * np.arange(n_day, dtype=np.int64))
+        hi, lo = (h[p0:k0].max(), l[p0:k0].min()) if complete else (math.nan, math.nan)
+        if not hi > lo:                                  # incomplete, zero height (or NaN prices): no range
+            funnel[NO_PRIOR_RANGE] += 1
+            continue
+        hit = False
+        for k in range(k0, k1):
+            if h[k] > hi and c[k] < hi:
+                d, ext, level = -1, h[k], hi
+            elif l[k] < lo and c[k] > lo:
+                d, ext, level = 1, l[k], lo
+            else:
+                continue
+            hit = True
+            i = _bar_at(t, int(tt[k]) + ms)
+            if i is not None:
+                out.append(Setup(d, int(tt[k]), float(ext), int(tt[k]), i, i, i, level=float(level),
+                                 range_hi=float(hi), range_lo=float(lo)))
+        if not hit:
+            funnel[NO_DEVIATION] += 1
+    return out
+
+
 def bos_breaks(df: pd.DataFrame, size: int) -> np.ndarray:
     """Per bar of ``df``: +1 / -1 where the close breaks the last confirmed, still unbroken swing high / low, else 0 —
     the break rule of legacy ``htf_wicks`` (ict_sweep_eval.py:170-187, its ``brk``; both on one bar → -1)."""
@@ -257,7 +308,8 @@ def _bos_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel:
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
     """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP,
     NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days; bos_displacement: NO_BOS,
-    NO_DISPLACEMENT, counted in trigger.tf bars)."""
+    NO_DISPLACEMENT, counted in trigger.tf bars; prior_day_deviation: NO_PRIOR_RANGE, NO_DEVIATION, counted in
+    days)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel
@@ -267,4 +319,6 @@ def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd
         return _asian_setups(trig, t, data, funnel), funnel
     if trig.kind == "bos_displacement":
         return _bos_setups(trig, entry_tf, t, data, funnel), funnel
+    if trig.kind == "prior_day_deviation":
+        return _prior_day_setups(trig, t, data, funnel), funnel
     return _pin_setups(trig, entry_tf, t, data, funnel), funnel

@@ -42,6 +42,13 @@ carry the break candle's window, so ``entry.zone`` 'break_window_ob_bb' accepts 
 ``structure.kind`` 'none'); 'choch_ob' / 'pre_choch_fvg' with ``structure.kind`` 'choch' work unchanged. A new enum
 value: existing recipe hashes are unchanged.
 
+The ``trigger.kind`` value ``prior_day_deviation`` (``u2algo.parts.trigger``: a closed trigger.tf bar trading beyond the
+complete prior UTC day's high / low and closing back inside) uses ``tf`` and ``swing_len`` (> 0, unused by the trigger
+itself, read by the ``HTF_LIQ`` pool as for every kind) only: every optional trigger key must be null; trigger.tf must
+be shorter than 1d and divide 1d. Its setups carry the prior-day range, which the tp pool tags ``RANGE_EQ`` (its
+midpoint) and ``RANGE_EXT`` (its opposite extreme) read (``u2algo.parts.tp.range_levels``); those two tags are valid
+only with this kind. New enum values: existing recipe hashes are unchanged.
+
 The scalar ``trigger.sweep_vol_mult`` (a number > 0, bool rejected; only with ``trigger.kind`` 'pin_sweep', non-null
 with any other kind is an error: the pin's earliest same-direction sweep candle needs volume >= sweep_vol_mult x the
 mean volume of the 20 sweep_tf rows before it, else the pin emits no setup, funnel ``NO_VOL_SPIKE``;
@@ -70,13 +77,14 @@ import yaml
 from u2algo.kronos.predictor import MAX_CONTEXT as KRONOS_MAX_CONTEXT
 from u2algo.timeframes import TF_MS
 
-TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement")
+TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", "prior_day_deviation")
 STRUCTURE_KINDS = ("none", "choch")
 ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
 PRICES = ("touch", "ce")
 SL_ANCHORS = ("min_ext_zone", "ext", "level")
 TP_PICKS = ("first_meeting_rr", "nearest_strict")
-TP_POOL = ("OB", "BB", "FVG", "HTF_LIQ", "LIQ", "EQ")
+RANGE_TAGS = ("RANGE_EQ", "RANGE_EXT")      # tp pool levels of the setup's prior-day range (prior_day_deviation only)
+TP_POOL = ("OB", "BB", "FVG", "HTF_LIQ", "LIQ", "EQ", *RANGE_TAGS)
 
 
 @dataclass(frozen=True)
@@ -260,7 +268,8 @@ _TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
                  "htf_sweep": set(),
                  "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"},
                  "asian_range_sweep": set(),
-                 "bos_displacement": set()}
+                 "bos_displacement": set(),
+                 "prior_day_deviation": set()}
 _TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars", "sweep_vol_mult"}
 _PIN_MAY_SET = {"sweep_tf", "sweep_vol_mult"}           # pin_sweep: null or set; every other kind: null
 _BREAK_WINDOW_KINDS = ("htf_wick", "bos_displacement")  # kinds whose setups carry a break-candle window
@@ -373,6 +382,14 @@ def _consistency(r: Recipe) -> list:
     if r.trigger.kind == "asian_range_sweep" and TF_MS[r.trigger.tf] > TF_MS["1h"]:
         e.append(f"trigger.tf: trigger kind 'asian_range_sweep' needs a bar of at most 1h (every bar opening in "
                  f"[8, 13) UTC closes by 13:00), got {r.trigger.tf!r}")
+    day, ms = TF_MS["1d"], TF_MS[r.trigger.tf]
+    if r.trigger.kind == "prior_day_deviation" and (ms >= day or day % ms):
+        e.append(f"trigger.tf: trigger kind 'prior_day_deviation' needs a bar shorter than 1d that divides 1d (the "
+                 f"prior UTC day is a complete grid of trigger.tf bars), got {r.trigger.tf!r}")
+    rng = [p for p in r.tp.pool if p in RANGE_TAGS]
+    if rng and r.trigger.kind != "prior_day_deviation":
+        e.append(f"tp.pool: {rng} needs trigger.kind 'prior_day_deviation' (its setups carry the prior-day range), "
+                 f"got {r.trigger.kind!r}")
     if (r.structure.kind == "choch") != (r.structure.window_h is not None):
         e.append("structure.window_h: must be set exactly when structure.kind is 'choch'")
     if r.entry.zone == "break_window_ob_bb" and (r.trigger.kind not in _BREAK_WINDOW_KINDS

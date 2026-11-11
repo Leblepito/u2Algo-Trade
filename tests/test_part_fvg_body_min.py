@@ -305,7 +305,7 @@ class _Targets:
     def __init__(self):
         self.calls = 0
 
-    def pick(self, i, d, px, risk, cl):
+    def pick(self, i, d, px, risk, cl, rng=None):          # rng: the setup's prior-day range (unused)
         self.calls += 1
         return px + d * 3 * risk, px + d * 5 * risk, ""
 

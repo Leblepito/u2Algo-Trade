@@ -32,7 +32,13 @@ t[-1] + entry TF): NO_BOS (the bar's close breaks no confirmed, still unbroken s
 break rule) and NO_DISPLACEMENT (a break whose |close - open| is not above 1.5 x the mean high - low of the 14
 trigger.tf bars before it, or fewer than 14 such bars, a NaN in them or on the bar, or a mean <= 0; the break still
 consumes the swing); a passing break is SEEN on the entry bar opening at its close (none: dropped, never SEEN) with
-the break candle's window for zone ``break_window_ob_bb`` (``u2algo.parts.trigger``).
+the break candle's window for zone ``break_window_ob_bb`` (``u2algo.parts.trigger``). ``trigger.kind``
+``prior_day_deviation`` counts UTC days with at least one ``trigger.tf`` bar: NO_PRIOR_RANGE (the prior UTC day's
+trigger.tf bars incomplete on their grid or of zero height / NaN — always the data's first day; the day emits nothing)
+and NO_DEVIATION (a prior-day range, but no bar of the day with a wick beyond its high / low and a close back inside);
+each of its setups is SEEN on the entry bar opening at its trigger bar's close (none: dropped, never SEEN) and carries
+the prior-day range, which ``Targets.pick`` receives at arming (``rng``) for the tp pool tags RANGE_EQ / RANGE_EXT
+(``u2algo.parts.tp.range_levels``; every other setup passes nan, which no pick selects).
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
@@ -269,7 +275,7 @@ class _Run:
         if r.structure.kind != "none" and len(self.cands) >= cap:
             f["CAP"] += 1
             return
-        tp1, tp2, miss = self.targets.pick(i, d, z.px, abs(z.px - stop), cl)
+        tp1, tp2, miss = self.targets.pick(i, d, z.px, abs(z.px - stop), cl, rng=(s.range_hi, s.range_lo))
         if miss:
             f[miss] += 1
             return

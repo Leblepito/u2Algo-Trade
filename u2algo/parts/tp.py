@@ -2,7 +2,10 @@
 TP1 / TP2.
 
 Pool tags: OB (opposite unmitigated order block), BB (breaker), FVG, HTF_LIQ (unswept trigger-TF swing), LIQ (unswept
-50-bar swing), EQ (equal highs / lows). Picks:
+50-bar swing), EQ (equal highs / lows); RANGE_EQ / RANGE_EXT (``trigger.kind`` 'prior_day_deviation' only,
+``range_levels``): the armed setup's prior-day range midpoint (range_hi + range_lo) / 2 and its opposite extreme
+(range_lo for a short, range_hi for a long), appended to the source chart's levels; fixed when the setup registered, so
+``tp.source_tf`` does not affect them. Picks:
 - ``first_meeting_rr`` (legacy ``pick_targets``): TP1 = nearest level with reward >= min_rr·risk, TP2 = next beyond.
 - ``nearest_strict`` (legacy pin ``tp_ob_bb``): TP1 = nearest level, rejected unless its R:R is strictly above min_rr.
 The source chart is the entry chart (``source_tf: entry``) or another interval, read as of its last bar closed by the
@@ -52,6 +55,18 @@ def nearest_strict(dir: int, entry: float, close: float, risk: float, levels: li
     return tp1, (beyond[0] if beyond else math.nan), ""
 
 
+def range_levels(pool, dir: int, rng: tuple) -> list:
+    """(price, tag) levels of the prior-day range ``rng`` = (range_hi, range_lo) for the tags in ``pool``: RANGE_EQ =
+    (range_hi + range_lo) / 2, RANGE_EXT = range_lo for a short (dir -1), range_hi for a long."""
+    hi, lo = rng
+    lv = []
+    if "RANGE_EQ" in pool:
+        lv.append(((hi + lo) / 2, "RANGE_EQ"))
+    if "RANGE_EXT" in pool:
+        lv.append((hi if dir == 1 else lo, "RANGE_EXT"))
+    return lv
+
+
 def fill_targets(tp1_at_r: Optional[float], dir: int, limit: float, stop: float, tp1: float,
                  tp2: float) -> tuple[float, float]:
     """The position's (TP1, TP2) on the fill of a limit armed with the picked ``tp1`` / ``tp2`` (nan = single target):
@@ -96,13 +111,16 @@ class Targets:
                 v = lv[name].to_numpy(dtype=float)
                 setattr(self, name, np.where(k >= 0, v[np.clip(k, 0, None)], math.nan))
 
-    def pick(self, i: int, dir: int, entry: float, risk: float, close: float) -> tuple[float, float, str]:
-        """(tp1, tp2, "") or (nan, nan, funnel key) for a limit at ``entry`` armed on entry bar i."""
+    def pick(self, i: int, dir: int, entry: float, risk: float, close: float,
+             rng: tuple = (math.nan, math.nan)) -> tuple[float, float, str]:
+        """(tp1, tp2, "") or (nan, nan, funnel key) for a limit at ``entry`` armed on entry bar i; ``rng`` = the armed
+        setup's (range_hi, range_lo), read by RANGE_EQ / RANGE_EXT (nan levels never qualify)."""
         j = i if self.j is None else int(self.j[i])
         levels = []
         if j >= 0:
             levels = [(p, s) for p, s in tp_levels(self.src, j, dir, self.with_liq, self.bsl[i], self.ssl[i])
                       if _TAG.get(s, s) in self.pool]
+        levels += range_levels(self.pool, dir, rng)
         if self.cfg.pick == "nearest_strict":
             return nearest_strict(dir, entry, close, risk, levels, self.cfg.min_rr)
         tp1, tp2, _, _ = pick_targets(dir, entry, risk, close, levels, self.cfg.min_rr)

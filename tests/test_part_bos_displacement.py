@@ -514,7 +514,8 @@ def _wick(**trigger):
 
 
 def test_kind_is_appended_last():
-    assert TRIGGER_KINDS == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", KIND)
+    # prior_day_deviation (tests/test_part_prior_day_deviation.py) is appended after it; the first five keep their order
+    assert TRIGGER_KINDS[:5] == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", KIND)
 
 
 @pytest.mark.parametrize("name", sorted(PINNED_HASHES))

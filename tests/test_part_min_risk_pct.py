@@ -120,7 +120,7 @@ class _Targets:
     def __init__(self, miss=""):
         self.miss, self.calls = miss, 0
 
-    def pick(self, i, d, px, risk, cl):
+    def pick(self, i, d, px, risk, cl, rng=None):          # rng: the setup's prior-day range (unused)
         self.calls += 1
         return (math.nan, math.nan, self.miss) if self.miss else (px + d * 3 * risk, px + d * 5 * risk, "")
 
