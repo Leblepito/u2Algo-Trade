@@ -1,0 +1,61 @@
+# e2-i3 comparator merge, 5m (H-e2-i3-merge-5m). Reference = 5m champion e1-i2-e1-sizing-2
+# (research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json), search net avg R -0.019776001649690633 (n 318).
+# Challengers above the reference on search net avg R (5m run JSONs, splits.search.net_avg_r):
+#   e2-i3-c1-patterns-1 0.09025421901224309 (n 62), e2-i3-e2-trade-mgmt-2 0.022867774917925833 (n 40),
+#   e2-i2-comparator-3 0.022867774917925833 (n 40), e2-i3-e2-trade-mgmt-1 -0.014439851721965529 (n 318).
+# Below: e2-i3-s2-levels-1 -0.13641134957946802 (n 36), e2-i3-c1-patterns-2 -0.2544309279038963 (n 15).
+# Base = e2-i3-c1-patterns-1 (highest): its diff fields vs the reference are taken — entry.fvg_body_min null -> 0.6,
+#   filters.session_utc null -> {start_h 0, end_h 17}, lifecycle.tp1_at_r null -> 1.0, trigger.disp_bars 4 -> 2,
+#   trigger.wick_min 0.4 -> 0.66.
+# Added one at a time, in search net avg R order:
+#   e2-i3-e2-trade-mgmt-2: diff includes trigger.disp_bars (taken) -> skipped.
+#   e2-i2-comparator-3: diff includes trigger.disp_bars (taken) -> skipped.
+#   e2-i3-e2-trade-mgmt-1: only diff field lifecycle.be_at_r null -> 2.0; no taken field -> adopted (validate passes).
+# Caveat: with tp1_at_r 1.0 the TP1 leg sits at 1R, and u2algo.engine.positions.step arms be_at_r only while TP1 is
+#   not hit; on the base's 62 search trades, mfe_r >= 2.0 occurs 15 times and 0 times with a single (no-TP1) leg, so
+#   be_at_r 2.0 is expected to leave the base's search trades unchanged.
+# Result: 5m champion + C1 2/3-wick pin with 00-17 UTC fills, tp1_at_r 1.0, fvg_body_min 0.6, disp_bars 2
+#   (H-e2-i3-3m-1 on the e1-i6-s3-regime-2 lineage) + late break-even at 2.0R (H-e2-i3-5m-3).
+name: e2-i3-comparator-2
+meta:
+  hypothesis: H-e2-i3-merge-5m
+  base: e2-i3-c1-patterns-1
+  agent: comparator
+  merges: [e2-i3-c1-patterns-1, e2-i3-e2-trade-mgmt-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66             # from e2-i3-c1-patterns-1 (base, H-e2-i3-3m-1)
+  sweep_tf: 15m
+  disp_bars: 2               # from e2-i3-c1-patterns-1 (base)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6          # from e2-i3-c1-patterns-1 (base)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}   # from e2-i3-c1-patterns-1 (base)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0              # from e2-i3-c1-patterns-1 (base)
+  be_at_r: 2.0               # from e2-i3-e2-trade-mgmt-1 (H-e2-i3-5m-3)

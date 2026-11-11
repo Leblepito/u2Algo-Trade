@@ -1,0 +1,55 @@
+# e2-i3 improve, H-e2-i3-15m-1 (S2 target choice: a TP1 magnet too far away), new base = e2-i2-comparator-3
+# (wick_4h + sl.buffer_pct 2.0 + tp.source_tf 5m; not yet run). Only change: tp.max_rr null -> 2.0 (existing part
+# u2algo/parts/tp.py rr_gt_max): at arming, |TP1 - limit| > 2.0 * |limit - stop| -> not armed, funnel RR_GT_MAX.
+# Pool [OB, BB, FVG], pick first_meeting_rr, source_tf 5m and min_rr 1.5 unchanged.
+# Old base wick_4h + the same change is ledger hash cef189379fff (e1-i7-s2-levels-1, line 129) -> skipped.
+# Evidence (search_trades; TP1 R:R = |tp1 - entry| / |entry - sl|; printed by
+# `.venv/Scripts/python -I C:/tmp/s2_e2i3/tp1rr.py <run>`):
+#   2.0 % buffer run research/runs/e2-i2-e1-sizing-1__a8c5f0efe7ab__15m.json: all n 168 avg_net_r 0.11020100570389142;
+#     TP1 <= 2R n 146, winners 73, avg_net_r 0.15598149996426383; TP1 > 2R n 22, losers 15, avg_net_r
+#     -0.1936150016603981 ([2,3) n 21 -0.3614264020601451).
+#   5m TP-source run research/runs/e2-i2-s2-levels-1__da2945cc205a__15m.json (0.5 ATR buffer): all n 131 avg_net_r
+#     -0.12701277342540085; TP1 <= 2R n 71 avg_net_r 0.019818899528360374; TP1 > 2R n 60, losers 46, avg_net_r
+#     -0.300763586420685.
+#   Champion wick_4h 15m: TP1 > 2R n 122, losers 98, avg_net_r -0.2768843388512028; 36 of 44 reached-1R losers.
+# In-sample subsets only; the merged base (2.0 % stop + 5m pool) is unmeasured, the backtest decides.
+# Falsifier: search net avg R <= 0.11020100570389142 or bootstrap lb vs champion <= 0.
+name: e2-i3-s2-levels-1
+meta:
+  hypothesis: H-e2-i3-15m-1
+  base: e2-i2-comparator-3
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: 5m
+  min_rr: 1.5
+  max_rr: 2.0            # H-e2-i3-15m-1: picked TP1 > 2.0R from the limit -> RR_GT_MAX, no arm
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

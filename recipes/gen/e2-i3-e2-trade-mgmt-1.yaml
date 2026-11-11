@@ -1,0 +1,51 @@
+# e2-trade-mgmt challenger (H-e2-i3-5m-3), base = old (5m champion e1-i2-e1-sizing-2): late break-even.
+# Once a closed post-fill bar trades >= 2.0 R in favour (original risk, the same excursion as mfe_r) before TP1, the
+# stop moves to the entry from the next bar's stop check on (u2algo.engine.positions.step; tightening only, the fill
+# bar never arms; a stop while armed exits as BE, one taker leg). TP1 / TP2 / tp1_close_pct / move_sl_to_be unchanged.
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): search n 318,
+#   86 winners / 232 losers, avg_net_r -0.019776001649690633; by_why SL n 228 (all losers, net_total_r
+#   -248.1666492108741), MAX_HOLD n 39 net_total_r 84.69951984645625, TP2 n 23 net_total_r 88.18711166289404;
+#   reached_1r_then_lost 73 losers (loss_share 0.3146551724137931). search_trades: 27 of the 232 losers have
+#   mfe_r >= 2.0 (would exit BE instead of -1R); winners with mfe_r >= 2.0: MAX_HOLD 30, TP2 23, TP1 17, BE 11.
+# 2.0 sits above tp.min_rr 1.8 and past the 1R zone where be_at_r 1.0 scratched runners on sibling bases.
+# Falsifier: MAX_HOLD + TP2 exits collapse, or search net avg R < -0.0198 + 0.05.
+# Change (one field): lifecycle.be_at_r null -> 2.0. Everything else = e1-i2-e1-sizing-2.
+name: e2-i3-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e2-i3-5m-3
+  base: e1-i2-e1-sizing-2
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 2.0               # H-e2-i3-5m-3: stop to entry from the bar after a closed post-fill bar trades >= 2.0R

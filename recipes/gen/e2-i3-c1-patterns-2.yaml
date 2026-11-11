@@ -1,0 +1,54 @@
+# e2-i3 improve, H-e2-i3-3m-1 (C1 confirmation quality), new base = e2-i2-comparator-3 (latest merged recipe:
+# wick_4h + sl.buffer_pct 2.0 + tp.source_tf 5m): the closed 4h rejection candle after the structure break must carry
+# a wick covering at least two-thirds of its range, so body and close sit in the outer third
+# (efloud_reference_videos_analysis.md §2.2 Pin Bar / Hammer: "small body, close near high (bull) / low (bear)").
+# htf_wicks (u2algo/legacy/ict_sweep_eval.py) keeps the first candle within wait_bars of the break whose break-side
+# wick >= wick_mult * body and >= wick_min * range with body <= body_max * range; with wick_min 0.40 a mid-range close
+# still qualifies.
+# Change (one field): trigger.wick_min 0.40 -> 0.66. body_max 0.40 / wick_mult 1.5 / wait_bars 6 / entry / sl / tp /
+# filters / lifecycle unchanged.
+# Evidence: the hypothesis's loss bucket is from the 3m champion (`.venv/Scripts/python -m u2algo losses
+# research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`: never_worked 51 losers, loss_share 0.5151515151515151).
+# e2-i2-comparator-3 has no run yet; its base e2-i2-e1-sizing-1 on 3m
+# (research/runs/e2-i2-e1-sizing-1__a8c5f0efe7ab__3m.json, tp.source_tf entry) has search n 45, net_avg_r
+# -0.06436653258770107; funnel SEEN 3190, ARMED 345, FILLED 68.
+# Funnel keys this should move: SEEN / ARMED / FILLED down. Risk (from the hypothesis): n falls below 30 on 3m and
+# the gate cannot measure it.
+name: e2-i3-c1-patterns-2
+meta:
+  hypothesis: H-e2-i3-3m-1
+  base: e2-i2-comparator-3
+  agent: c1-patterns
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66          # H-e2-i3-3m-1: break-side wick >= 2/3 of the 4h range (close in the outer third)
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: 5m
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

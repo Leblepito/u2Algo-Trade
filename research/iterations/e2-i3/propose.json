@@ -1,0 +1,54 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i3-s2-levels-1.yaml",
+  "recipes/gen/e2-i3-c1-patterns-1.yaml",
+  "recipes/gen/e2-i3-c1-patterns-2.yaml",
+  "recipes/gen/e2-i3-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e2-i3-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e2-i2-comparator-3.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e2-i3-15m-1",
+   "change": "tp.max_rr null -> 2.0: a setup whose picked TP1 lies beyond 2.0 R of the limit does not arm (funnel RR_GT_MAX). On wick_4h itself this is the ledgered hash cef189379fff (line 129, e1-i7-s2-levels-1); the informative challenger is the one on the 2.0 % stop-buffer lineage (new base e2-i2-comparator-3). Pool, pick, source_tf and min_rr unchanged.",
+   "loss_share": 0.7424,
+   "rationale": "Champion: losers with TP1 more than 2R away are 98/132 (0.7424); the 2-3R band avg_net_r is -0.2598 and the 3-5R band is -0.4257. 36 of the 44 reached-1R losers had TP1 at 2R or more. On wick_4h this exact change is ledger line 129 (n 64, search +0.1526, validation -0.2647, bootstrap -0.0864); my trade-drop sim reproduces that exactly (kept n 64, +0.1526, lb -0.0864). New evidence is the 2.0% buffer run (ledger line 225). There the >2R band is n 22 with 15 losers (2-3R avg_net_r -0.3614). Dropping it leaves n 146 at avg_net_r +0.1560 with bootstrap lb vs champion +0.0284, against -0.0177 uncapped. The merge e2-i2-comparator-3 (5m TP pool) has not been run, so the transfer to it is unmeasured. Falsifier: search net avg R on the 2.0% base > 0.1102 and bootstrap lb > 0.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i2-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i3-3m-1",
+   "change": "trigger.wick_min 0.40 -> 0.66: the 1h pin's rejection wick must cover at least two-thirds of the candle range, so the body and the close sit in the outer third (the reference's 'small body, close near high (bull) / low (bear)'). Everything else = the base recipe. On the new base (htf_wick trigger, which carries the same wick_min 0.40) the 4h candle's wick must cover two-thirds of its range.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "Targets L1 never_worked 51 losers / 0.5151515151515151. These losers fail fast: median bars_held 8 vs 58.5 for the other losers, and 28 are stopped within 10 bars (L8). They are mostly longs: 31 of the 46 long losers. The pin detector (u2algo/legacy/ict_pin_fvg_eval.py pin_bars) only asks for body <= 0.40 x range and wick >= 1.5 x body and >= 0.40 x range, so a pin whose close sits mid-range still qualifies. That misses the third clause of efloud_reference_videos_analysis.md:140 ('Long wick (>2x body) ... small body, close near high (bull) / low (bear)'). Evidence that a stricter rejection shrinks this bucket on this same base: e1-i8-c1-patterns-1 (wick_mult 2.0, ledger line 136) cut never_worked 51 -> 37 (loss_share 0.4805194805194805) and long never-worked losers 31 -> 20, with search n 164 and net avg R 0.026589252698007354. It failed only the bootstrap check (-0.1494). That tested field (wick_mult, relative to the body) is not repeated here. wick_min and body_max were never varied in recipes/ or recipes/gen/ (grep). Risk: n falls; with fewer than 30 trades the gate cannot measure it. Falsifiable: never_worked loss_share < 0.4805194805194805 and search net avg R >= champion -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i2-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i3-5m-3",
+   "change": "lifecycle.be_at_r null -> 2.0: a position without a TP1 fill whose closed post-fill bar trades >= 2.0R in its favour moves its stop to the entry; move_sl_to_be after TP1 is unchanged. Everything else = the base recipe.",
+   "loss_share": 0.3146551724137931,
+   "rationale": "Category L5: reached_1r_then_lost has 73 losers, loss_share 0.3146551724137931. Their median mfe is 1.6631R against a median TP1 R:R of 3.5166 (median mfe/TP1 0.5363), with median bars_held 107. By mfe they split [1,1.5) 31, [1.5,2) 15, [2,3) 23, [3,inf) 4, so 27 losers (27/232 = 0.1164) reach 2R and would exit BE instead of -1R (be_at_r uses the same excursion as mfe_r, positions.py). The edge comes from runners: by_why MAX_HOLD n 39 net_total 84.6995 and TP2 n 23 net_total 88.1871. Earlier protection has scratched those runners. be_at_r 1.0 on sibling e1-i2-comparator-1 raised BE exits from 9 to 87, cut MAX_HOLD from 26 to 14, and moved net from 0.0009 to -0.0906 (lines 65 -> 62). tp1_at_r 1.0 cut MAX_HOLD from 37 to 15, net 0.0220 -> -0.0614 (lines 74 -> 92). At 2.0, above tp.min_rr 1.8, the trigger sits past the 1R zone where runners retrace. The e2-i2 report (Next 2 and 5) names a later BE trigger and this 5m bucket as untested. be_at_r has never been run on this base. Falsifier: MAX_HOLD + TP2 exits collapse as at 1.0R, or search net avg R < -0.0198 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i2-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

@@ -1,0 +1,60 @@
+# e2-i3 improve, H-e2-i3-3m-1 (C1 confirmation quality), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897):
+# the closed 1h pin's rejection wick must cover at least two-thirds of the candle range, so body and close sit in the
+# outer third (efloud_reference_videos_analysis.md §2.2 Pin Bar / Hammer: "Long wick (>2x body) rejecting level,
+# small body, close near high (bull) / low (bear)"). pin_bars (u2algo/legacy/ict_pin_fvg_eval.py) keeps a 1h candle
+# when body <= body_max * range and the rejection wick >= wick_mult * body and >= wick_min * range; with wick_min 0.40
+# a pin whose close sits mid-range still qualifies.
+# Base flow: 1h pin -> 15m sweep inside the pin's hour -> 15m FVG displacement within disp_bars 2 -> entry-TF CHoCH
+# within 4h -> limit at the pre-CHoCH FVG edge; fills only 00-17 UTC; TP1 = opposite liquidity, tp1_at_r 1.0.
+# Change (one field): trigger.wick_min 0.40 -> 0.66. body_max 0.40 / wick_mult 1.5 / sweep_tf / disp_bars /
+# structure / entry / filters / lifecycle unchanged (wick_mult, the field e1-i8-c1-patterns-1 varied, is not touched).
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`, search):
+# n 205, 106 winners / 99 losers, avg_net_r -0.03547250319251671; never_worked 51 losers, loss_share
+# 0.5151515151515151; median_bars_held winners 107.5 vs losers 25. Funnel (same run JSON): PINS 132910, NO_SWEEP
+# 120309, SEEN 12601, ARMED 566, FILLED 334, TAKEN 335.
+# Ledger line 136: e1-i8-c1-patterns-1 (7e0ab77db1d1, wick_mult 2.0) search n 164, net_avg_r 0.026589252698007354;
+# gate: bootstrap 5% quantile of (challenger - champion) search net avg R -0.1494 <= 0.
+# Funnel keys this should move: PINS / SEEN / ARMED / FILLED down; never_worked loss_share down.
+# Falsifiable (from the hypothesis): never_worked loss_share < 0.4805194805194805 and search net avg R >= champion
+# -0.0355 + 0.05. Risk: n falls below 30 and the gate cannot measure it.
+name: e2-i3-c1-patterns-1
+meta:
+  hypothesis: H-e2-i3-3m-1
+  base: e1-i6-s3-regime-2
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66          # H-e2-i3-3m-1: rejection wick >= 2/3 of the 1h range (close in the outer third)
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
