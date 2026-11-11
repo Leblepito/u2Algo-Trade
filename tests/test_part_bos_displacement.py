@@ -11,7 +11,10 @@ or on bar k, a mean <= 0); (3) a passing break emits Setup(dir, key = t[k], ext 
 t[k] + tf, reg_i = act_i = win_i = the entry bar opening at t[k] + tf (none -> dropped), level = nan, window = (t[k],
 t[k] + tf)). Funnel (setup stage, per trigger.tf bar whose close lies within the entry data, t[0] <= close < t[-1] +
 entry tf): NO_BOS (no break), NO_DISPLACEMENT (a break whose body fails (2)). The optional trigger keys must be null;
-entry.zone 'break_window_ob_bb' accepts the kind (structure 'none')."""
+entry.zone 'break_window_ob_bb' accepts the kind (structure 'none').
+
+The ``test_c1_*`` section covers H-e2-i5-5m-1 (recipes/gen/e2-i5-c1-patterns-1 / -2: the same kind, tf 1h, with
+structure choch + pre_choch_fvg on the 5m track; entry TFs 3m / 5m / 15m)."""
 import math
 import sys
 from pathlib import Path
@@ -874,4 +877,377 @@ def test_truncating_future_bars_leaves_closed_trades_unchanged(name, open_gates)
     assert n_seen > 0 and n_cuts >= 20
     if name.endswith("-1") or open_gates:
         assert n_armed > 0
+
+
+# ---- H-e2-i5-5m-1 (c1-patterns): the same part, 1h trigger on the 5m track -----------------------------------------
+# recipes/gen/e2-i5-c1-patterns-1 / -2 = the 5m champion e1-i2-e1-sizing-2 / the merged e2-i3-comparator-2 with the
+# trigger swapped from pin_sweep to bos_displacement (tf 1h, swing_len 5); structure choch window_h 4, entry
+# pre_choch_fvg touch and sl ext 0.20 % unchanged. The setups arm on an entry-TF CHoCH in their direction whose break
+# bar opens at / after the candle's close; an entry low below the candle's low (long) first takes them.
+
+M5, M3 = TF_MS["5m"], TF_MS["3m"]
+C1_BASES = {"e2-i5-c1-patterns-1": "gen/e1-i2-e1-sizing-2", "e2-i5-c1-patterns-2": "gen/e2-i3-comparator-2"}
+C1_HASHES = {"e2-i5-c1-patterns-1": "a590a6c42429", "e2-i5-c1-patterns-2": "797349553058"}   # `validate` output
+C1_OLD = {"e2-i5-c1-patterns-1": (0.4, 4, 0.4), "e2-i5-c1-patterns-2": (0.4, 2, 0.66)}  # body_max, disp_bars, wick_min
+UNIT = (100.0, 100.5, 99.5, 100.0)                      # range 1.0
+UNIT_PIVOTS = {20: (100.0, 100.5, 95.0, 100.0),         # swing low 95: leg 0 -> 1 on bar 25
+               30: (100.0, 105.0, 99.5, 100.0)}         # swing high 105: leg 1 -> 0 on bar 35 (sh = 105)
+SMALL_CROSS = (104.8, 105.4, 104.6, 105.2)              # closes 105.2 > sh, body 0.4: a break, no displacement
+
+
+def _unit(edits=None, n=N):
+    """``n`` 1h bars of range 1.0 from T0 with UNIT_PIVOTS, then ``edits`` {k: (o, h, l, c)}."""
+    rows = [{**UNIT_PIVOTS, **(edits or {})}.get(k, UNIT) for k in range(n)]
+    t = T0 + H * np.arange(n, dtype=np.int64)
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=pd.Index(t, name="t")).assign(volume=1.0)
+
+
+def _brk_bar(body):
+    """The break candle: closes 106 above sh 105 with |close - open| = body; range 20 (low 94, high 114)."""
+    return (106.0 - body, 114.0, 94.0, 106.0)
+
+
+def _c1_raw(name):
+    """The c1-patterns request recipe from its tracked base: only the trigger swapped."""
+    raw = _raw(ROOT / "recipes" / f"{C1_BASES[name]}.yaml")
+    raw.pop("meta", None)
+    raw["name"] = name
+    raw["trigger"].update(NULL_TRIGGER)
+    return raw
+
+
+def _c1(name):
+    return parse_recipe(_c1_raw(name))
+
+
+def _run5(df, entry_tf="5m"):
+    return _run(df, t=_entry(ms=TF_MS[entry_tf]), entry_tf=entry_tf)
+
+
+@pytest.mark.parametrize("entry_tf", ["5m", "3m", "15m"])
+def test_c1_long_body_1_6_over_unit_ranges_is_one_setup(entry_tf):
+    df = _unit({K: _brk_bar(1.6)})
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [K]
+    assert (df["high"] - df["low"]).iloc[K - 14:K].tolist() == [1.0] * 14
+    setups, funnel, t = _run5(df, entry_tf)
+    assert setups == [_want(1, K, 94.0, t)] and funnel == {NO_BOS: N - 1}
+    (s,) = setups
+    assert (s.dir, s.key, s.ext, s.anchor_t) == (1, T0 + K * H, df["low"].iloc[K], T0 + (K + 1) * H)
+    assert t[s.reg_i] == T0 + (K + 1) * H and s.reg_i == s.act_i == s.win_i
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_c1_body_equal_to_1_5_x_the_mean_is_no_displacement(mirror):
+    df = _unit({K: _brk_bar(1.5)})
+    df = _mirror(df) if mirror else df
+    assert bos_breaks(df, 5)[K] == (-1 if mirror else 1)
+    setups, funnel, _ = _run5(df)
+    assert setups == [] and funnel == {NO_BOS: N - 1, NO_DISPLACEMENT: 1}
+
+
+def test_c1_short_mirror():
+    df = _mirror(_unit({K: _brk_bar(1.6)}))
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [K] and bos_breaks(df, 5)[K] == -1
+    setups, funnel, t = _run5(df)
+    assert setups == [_want(-1, K, 106.0, t)] and funnel == {NO_BOS: N - 1}
+    (s,) = setups
+    assert (s.ext, s.anchor_t, t[s.reg_i]) == (df["high"].iloc[K], T0 + (K + 1) * H, T0 + (K + 1) * H)
+
+
+def test_c1_the_break_bar_range_is_not_in_its_baseline():
+    """Bar K's own range 20 stays out: the 14 prior ranges of 1.0 give the threshold 1.5 (a window ending at K would
+    give 1.5 x 33 / 14 > 1.6 and fail it)."""
+    df = _unit({K: _brk_bar(1.6)})
+    rng = df["high"] - df["low"]
+    assert rng.iloc[K] == 20.0 and rng.iloc[K - 14:K].mean() == 1.0
+    assert 1.5 * rng.iloc[K - 13:K + 1].mean() > 1.6
+    setups, _, t = _run5(df)
+    assert setups == [_want(1, K, 94.0, t)]
+
+
+@pytest.mark.parametrize("j_bar, passes", [(SMALL_CROSS, False),                     # j: NO_DISPLACEMENT
+                                           ((103.0, 105.5, 102.9, 105.2), True)])   # j: body 2.2 > 1.5, a setup
+@pytest.mark.parametrize("mirror", [False, True])
+def test_c1_a_swing_already_broken_by_a_close_is_no_bos(j_bar, passes, mirror):
+    """Bar 45 (after the confirmation on 35) closes above sh 105, bar 46 back below; bar K closes above again with
+    body 3 (it would pass: control) -> NO_BOS."""
+    control = _unit({K: _brk_bar(3.0)})
+    df = _unit({45: j_bar, K: _brk_bar(3.0)})
+    control, df = (_mirror(control), _mirror(df)) if mirror else (control, df)
+    d = -1 if mirror else 1
+    want_control, _, t_control = _run5(control)
+    assert want_control == [_want(d, K, _px(d, 94.0), t_control)]
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [45]
+    setups, funnel, t = _run5(df)
+    if passes:
+        assert setups == [_want(d, 45, _px(d, 102.9), t)] and funnel == {NO_BOS: N - 1}
+    else:
+        assert setups == [] and funnel == {NO_BOS: N - 1, NO_DISPLACEMENT: 1}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_c1_no_cross_when_the_previous_close_is_already_beyond(mirror):
+    """close[K-1] 105.2 > sh already and close[K] 106 > sh with body 3 -> NO_BOS on K. (A swing high confirmed on
+    bar K-1 has h[K-1] < sh by leg_changes, so a close beyond it on K-1 is K-1's own cross: NO_DISPLACEMENT there.)"""
+    df = _unit({K - 1: SMALL_CROSS, K: _brk_bar(3.0)})
+    df = _mirror(df) if mirror else df
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [K - 1]
+    assert np.array_equal(bos_breaks(df, 5), _legacy_breaks(df, 5))
+    assert _run5(df)[:2] == ([], {NO_BOS: N - 1, NO_DISPLACEMENT: 1})
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_c1_no_cross_on_the_bar_after_the_swing_is_confirmed(mirror):
+    """The request's literal case: sh 105 (pivot K - 6) is confirmed on bar K - 1's update while close[K-2] and
+    close[K-1] are already 105.2 > sh; K closes 106 > sh with a big body -> NO_BOS (no bar crosses: the legacy
+    'previous close not beyond' rule). Only reachable with closes above their bar's high (here K - 2, K - 1: high
+    100.5), since leg_changes confirms sh only after 5 lower highs."""
+    over = (100.0, 100.5, 99.5, 105.2)                                    # close above its own high
+    df = _unit({30: UNIT, K - 6: (100.0, 105.0, 99.5, 100.0), K - 2: over, K - 1: over, K: _brk_bar(3.0)})
+    df = _mirror(df) if mirror else df
+    assert not bos_breaks(df, 5).any() and not _legacy_breaks(df, 5).any()
+    assert _run5(df)[:2] == ([], {NO_BOS: N})
+
+
+@pytest.mark.parametrize("p", range(K - 5, K))
+@pytest.mark.parametrize("mirror", [False, True])
+def test_c1_an_unconfirmed_swing_high_is_no_bos(p, mirror):
+    """The only swing high candidate is bar p (high 105) with K - p <= swing_len: not confirmed by K (its close 106
+    takes the high), no earlier confirmed swing high -> NO_BOS on every bar."""
+    df = _unit({30: UNIT, p: (100.0, 105.0, 99.5, 100.0), K: (100.0, 107.0, 99.5, 106.0)})
+    df = _mirror(df) if mirror else df
+    assert not bos_breaks(df, 5).any() and not _legacy_breaks(df, 5).any()
+    assert _run5(df)[:2] == ([], {NO_BOS: N})
+
+
+def test_c1_a_swing_high_confirmed_before_the_break_is_a_bos():
+    """Control: the pivot on K - 6 is confirmed on K - 1 (5 lower highs after it), so K breaks it."""
+    df = _unit({30: UNIT, K - 6: (100.0, 105.0, 99.5, 100.0), K: (100.0, 107.0, 99.5, 106.0)})
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [K]
+    setups, funnel, t = _run5(df)
+    assert setups == [_want(1, K, 99.5, t)] and funnel == {NO_BOS: N - 1}
+
+
+@pytest.mark.parametrize("k", [10, 11, 12, 13])
+@pytest.mark.parametrize("bar", [DISP, (56.0, 107.0, 55.0, 106.0)])            # body 6 / body 50
+def test_c1_warm_up_fails_closed(k, bar):
+    """A break on bar k with only k (< 14) trigger bars before it: NO_DISPLACEMENT whatever its body."""
+    df = _frame({1: (100.0, 101.0, 95.0, 100.0), 3: (100.0, 105.0, 99.0, 100.0), k: bar})
+    assert list(np.flatnonzero(bos_breaks(df, 5))) == [k]
+    setups, funnel, _ = _run5(df)
+    assert setups == [] and funnel == {NO_BOS: N - 1, NO_DISPLACEMENT: 1}
+
+
+C1_FRAMES = {"long": lambda: _unit({K: _brk_bar(1.6)}), "equal": lambda: _unit({K: _brk_bar(1.5)}),
+             "short": lambda: _mirror(_unit({K: _brk_bar(1.6)})),
+             "broken": lambda: _unit({45: SMALL_CROSS, K: _brk_bar(3.0)}),
+             "choch_bos": _choch_bos, "warm_up": lambda: _early(10),
+             "rearm": lambda: _rearm(b67=(100.0, 108.0, 99.5, 107.0), b70=(103.0, 112.0, 102.5, 111.0))}
+
+
+@pytest.mark.parametrize("frame", sorted(C1_FRAMES))
+@pytest.mark.parametrize("entry_tf", ["3m", "5m", "15m"])
+@pytest.mark.parametrize("a, b", [(0, N + 1), (40, 55), (44, 58)])
+def test_c1_funnel_partitions_the_trigger_bars_closing_in_the_entry_data(frame, entry_tf, a, b):
+    """Entry bars from T0 + a h + one entry TF to T0 + b h: NO_BOS + NO_DISPLACEMENT + setups = the trigger bars
+    whose close lies in [t[0], t[-1] + entry TF)."""
+    df, ms = C1_FRAMES[frame](), TF_MS[entry_tf]
+    t = np.arange(T0 + a * H + ms, T0 + b * H, ms, dtype=np.int64)
+    setups, funnel = build_setups(_trig(), entry_tf, t, {"1h": df})
+    close = df.index.to_numpy(dtype=np.int64) + H
+    inside = int(((close >= t[0]) & (close < t[-1] + ms)).sum())
+    assert inside > 0 and set(funnel) <= {NO_BOS, NO_DISPLACEMENT}
+    assert funnel[NO_BOS] + funnel[NO_DISPLACEMENT] + len(setups) == inside
+
+
+def _c1_data(symbol, entry_tf):
+    """The fixture's 1h frame and the entry bar opens: 5m / 15m from the fixture, 3m every 3 min over the 5m span."""
+    h1 = _fixture(["1h"], symbol)["1h"]
+    if entry_tf == "3m":
+        t5 = _fixture(["5m"], symbol)["5m"].index.to_numpy(dtype=np.int64)
+        return {"1h": h1}, np.arange(t5[0], t5[-1] + M5, M3, dtype=np.int64)
+    return {"1h": h1}, _fixture([entry_tf], symbol)[entry_tf].index.to_numpy(dtype=np.int64)
+
+
+@pytest.mark.parametrize("symbol", SYMBOLS)
+@pytest.mark.parametrize("entry_tf", ["3m", "5m", "15m"])
+def test_c1_fixture_funnel_partition_and_oracle(symbol, entry_tf):
+    data, t = _c1_data(symbol, entry_tf)
+    setups, funnel = build_setups(_trig(), entry_tf, t, data)
+    close = data["1h"].index.to_numpy(dtype=np.int64) + H
+    inside = int(((close >= t[0]) & (close < t[-1] + TF_MS[entry_tf])).sum())
+    assert setups and funnel[NO_BOS] and funnel[NO_DISPLACEMENT] and {s.dir for s in setups} == {1, -1}
+    assert funnel[NO_BOS] + funnel[NO_DISPLACEMENT] + len(setups) == inside
+    keys, want = _oracle(data["1h"], t, TF_MS[entry_tf])
+    assert [(s.dir, s.key) for s in setups] == keys and dict(funnel) == want
+
+
+@pytest.mark.parametrize("entry_tf", ["3m", "5m", "15m"])
+def test_c1_setups_registered_before_a_cut_do_not_depend_on_later_bars(entry_tf):
+    """>= 20 cuts per fixture (registration bars, the bar before each, a grid): the truncated run's setups are the full
+    run's registered by the cut, each only once its candle closed (t[k] + 1h <= cut), and the funnel equals the full
+    data's for the same entry bars."""
+    trig, ms, on_cut, before_reg = _trig(), TF_MS[entry_tf], 0, 0
+    for symbol in SYMBOLS:
+        data, t = _c1_data(symbol, entry_tf)
+        full, _ = build_setups(trig, entry_tf, t, data)
+        regs = sorted({s.reg_i for s in full})
+        cuts = _cut_bars(regs, len(t))
+        assert len(cuts) >= 20, symbol
+        for k in cuts:
+            cut = int(t[k]) + ms
+            part, part_funnel = build_setups(trig, entry_tf, t[:k + 1], _truncate(data, cut))
+            ref, ref_funnel = build_setups(trig, entry_tf, t[:k + 1], data)
+            assert part == ref == [s for s in full if s.reg_i <= k], (symbol, k)
+            assert all(s.key + H == s.anchor_t <= cut for s in part), (symbol, k)
+            assert part_funnel == ref_funnel, (symbol, k)
+            on_cut += sum(s.reg_i == k for s in part)
+            before_reg += sum(s.reg_i == k + 1 for s in full)       # its candle closes at the cut: not yet a setup
+    assert on_cut > 0 and before_reg > 0
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+def test_c1_construction_hash_and_diff(name):
+    r, base = _c1(name), load_recipe(ROOT / "recipes" / f"{C1_BASES[name]}.yaml")
+    assert r.trigger == _trig()
+    assert (r.structure.kind, r.structure.window_h, r.entry.zone, r.entry.price, r.sl.anchor) == \
+        ("choch", 4, "pre_choch_fvg", "touch", "ext")
+    assert recipe_hash(r) == C1_HASHES[name] != recipe_hash(base)
+    body_max, disp_bars, wick_min = C1_OLD[name]
+    assert diff_recipes(base, r) == [("name", base.name, name), ("trigger.body_max", body_max, None),
+                                     ("trigger.disp_bars", disp_bars, None), ("trigger.kind", "pin_sweep", KIND),
+                                     ("trigger.sweep_tf", "15m", None), ("trigger.wick_min", wick_min, None),
+                                     ("trigger.wick_mult", 1.5, None)]
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+def test_c1_request_recipes_validate_and_equal_their_construction(name, capsys):
+    path = GEN / f"{name}.yaml"
+    if not path.exists():
+        pytest.skip(f"{path.name} is not in this checkout")
+    r = load_recipe(path)
+    assert r == _c1(name) and diff_recipes(r, _c1(name)) == []
+    assert r.meta == {"hypothesis": "H-e2-i5-5m-1", "base": C1_BASES[name].split("/")[-1], "agent": "c1-patterns"}
+    assert main(["validate", str(path)]) == 0
+    assert capsys.readouterr().out.strip() == f"ok {path.as_posix()} {name} {C1_HASHES[name]}"
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+@pytest.mark.parametrize("key", sorted(OPTIONAL))
+def test_c1_optional_trigger_keys_must_be_null(name, key):
+    raw = _c1_raw(name)
+    raw["trigger"][key] = OPTIONAL[key]
+    with pytest.raises(ValueError, match=rf"trigger\.{key}: not used by trigger kind '{KIND}'; must be null"):
+        parse_recipe(raw)
+
+
+def test_c1_no_extra_interval():
+    for name, base in C1_BASES.items():
+        b = load_recipe(ROOT / "recipes" / f"{base}.yaml")
+        for tf in ("3m", "5m", "15m"):
+            assert required_intervals(_c1(name), tf) == required_intervals(b, tf) == \
+                list(dict.fromkeys([tf, "1h", "15m"]))
+
+
+def _brk_d(i, d, choch=True):
+    return Brk(i, int(_entry()[i]), d, choch, None)
+
+
+def _c1_engine(monkeypatch, name, d, ch):
+    return _engine(monkeypatch, _c1(name), ch, _long() if d == 1 else _mirror(_long()))
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+@pytest.mark.parametrize("d", [1, -1])
+@pytest.mark.parametrize("breaks, want", [([(WIN[1], 1, True)], {"CHOCH_TIMEOUT": 1}),     # opens inside the candle
+                                          ([(REG, 1, True)], {"NO_FVG": 1}),                  # opens at its close
+                                          ([(REG + 4, 1, True)], {"NO_FVG": 1}),
+                                          ([(REG + 4, -1, True)], {"CHOCH_TIMEOUT": 1}),      # opposite direction
+                                          ([(REG + 4, 1, False)], {"CHOCH_TIMEOUT": 1}),      # a BOS, not a CHoCH
+                                          ([(WIN[1], 1, True), (REG + 4, 1, True)], {"NO_FVG": 1})])
+def test_c1_engine_choch_in_dir_from_the_candle_close(monkeypatch, name, d, breaks, want):
+    """Structure choch: only an entry-TF CHoCH in the setup's direction whose break bar opens at / after anchor_t
+    (find_choch) reaches the zone stage (no FVG here: NO_FVG); anything else times out after window_h 4."""
+    ch = _chart(d, breaks=[_brk_d(i, bd * d, choch) for i, bd, choch in breaks])
+    res = _c1_engine(monkeypatch, name, d, ch)
+    assert _nz(res.funnel) == {NO_BOS: N - 1, "SEEN": 1, **want}
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+@pytest.mark.parametrize("d", [1, -1])
+@pytest.mark.parametrize("low, want", [(99.4, {"TAKEN": 1}), (99.5, {"NO_FVG": 1})])
+def test_c1_engine_beyond_the_candle_extreme_before_the_choch_is_taken(monkeypatch, name, d, low, want):
+    """An entry low below ext = the candle's low 99.5 (short: a high above its high) before the CHoCH: TAKEN."""
+    ch = _chart(d, breaks=[_brk_d(REG + 4, d)], bars={REG + 2: (103.0, 104.0, low, 103.5)})
+    res = _c1_engine(monkeypatch, name, d, ch)
+    assert _nz(res.funnel) == {NO_BOS: N - 1, "SEEN": 1, **want}
+
+
+@pytest.mark.parametrize("name", sorted(C1_BASES))
+@pytest.mark.parametrize("d", [1, -1])
+def test_c1_engine_arms_at_the_pre_choch_fvg(monkeypatch, name, d):
+    """The FVG 103/102 (long frame) detected after the candle's close and before the CHoCH: limit at its touch edge,
+    stop ext 99.5 - 0.20 %, TP1 the 15m LIQ 115 (> 1.8 R; risk 3.7 > 0.5 %); its middle candle body 2 / range 3
+    passes fvg_body_min 0.6 (-2)."""
+    m = REG + 1
+    top, bot = (103.0, 102.0) if d == 1 else (98.0, 97.0)
+    ch = _chart(d, breaks=[_brk_d(REG + 4, d)], fvgs=[(m + 1, d, top, bot, 10 ** 6, m)],
+                bars={m: (102.0, 104.5, 101.5, 104.0)})
+    if d == 1:
+        ch.piv_hi = [(100, 115.0, 10 ** 6)]
+    else:
+        ch.piv_lo = [(100, 85.0, 10 ** 6)]
+    res = _c1_engine(monkeypatch, name, d, ch)
+    (e,) = _armed(res)
+    assert (e["t"], e["dir"], e["limit"], e["tp1"], e["tp2"], e["src"]) == \
+        (int(ch.t[REG + 4]), d, _px(d, 103.0), _px(d, 115.0), None, "pre_choch_fvg")
+    assert e["sl"] == pytest.approx(_px(d, 99.5) * (1 - d * 0.20 / 100))
+    assert _nz(res.funnel) == {NO_BOS: N - 1, "SEEN": 1, "ARMED": 1}
+
+
+def _c1_engine_recipe(name, open_gates):
+    """The c1 request recipe; ``open_gates`` drops its filters and fvg_body_min, widens the CHoCH window to 12 h and
+    lowers tp.min_rr to 1.0 (tp1_at_r off), so the 5m fixtures arm and close trades (the request recipes arm 1)."""
+    raw = _c1_raw(name)
+    if open_gates:
+        raw["filters"] = {}
+        raw["entry"].pop("fvg_body_min", None)
+        raw["structure"]["window_h"] = 12
+        raw["tp"]["min_rr"] = 1.0
+        raw["lifecycle"]["tp1_at_r"] = None
+    return parse_recipe(raw)
+
+
+@pytest.mark.parametrize("name, open_gates", [("e2-i5-c1-patterns-1", False), ("e2-i5-c1-patterns-2", False),
+                                              ("e2-i5-c1-patterns-1", True), ("e2-i5-c1-patterns-2", True)])
+def test_c1_engine_truncation_at_5m(name, open_gates):
+    """Both fixtures at 5m, cuts on the ARMED bars, the registration bars (and the bar before each) and a grid: trades
+    closed before each cut, the limits armed by it, SEEN and the NO_BOS / NO_DISPLACEMENT counts of the trigger bars
+    known by it are those of the full run."""
+    rec, cfg = _c1_engine_recipe(name, open_gates), RunConfig(entry_tf="5m")
+    n_seen = n_cuts = n_armed = n_closed = 0
+    for symbol in SYMBOLS:
+        data = _fixture(required_intervals(rec, cfg.entry_tf), symbol)
+        t = data["5m"].index.to_numpy(dtype=np.int64)
+        res = run_symbol(rec, cfg, data, symbol)
+        full, armed = [_key(x) for x in res.trades], _armed(res)
+        setups, _ = build_setups(rec.trigger, "5m", t, data)
+        n_seen += res.funnel.get("SEEN", 0)
+        assert res.funnel.get("SEEN", 0) == len(setups)
+        marked = sorted({_i(t, e["t"]) for e in armed})[:5] + sorted({s.reg_i for s in setups})[:5]
+        grid = np.linspace(len(t) // 4, len(t) - 2, 10).astype(int)
+        for k in sorted({*marked, *(i - 1 for i in marked), *grid}):
+            cut = int(t[k]) + M5
+            part = run_symbol(rec, cfg, _truncate(data, cut), symbol)
+            assert [x for x in map(_key, part.trades) if x[1] < t[k]] == [x for x in full if x[1] < t[k]], (symbol, k)
+            assert _armed(part) == [e for e in armed if e["t"] <= t[k]], (symbol, k)
+            _, ref = build_setups(rec.trigger, "5m", t[:k + 1], data)
+            assert {key: part.funnel.get(key, 0) for key in (NO_BOS, NO_DISPLACEMENT)} == \
+                {key: ref.get(key, 0) for key in (NO_BOS, NO_DISPLACEMENT)}, (symbol, k)
+            assert part.funnel.get("SEEN", 0) == sum(s.reg_i <= k for s in setups), (symbol, k)
+            n_cuts, n_armed = n_cuts + 1, n_armed + len(_armed(part))
+            n_closed += sum(x[1] < t[k] for x in full)
+    assert n_seen > 0 and n_cuts >= 20 and n_armed > 0
+    if open_gates:
+        assert n_closed > 0
 

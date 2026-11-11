@@ -36,7 +36,8 @@
   htf_wick's (bt, btc), read by zone ``break_window_ob_bb``), registered on the entry bar opening exactly at the
   candle's close (none → dropped). Funnel, per trigger.tf bar whose close lies within the entry data (t[0] <= close <
   t[-1] + entry TF, the bars whose setup could register): ``NO_BOS`` (no break), ``NO_DISPLACEMENT`` (a break failing
-  (2); it still consumes the swing). Only bars closed by the registration bar's open are read.
+  (2); it still consumes the swing). Only bars closed by the registration bar's open are read. H-e2-i5-5m-1 uses the
+  same kind (tf 1h) with structure ``choch`` and zone ``pre_choch_fvg`` (the CHoCH search starts at anchor_t).
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
