@@ -1,0 +1,13 @@
+e2-i8-s2-levels-1 8bb3b6259e75 3m: search n 42 win 40% net avg R -0.0469 | validation n 14 net avg R -0.3089 | 53 s -> research/runs/e2-i8-s2-levels-1__8bb3b6259e75__3m.json
+e2-i8-s2-levels-1 8bb3b6259e75 5m: search n 36 win 39% net avg R -0.1364 | validation n 16 net avg R +0.0468 | 28 s -> research/runs/e2-i8-s2-levels-1__8bb3b6259e75__5m.json
+e2-i8-s2-levels-1 8bb3b6259e75 15m: search n 146 win 50% net avg R +0.1560 | validation n 52 net avg R +0.0312 | 14 s -> research/runs/e2-i8-s2-levels-1__8bb3b6259e75__15m.json
+e2-i8-s3-regime-1 30b209439c62 3m: search n 37 win 46% net avg R +0.1033 | validation n 11 net avg R -0.3707 | 52 s -> research/runs/e2-i8-s3-regime-1__30b209439c62__3m.json
+e2-i8-s3-regime-1 30b209439c62 5m: search n 32 win 47% net avg R +0.1702 | validation n 14 net avg R +0.2021 | 28 s -> research/runs/e2-i8-s3-regime-1__30b209439c62__5m.json
+e2-i8-s3-regime-1 30b209439c62 15m: search n 120 win 50% net avg R +0.2046 | validation n 43 net avg R -0.1666 | 13 s -> research/runs/e2-i8-s3-regime-1__30b209439c62__15m.json
+e2-i8-e3-guardian-1 53fa6df65e17 3m: search n 75 win 19% net avg R -0.5175 | validation n 15 net avg R -0.1441 | 50 s -> research/runs/e2-i8-e3-guardian-1__53fa6df65e17__3m.json
+e2-i8-e3-guardian-1 53fa6df65e17 5m: search n 110 win 23% net avg R -0.4016 | validation n 26 net avg R -0.0894 | 29 s -> research/runs/e2-i8-e3-guardian-1__53fa6df65e17__5m.json
+e2-i8-e3-guardian-1 53fa6df65e17 15m: search n 168 win 30% net avg R -0.1128 | validation n 50 net avg R -0.1819 | 14 s -> research/runs/e2-i8-e3-guardian-1__53fa6df65e17__15m.json
+e2-i8-e3-guardian-2 11d3c1a03c8b 3m: search n 41 win 37% net avg R -0.0984 | validation n 14 net avg R -0.5092 | 53 s -> research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__3m.json
+e2-i8-e3-guardian-2 11d3c1a03c8b 5m: search n 34 win 44% net avg R +0.1054 | validation n 15 net avg R +0.1190 | 30 s -> research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__5m.json
+e2-i8-e3-guardian-2 11d3c1a03c8b 15m: search n 131 win 50% net avg R +0.1819 | validation n 39 net avg R -0.0332 | 15 s -> research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json
+batch: 12 run(s) written, 0 failed -> research/runs/batch-e2-i8-s2-levels-1-12.json

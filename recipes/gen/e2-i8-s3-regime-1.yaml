@@ -1,0 +1,54 @@
+# s3-regime challenger (H-e2-i8-15m-2), new base e2-i2-e1-sizing-1 (a8c5f0efe7ab; wick_4h + sl.buffer_pct 2.0):
+# session regime skip - no fills from the London close 17:00 UTC to the Asia open 00:00 UTC. Existing part
+# filters.session_utc {start_h, end_h} (u2algo/parts/filters.off_session, funnel key OFF_SESSION): a resting limit
+# reached on an entry bar whose open hour (UTC) lies outside [start_h, end_h) is cancelled instead of filled;
+# arming / expiry / MISSED / BIAS_FLIP unchanged. The ledgered cut {0, 17} is reused as is, not re-tuned.
+# Search evidence, champion (`u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`):
+#   by_hour_utc 16-24 n 71, losers 52, loss_share 0.3939393939393939, avg_net_r -0.3160906836624225.
+# Base search split (research/runs/e2-i2-e1-sizing-1__a8c5f0efe7ab__15m.json, search_trades by hour_utc):
+#   n 168, net_avg_r 0.11020100570389142; hour_utc >= 17: n 48, losers 28, net_total -6.038274080810722;
+#   hour_utc < 17: n 120, losers 60, net_avg 0.20460035865887066 (preview; slot effects of cancelled fills ignored).
+#   hour 16 alone: n 19, net_total 12.821535455648613 (kept: the cut starts at 17).
+# The boundary is the calendar session edge (London close / Asia open), not a search-split regime boundary.
+# Not proposed on wick_4h: that challenger is e1-i6-s3-regime-1 (hash 97cc0c02167c, ledger line 108), already run.
+# Falsifier: search net avg R <= 0.11020100570389142, or validation n < 15, or bootstrap lb <= 0.
+# Change (one field): filters.session_utc null -> {start_h: 0, end_h: 17}. Everything else = e2-i2-e1-sizing-1.
+name: e2-i8-s3-regime-1
+meta:
+  hypothesis: H-e2-i8-15m-2
+  base: e2-i2-e1-sizing-1
+  agent: s3-regime
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0        # H-e2-i2-15m-2: null -> 2.0 % of the anchor (stop >= 2 % from entry)
+  buffer_atr: null       # H-e2-i2-15m-2: 0.5 -> null (exactly one buffer)
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+  session_utc: {start_h: 0, end_h: 17}   # H-e2-i8-15m-2: fills only on entry bars opening 00:00-16:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

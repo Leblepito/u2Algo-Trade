@@ -1,0 +1,61 @@
+# e2-i8 comparator merge, 15m (H-e2-i8-merge-15m). Reference = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search net avg R -0.12909674258941772 (n 186).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e2-i8-s3-regime-1 0.20460035865887066 (n 120), e2-i8-e3-guardian-2 0.18185885173172464 (n 131),
+#   e2-i8-s2-levels-1 0.15598149996426383 (n 146), e2-i8-e3-guardian-1 -0.11275740110120144 (n 168).
+# Below: none.
+# Base = e2-i8-s3-regime-1 (highest): its diff fields vs the reference, filters.session_utc null -> {0, 17},
+#   sl.buffer_atr 0.5 -> null and sl.buffer_pct null -> 2.0, are taken.
+# Added one at a time, in search net avg R order:
+#   e2-i8-e3-guardian-2: diff includes sl.buffer_atr / sl.buffer_pct (taken) -> skipped.
+#   e2-i8-s2-levels-1: diff includes sl.buffer_atr / sl.buffer_pct (taken) -> skipped.
+#   e2-i8-e3-guardian-1: only diff field lifecycle.max_open_same_dir null -> 1; no taken field -> adopted
+#     (validate passes).
+# Caveat: the merge equals e2-i8-e3-guardian-2 + filters.session_utc {0, 17} (both new-base challengers sit on
+#   e2-i2-e1-sizing-1). In-sample preview of the cap-1 walk (u2algo.parts.portfolio.cap_same_dir logic) on the base's
+#   120 search trades only (C:/tmp/cmp_e2i8_preview.py): kept n 99, net avg R 0.23979800372572976, net total R
+#   23.740002368847247; refused n 21, losers 12, net R sum 0.812040670217235 (positive: the cap drops net R here).
+#   The backtest's post-pass also sees validation-period and still-open positions; the next iteration's run decides.
+# Result: wick_4h + 2.0 % anchor stop buffer (H-e2-i2-15m-2) + fills only 00:00-16:59 UTC (H-e2-i8-15m-2)
+#   + at most 1 open position per direction across the symbols (H-e2-i8-15m-3).
+name: e2-i8-comparator-3
+meta:
+  hypothesis: H-e2-i8-merge-15m
+  base: e2-i8-s3-regime-1
+  agent: comparator
+  merges: [e2-i8-s3-regime-1, e2-i8-e3-guardian-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i8-s3-regime-1 (base, H-e2-i2-15m-2 lineage)
+  buffer_atr: null           # from e2-i8-s3-regime-1 (base, H-e2-i2-15m-2 lineage)
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}   # from e2-i8-s3-regime-1 (base, H-e2-i8-15m-2)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # from e2-i8-e3-guardian-1 (H-e2-i8-15m-3)

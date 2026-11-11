@@ -1,0 +1,52 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i8-s2-levels-1.yaml",
+  "recipes/gen/e2-i8-s3-regime-1.yaml",
+  "recipes/gen/e2-i8-e3-guardian-1.yaml",
+  "recipes/gen/e2-i8-e3-guardian-2.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e2-i8-15m-1",
+   "change": "On base recipes/gen/e2-i2-e1-sizing-1.yaml (a8c5f0efe7ab = wick_4h + sl.buffer_pct 2.0, 15m entry-TF target pool): tp.max_rr null -> 2.0. A setup whose picked TP1 lies more than 2.0 R from the limit does not arm (funnel RR_GT_MAX). Everything else stays as on the base. The cap is fixed at 2.0 and must not be tuned.",
+   "loss_share": 0.7424242424242424,
+   "rationale": "L1: on the champion, 98 of 132 losers had TP1 more than 2R away (0.7424), and 36 of them reached 1R first. The base already handles L2 (all 168 trades at risk >= 2 %). It is the closest 15m row so far (ledger line 225: search 168 / +0.1102, validation 57 / +0.0125) and failed only the bootstrap (-0.0177). On the base's search_trades, TP1 > 2R is 22 trades: 15 losers (why SL 13, MAX_HOLD 7, TP2 2), net -4.2595, mean -0.1936150016603981. In-sample subset preview with those removed: n 146, mean net +0.1560, bootstrap lb vs champion +0.0284 (gate seed 7, 2000 resamples). The base row reproduces its own lb -0.0177. New evidence against the ledger: max_rr 2.0 was tested only on wick_4h (line 129: 64 / +0.1526, validation 20 / -0.2647) and on the 5m-pool merge e2-i2-comparator-3 (line 237: it removed only 4 fills). It has never run on this 15m-pool base. Validation risk: line 129's search subset reversed on validation. The base starts at validation +0.0125, 0.2154 above the champion's -0.2029. The edge is specific to the 2.0 setting: a 2.5 cap drops 4 winners (net +6.9432, lb -0.0460) and a 3.0 cap drops 1 (lb -0.0284). The domain agent must not tune the cap. Falsifier: search net avg R <= +0.1102 or bootstrap lb <= 0.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i2-e1-sizing-1.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i8-15m-2",
+   "change": "On base recipes/gen/e2-i2-e1-sizing-1.yaml (a8c5f0efe7ab): filters.session_utc null -> {start_h: 0, end_h: 17}. A limit reached on an entry bar opening at or after 17:00 UTC is cancelled (OFF_SESSION). The ledgered cut is used as is, not re-tuned.",
+   "loss_share": 0.30303030303030304,
+   "rationale": "L4: on the champion the 16-24 UTC bucket holds 52 of 132 losers (0.3939), avg_net_r -0.3161. The 17-24 part this cut removes holds 40 losers (0.3030). On the 2.0 % base, the 48 fills at 17-24 UTC net -6.0383 (28 losers). In-sample preview without them: n 120, mean net +0.2046, bootstrap lb vs champion +0.0605. Preview fidelity: the same subset on wick_4h gives n 133 / +0.0117, which matches the real run e1-i6-s3-regime-1 exactly (ledger line 108). That cut was tested on wick_4h itself and failed: validation fell from -0.2029 to -0.2905 (n 48) and the bootstrap was -0.1968. So it is dropped on that base and proposed only on the 2.0 % base, where it has never run. The base's validation (+0.0125) leaves a 0.2154 margin. Fragility: hour 16 alone on the base is n 19, net +12.8215, and 16-24 overall is positive (n 67, avg_net_r 0.1012). session_utc is an existing field (u2algo/parts/filters.off_session), so no part is needed. Falsifier: search net avg R <= +0.1102, or validation n < 15, or bootstrap lb <= 0.",
+   "needs_part": false,
+   "domain_agent": "s3-regime",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i2-e1-sizing-1.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i8-15m-3",
+   "change": "lifecycle.max_open_same_dir null -> 1 (existing post-pass u2algo/parts/portfolio.cap_same_dir, funnel CONCENTRATED): a fill is refused while an accepted position in the same direction is open on any symbol. The cap stays at 1. Written once on the 15m champion wick_4h and once on recipes/gen/e2-i2-e1-sizing-1.yaml (a8c5f0efe7ab).",
+   "loss_share": 0.21212121212121213,
+   "rationale": "L8: on the champion, 28 losers (0.2121, 12 groups) are same-direction losers on 2 or more symbols on the same day. On the 2.0 % base this share rises to 28 of 88 losers (0.3182, 13 groups). I replayed the post-pass on the base's search_trades in the engine's order ((open_t, symbol), slots [open_t, close_t)). Cap 1 refuses 37 trades: 23 losers, net -5.3097. Kept: n 131, mean net +0.1819, bootstrap lb vs champion +0.0466. Cap 2 refuses only 6 trades with net +0.4728 (lb -0.0208), and cap 3 refuses none, so the cap must stay at 1. New against the ledger: the cap was tested only on the pin_fvg_touch lineage at 15m (lines 213 / 216, no overlap with wick_4h) and on the 5m champion, where refused fills were net positive (e2-i1 report). It has never run on the wick_4h lineage. The field already exists, so needs_part is false even though e3-guardian.md still lists portfolio caps under 'Needs a part request'. The three hypotheses' cut sets barely overlap (22 / 48 / 37 trades; pairwise overlaps 7, 6 and 14), so a later merge is possible. Falsifier: search net avg R <= +0.1102 or bootstrap lb <= 0.",
+   "needs_part": false,
+   "domain_agent": "e3-guardian",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i2-e1-sizing-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
