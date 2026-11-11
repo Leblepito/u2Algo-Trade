@@ -1,0 +1,55 @@
+# c3-po3 challenger (H-e2-i6-3m-2), old base = 3m champion e1-i6-s3-regime-2 (hash de3f5dd33897): Asian-session
+# fills only. filters.session_utc {start_h: 0, end_h: 17} -> {start_h: 0, end_h: 8}: a resting limit reached on an
+# entry bar whose open hour (UTC) lies outside [00, 08) is cancelled (funnel OFF_SESSION) instead of filled.
+# Clock rule (reference, not picked from losses): docs/reference/efloud_trade_agents_team.md "Session Regime"
+#   "Asian (00-08): Range bias, avoid trend entries" / "London (08-17): Breakout bias, best trend entries".
+#   The setup is a reversal (pin sweep + CHoCH) = a range-bias trade.
+# Search evidence, `python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json` by_hour_utc:
+#   00-08 n 90, avg_net_r 0.03649401931100931, net_total_r 3.284461737990838;
+#   08-16 n 104, losers 53 (loss_share 0.5353535353535354), avg_net_r -0.09903817473108632,
+#     net_total_r -10.299970172032978;
+#   16-24 n 11, avg_net_r -0.023304974583980665, net_total_r -0.2563547204237873.
+# Falsifier: search n < 30 or search net avg R <= -0.0355 + 0.05.
+# Slot effects (a cancelled fill frees the one-position slot) ignored.
+# Change (one field): filters.session_utc {0, 17} -> {0, 8}. Everything else = e1-i6-s3-regime-2.
+name: e2-i6-c3-po3-1
+meta:
+  hypothesis: H-e2-i6-3m-2
+  base: e1-i6-s3-regime-2
+  agent: c3-po3
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 8}   # H-e2-i6-3m-2: fills only on entry bars opening 00:00-07:59 UTC (Asian)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

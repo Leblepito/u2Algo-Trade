@@ -1,0 +1,66 @@
+# e2-i6 improve, 15m (H-e2-i6-15m-1). Old base = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search n 186, net avg R -0.12909674258941772.
+# CONTROLLER FAMILY (b), volatility-regime gate (efloud_trade_agents_team.md:164-166 S3 "Volatility Regime: Realized
+# vol vs 20d avg -> HIGH/NORMAL/LOW; ATR percentile -> expansion/contraction"; mpa_youtube_analysis.md:216 "ATR < 20d
+# avg -> Reduce Activity"). A skip rule on an indicator known before the trade, no calendar boundary.
+# WAITS FOR A PART (validated: false until built): filters.atr_regime (request `atr_regime`, the iteration's single new
+# part; the same part the 3m / 5m hypotheses H-e2-i6-3m-1 / H-e2-i6-5m-1 use, built once). Behaviour: at arming,
+# ATR(len) (RMA of true range, as u2algo.smc.luxalgo._rma_atr) of the last `tf` bar closed by the arming entry bar's
+# close, divided by the median of ATR(len) over the median_len `tf` bars closed before that bar, must lie in [lo, hi];
+# otherwise the setup does not arm, funnel VOL_REGIME. Fail-closed on a short window, a NaN or a median <= 0.
+# Change (one filter block): filters.atr_regime absent -> {tf 4h, len 14, median_len 500, lo 0.8, hi 1.25}.
+# Everything else = wick_4h (htf_wick 4h, break_window_ob_bb touch, sl min_ext_zone + 0.5 ATR, bias_1d 25, lifecycle).
+# Evidence (search_trades of the champion run, python one-liner; proxy = each trade's risk_pct |entry - sl| * 100 /
+# entry over its symbol's median search risk_pct; the stop is the 4h break-window zone + 0.5 x ATR14, so it widens with
+# volatility):
+#   < 0.8x    n 54, losers 41, avg_net -0.32234200719900297
+#   0.8-1.25x n 82, losers 53, avg_net 0.11308585484131935
+#   >= 1.25x  n 50, losers 38, avg_net -0.31757131659747445
+#   tails: 79 of the 132 losers (`losses` all.losers), loss_share 0.5984848484848485
+#   long  mid n 49 avg_net 0.01377274949319597 vs tail n 71 avg_net -0.39783275078279673
+#   short mid n 33 avg_net 0.2605507688430783  vs tail n 33 avg_net -0.15269420948610038
+# The cuts 0.8 / 1.25 are the hypothesis's (fixed before grouping, symmetric in log space), not tuned here.
+# tf 4h = the trigger TF whose candles set this stop width; 500 x 4h is the regime clock for every entry TF.
+# Warm-up (printed): DEFAULT_START 2022-10-01 -> search start leaves 552 4h bars; the first ratio needs 514
+# (len - 1 NaN ATR bars + median_len + the current bar), so the search split is never short-window fail-closed.
+# Falsifier (gate): search n >= 30 and search net avg R > -0.1291 + 0.05; else the band does not separate trades the
+# way the stop-distance proxy does.
+name: e2-i6-s3-regime-1
+meta:
+  hypothesis: H-e2-i6-15m-1
+  base: wick_4h
+  agent: s3-regime
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+  atr_regime: {tf: 4h, len: 14, median_len: 500, lo: 0.8, hi: 1.25}   # NEW (H-e2-i6-15m-1): arm only in 0.8-1.25x
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

@@ -1,0 +1,56 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i6-c3-po3-1.yaml",
+  "recipes/gen/e2-i6-c3-po3-2.yaml",
+  "recipes/gen/e2-i6-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e2-i6-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e2-i6-s3-regime-1.yaml",
+  "recipes/gen/e2-i6-s3-regime-2.yaml"
+ ],
+ "parts": [
+  "atr_regime"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e2-i6-15m-1",
+   "change": "Controller family (b), the volatility-regime gate; this is the iteration's single new part. New filter part filters.atr_regime {tf, len, median_len, lo, hi}, null = off. A setup arms only when ATR(len) on the last `tf` bar closed by the arming entry bar's close, divided by the median of ATR(len) over the previous median_len closed `tf` bars, lies in [lo, hi]. Otherwise it does not arm and is counted under funnel key VOL_REGIME. Fail-closed on a short window or a NaN. Old-base challenger (wick_4h): {tf: 4h, len: 14, median_len: 500, lo: 0.8, hi: 1.25}, nothing else changed. New-base challenger (e2-i3-comparator-2, pin_sweep lineage): the same part with the values the 3m and 5m loss-analysts gave for that lineage (H-e2-i6-3m-1 / H-e2-i6-5m-1): {tf: 1h, len: 14, median_len: 500, lo: 0.5, hi: 0.8}, nothing else changed.",
+   "loss_share": 0.5984848484848485,
+   "rationale": "Controller family (b). The run JSON has no ATR field and the kline cache is outside the loss-analyst's read scope, so the category is a proxy: each trade's stop distance relative to its symbol's median search risk_pct. The stop is the 4h break-window zone plus 0.5 x ATR14, so it widens with volatility. Middle band 0.8-1.25x: n 82, avg_net +0.1131. Below 0.8x: n 54, avg_net -0.3223. At or above 1.25x: n 50, avg_net -0.3176. The tails hold 79 losers (loss_share 0.5985). The split holds on both sides: short mid +0.2606 vs tail -0.1527, long mid +0.0138 vs tail -0.3978. The long tail alone holds 56 of the 89 long losers (0.6292), so this is also a new lever on L2, which the e2-i5 report says still needs one. It holds in both halves: 2023 mid -0.3219 vs tail -0.4093, 2024-25 mid +0.406 vs tail -0.2374. The cuts 0.8 / 1.25 were fixed before grouping (symmetric in log space) and run once; they were not tuned. tf 4h gives every TF champion the same regime clock: 500 x 4h = 83.3 days, while 500 x 15m = 5.2 days. 4h is also the trigger TF whose candles set this stop width. The controller's Kronos band 0.5-0.8 would keep the losing low side of the proxy (below 0.8: n 54, avg_net -0.3223). Because lo/hi are keys, s3-regime can file that band as a separate challenger, with tf set to match the TF the Kronos read used. Falsified if the ATR band does not separate trades the way the proxy does: the search net avg R must beat -0.1291 + 0.05 with n >= 30. No ATR-regime filter appears in the ledger.",
+   "needs_part": true,
+   "domain_agent": "s3-regime",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i6-3m-2",
+   "change": "filters.session_utc {start_h: 0, end_h: 17} -> {start_h: 0, end_h: 8}: fills only on entry bars opening 00:00-07:59 UTC. Existing part, no other field changes. Applied to e1-i6-s3-regime-2 (old) and to e2-i3-comparator-2 (new, which also carries session_utc {0, 17}).",
+   "loss_share": 0.5353535353535354,
+   "rationale": "Targets L2. losses by_hour_utc 08-16: n 104, losers 53 (0.5353535353535354), avg_net_r -0.09903817473108632, net_total_r -10.299970172032978. 00-08: n 90, avg_net_r +0.03649401931100931, net_total_r +3.284461737990838. 16-24: n 11, net_total_r -0.2563547204237873. Both sides lose in 08-16 (long n 53, avg_net -0.1273; short n 51, -0.0697). The window is a reference clock rule, not an hour picked from the losses: efloud_trade_agents_team.md:159-160 'Asian (00-08): Range bias, avoid trend entries / London (08-17): Breakout bias'. The champion is a reversal setup (pin sweep + CHoCH), i.e. a range-bias trade. Ledger: the London-only window was the weaker one on the parent lineage (e1-i6-c3-po3-2, session {8,17}, base e1-i5-comparator-3: 3m search n 116, net avg R -0.0742, against this champion's {0,17} at -0.0355). London-window reversals of the Po3 family also lost (e2-i1 report: 15m po3-1 08-16 n 400, avg_net_r -0.1679). {0,8} is not in the ledger. Counter-evidence: on the e2-i4-e1-sizing-2 subset the blocks flip (00-08 n 44, avg_net 0.036753364493556685; 08-16 n 51, 0.22935078468508835). Also, the result is a pure subset (n 90) with the bootstrap risk of earlier subset filters on this base. Falsifier: search n < 30 or search net avg R <= -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c3-po3",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i6-5m-3",
+   "change": "lifecycle.be_at_r: null -> 1.0 on e1-i2-e1-sizing-2 (old). On e2-i3-comparator-2 (new): be_at_r 2.0 -> 1.0. Existing part, no other field changes.",
+   "loss_share": 0.3146551724137931,
+   "rationale": "Losers that reached 1R and then lost are 73 of 232, loss share 0.3146551724137931 (SL 69, MAX_HOLD 4). Their median mfe_r is 1.663 and their median picked TP1 is 3.517R (winners 2.968R). Their median bars_held is 107, against 12 for never-worked losers. Of the 73, 40 peaked in [1.0, 1.8) and only 27 reached 2.0R. The one solo break-even test on this base, be_at_r 2.0 (ledger e2-i3-e2-trade-mgmt-1: search net -0.0144, validation +0.1236 <= +0.1250, not promoted), therefore could not reach most of this group. be_at_r 1.0 was only run combined with other changes: e1-i3-e2-trade-mgmt-2 with wick_mult 2.0 (search net -0.0906), and e1-i4-e2-trade-mgmt-2 with bias_1d and min_rr 1.0 (search net -0.0873). As a single change on the champion it is untested; that is the new evidence. needs_part is false because lifecycle.be_at_r exists in u2algo/recipe.py; the agent file's 'break-even after 1R' part-request line is stale. Falsifier: reached_1r_then_lost.loss_share not below 0.3147, or search net avg R <= -0.0198 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

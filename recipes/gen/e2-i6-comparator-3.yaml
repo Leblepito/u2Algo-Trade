@@ -1,0 +1,66 @@
+# e2-i6 comparator merge, 15m (H-e2-i6-merge-15m). Reference = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search net avg R -0.12909674258941772 (n 186).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e2-i6-c3-po3-2 0.15661516710060022 (n 12), e2-i6-s3-regime-1 0.08704303808419908 (n 86),
+#   e2-i6-c3-po3-1 0.06501427205338228 (n 22), e2-i6-e2-trade-mgmt-1 -0.03760520854429713 (n 96),
+#   e2-i6-e2-trade-mgmt-2 -0.06364841440549558 (n 24).
+# Below: e2-i6-s3-regime-2 -0.33414760246204833 (n 2).
+# Base = e2-i6-c3-po3-2 (highest): its 22 diff fields vs the reference are taken (pin_sweep 1h / 15m sweep, choch 4h,
+#   pre_choch_fvg + fvg_body_min 0.6, sl ext + 0.2 %, tp nearest_strict HTF_LIQ/LIQ/EQ 15m min_rr 1.8,
+#   filters.bias_1d -> null, min_risk_pct 0.5, session_utc {0, 8}, tp1_at_r 1.0, be_at_r 2.0, wick_min 0.66,
+#   disp_bars 2, wait_bars -> null).
+# Added one at a time, in search net avg R order:
+#   e2-i6-s3-regime-1: only diff field filters.atr_regime null -> {tf 4h, len 14, median_len 500, lo 0.8, hi 1.25};
+#     no taken field -> adopted (validate passes).
+#   e2-i6-c3-po3-1: diff includes entry.fvg_body_min / filters.session_utc (taken) -> skipped.
+#   e2-i6-e2-trade-mgmt-1: diff includes entry.zone / lifecycle.be_at_r (taken) -> skipped.
+#   e2-i6-e2-trade-mgmt-2: diff includes trigger.wick_min / filters.session_utc (taken) -> skipped.
+# Caveat: atr_regime is a pure arming filter (u2algo.engine.core VOL_REGIME; for structure choch it is read at the
+#   CHoCH bar), so it can only remove the base's setups; the base already has search n 12 (gate: search n 12 < 30).
+#   tf 4h is copied verbatim from H-e2-i6-15m-1 (there the 4h trigger TF set the stop width; here the stop is ext + 0.2 %).
+# Result: 3m-lineage pin/CHoCH reversal with Asian-session (00-08 UTC) fills (H-e2-i6-3m-2) + 4h ATR-regime band
+#   0.8-1.25x at arming (H-e2-i6-15m-1).
+name: e2-i6-comparator-3
+meta:
+  hypothesis: H-e2-i6-merge-15m
+  base: e2-i6-c3-po3-2
+  agent: comparator
+  merges: [e2-i6-c3-po3-2, e2-i6-s3-regime-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66             # from e2-i6-c3-po3-2 (base)
+  sweep_tf: 15m
+  disp_bars: 2               # from e2-i6-c3-po3-2 (base)
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6          # from e2-i6-c3-po3-2 (base)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 8}   # from e2-i6-c3-po3-2 (base, H-e2-i6-3m-2)
+  atr_regime: {tf: 4h, len: 14, median_len: 500, lo: 0.8, hi: 1.25}   # from e2-i6-s3-regime-1 (H-e2-i6-15m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0              # from e2-i6-c3-po3-2 (base)
+  be_at_r: 2.0               # from e2-i6-c3-po3-2 (base)

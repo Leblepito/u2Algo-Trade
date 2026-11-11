@@ -1,0 +1,62 @@
+# e2-i6 comparator merge, 3m (H-e2-i6-merge-3m). Reference = 3m champion e1-i6-s3-regime-2
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json), search net avg R -0.03547250319251671 (n 205).
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e2-i6-e2-trade-mgmt-2 0.07603371221849595 (n 97), e2-i6-c3-po3-1 0.03649401931100931 (n 90),
+#   e2-i6-c3-po3-2 -0.017356996109090583 (n 40), e2-i6-s3-regime-2 -0.034208620547122454 (n 20).
+# Below: e2-i6-e2-trade-mgmt-1 -0.1729603501255021 (n 436), e2-i6-s3-regime-1 -0.49560134270375533 (n 34).
+# Base = e2-i6-e2-trade-mgmt-2 (highest): its diff fields vs the reference, lifecycle.be_at_r null -> 1.0 and
+#   trigger.wick_min 0.4 -> 0.66, are taken.
+# Added one at a time, in search net avg R order:
+#   e2-i6-c3-po3-1: only diff field filters.session_utc.end_h 17 -> 8; no taken field -> adopted (validate passes).
+#   e2-i6-c3-po3-2: diff includes filters.session_utc.end_h / lifecycle.be_at_r / trigger.wick_min (taken) -> skipped.
+#   e2-i6-s3-regime-2: diff includes lifecycle.be_at_r / trigger.wick_min (taken) -> skipped.
+# Caveat (search trades by (symbol, open_t)): e2-i6-c3-po3-1 (90) and e2-i6-e2-trade-mgmt-2 (97) share 40 trades,
+#   net R sum -0.6942798443636233; that set equals e2-i6-c3-po3-2's 40 search trades (same net R sum), and both
+#   e2-i6-e2-trade-mgmt-2 (be_at_r 1.0) and e2-i6-c3-po3-2 (be_at_r 2.0) left every shared trade's net R equal to the
+#   reference's. This merge (wick 0.66 + 00-08 UTC fills + be_at_r 1.0) differs from e2-i6-c3-po3-2 only in
+#   be_at_r, so it is expected to reproduce that 40-trade set; the next iteration's run tests it.
+# Result: 3m champion + C1 2/3-wick pin with early break-even 1.0R (H-e2-i6-5m-3) + Asian-session fills
+#   00-08 UTC (H-e2-i6-3m-2).
+name: e2-i6-comparator-1
+meta:
+  hypothesis: H-e2-i6-merge-3m
+  base: e2-i6-e2-trade-mgmt-2
+  agent: comparator
+  merges: [e2-i6-e2-trade-mgmt-2, e2-i6-c3-po3-1]
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66             # from e2-i6-e2-trade-mgmt-2 (base)
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 8}   # from e2-i6-c3-po3-1 (H-e2-i6-3m-2)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 1.0               # from e2-i6-e2-trade-mgmt-2 (base, H-e2-i6-5m-3)

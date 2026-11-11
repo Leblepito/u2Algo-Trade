@@ -1,0 +1,61 @@
+# e2-i6 improve, 15m (H-e2-i6-15m-1). New base = latest merge e2-i3-comparator-2 (pin_sweep lineage), hash
+# 96894ab9f518; ledger runs (e2-i4): 3m search n 97, net avg R 0.07603371221849595; 5m n 62, 0.09025421901224309;
+# 15m n 24, -0.06364841440549558.
+# CONTROLLER FAMILY (b), volatility-regime gate (efloud_trade_agents_team.md:164-166 S3 "Volatility Regime";
+# mpa_youtube_analysis.md:216 "ATR < 20d avg -> Reduce Activity"). A skip rule on an indicator known before the trade.
+# WAITS FOR A PART (validated: false until built): filters.atr_regime (request `atr_regime`, the same part as
+# e2-i6-s3-regime-1 and H-e2-i6-3m-1 / H-e2-i6-5m-1, built once): at arming (here the CHoCH bar), ATR(len) of the last
+# `tf` bar closed by the arming entry bar's close over the median of ATR(len) across the median_len `tf` bars closed
+# before it must lie in [lo, hi], else no arm, funnel VOL_REGIME; fail-closed on a short window, a NaN or a median <= 0.
+# Change (one filter block): filters.atr_regime absent -> {tf 1h, len 14, median_len 500, lo 0.5, hi 0.8} = the values
+# the 3m and 5m loss-analysts gave for this lineage (H-e2-i6-3m-1 / H-e2-i6-5m-1; the controller's epoch-2 Kronos read
+# band 0.5-0.8x), tf 1h = the pin TF (trigger.tf) of this lineage. Not tuned here. Everything else = e2-i3-comparator-2
+# (pin_sweep 1h / sweep 15m, wick_min 0.66, disp_bars 2, choch 4 h, pre_choch_fvg touch fvg_body_min 0.6, sl ext
+# + 0.20 %, tp nearest_strict [HTF_LIQ, LIQ, EQ] 15m min_rr 1.8, min_risk_pct 0.5, session_utc 0-17, tp1_at_r 1.0,
+# be_at_r 2.0).
+# Warm-up (printed): DEFAULT_START 2022-10-01 -> search start leaves 2208 1h bars; the first ratio needs 514.
+# Note for the gate: on 15m the base itself ran search n 24 (< 30), so this file's 15m run cannot meet n >= 30; its
+# evidence is the 3m / 5m runs of the same file.
+name: e2-i6-s3-regime-2
+meta:
+  hypothesis: H-e2-i6-15m-1
+  base: e2-i3-comparator-2
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+  atr_regime: {tf: 1h, len: 14, median_len: 500, lo: 0.5, hi: 0.8}   # NEW (H-e2-i6-15m-1): arm only in 0.5-0.8x
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 2.0

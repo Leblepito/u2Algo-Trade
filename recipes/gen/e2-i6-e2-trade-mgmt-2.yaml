@@ -1,0 +1,54 @@
+# e2-trade-mgmt challenger (H-e2-i6-5m-3), base = new (e2-i3-comparator-2): break-even 2.0R -> 1.0R.
+# Once a closed post-fill bar trades >= 1.0 R in favour before TP1, the stop moves to the entry from the next bar's
+# stop check on (u2algo.engine.positions.step; tightening only, the fill bar never arms; BE exit = one taker leg).
+# EXPECTED NEAR NO-OP on this base: lifecycle.tp1_at_r 1.0 already puts the TP1 leg at 1R and step arms be_at_r only
+#   while TP1 is not hit; under fill_rule "through" TP1 fills on a strict trade-through of 1R, be_at_r arms on >= 1R,
+#   so only a bar whose extreme sits exactly at 1R can differ. Base run research/runs/e2-i3-comparator-2__96894ab9f518__5m.json
+#   (search n 62, net_avg_r 0.09025421901224309; why SL 26 / BE 25 / TP2 10 / MAX_HOLD 1): single-leg (no TP1)
+#   trades with mfe_r >= 1.0 = 0, SL exits with mfe_r >= 1.0 = 0 -> no search trade of the base is changed.
+#   Written because the improve assignment asks for one challenger per base; its run mainly confirms the overlap.
+# Falsifier: reached_1r_then_lost.loss_share not below 0.3146551724137931 (5m champion), or search net avg R
+#   <= -0.0198 + 0.05.
+# Change (one field): lifecycle.be_at_r 2.0 -> 1.0. Everything else = e2-i3-comparator-2.
+name: e2-i6-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e2-i6-5m-3
+  base: e2-i3-comparator-2
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 1.0               # H-e2-i6-5m-3: was 2.0; stop to entry from the bar after a closed post-fill bar trades >= 1.0R
