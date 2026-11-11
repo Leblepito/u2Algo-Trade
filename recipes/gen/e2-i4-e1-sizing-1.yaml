@@ -1,0 +1,49 @@
+# e1-sizing challenger (H-e2-i4-3m-1), old base e1-i6-s3-regime-2 (3m champion, hash de3f5dd33897): wider structure
+# stop - sl.buffer_pct 0.20 -> 0.40, the stop sits 0.40 % beyond the pin extreme (sl.anchor ext unchanged).
+# Search evidence (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json, search_trades, risk_pct = |entry-sl|*100/entry):
+#   68 of 99 losers (0.6868686868686869) had a stop bar that went < 0.2 % of price past the stop
+#   ((-mae_r - 1) * risk_pct < 0.2) - upper bound on losers the wider stop survives (path after that bar not recorded).
+#   Against: 17 of 205 trades have tp2 <= 1.8 R of the widened risk (-> RR_LT_MIN); 20 of 106 winners had mfe below
+#   the widened 1R leg. Funnel RISK_LT_MIN 165 holds setups a wider stop can lift over the 0.5 % floor (new trade set).
+# Change (one field): sl.buffer_pct 0.20 -> 0.40. Everything else = e1-i6-s3-regime-2.
+name: e2-i4-e1-sizing-1
+meta:
+  hypothesis: H-e2-i4-3m-1
+  base: e1-i6-s3-regime-2
+  agent: e1-sizing
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.40          # H-e2-i4-3m-1: 0.20 -> 0.40
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}   # H-e1-i6-3m-3: fills only on entry bars opening 00:00-16:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

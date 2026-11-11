@@ -1,0 +1,54 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i4-e1-sizing-1.yaml",
+  "recipes/gen/e2-i4-e1-sizing-2.yaml",
+  "recipes/gen/e2-i4-s1-structure-1.yaml",
+  "recipes/gen/e2-i4-c2-fvg-ob-1.yaml",
+  "recipes/gen/e2-i4-c2-fvg-ob-2.yaml",
+  "recipes/gen/e2-i3-comparator-2.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e2-i4-3m-1",
+   "change": "sl.buffer_pct 0.20 -> 0.40: the stop sits 0.40 % beyond the pin extreme instead of 0.20 % (sl.anchor ext unchanged); everything else = the base recipe. On the new base (e2-i3-comparator-2 = 3m champion + trigger.wick_min 0.66 + lifecycle.be_at_r 2.0, per `u2algo diff`) the same single field change.",
+   "loss_share": 0.6868686868686869,
+   "rationale": "68 of 99 search losers (0.6868686868686869) had a stop bar that went less than 0.2 % of price past the stop ((-mae_r - 1) * risk_pct < 0.2). That is an upper bound on the losers whose stop bar the wider stop survives, because the run JSON does not record the path after that bar. On the wick_min 0.66 subset e2-i3-c1-patterns-1 the count is 30 of 44 (0.6818181818181818). The change alters the trade set instead of filtering it: funnel RISK_LT_MIN 165 holds setups below the 0.5 % floor that a wider stop can admit. Against that, 17 of 205 trades have a picked target <= 1.8 R of the widened risk (they would become RR_LT_MIN), and 20 of 106 winners had mfe below the widened 1R leg (a4.py; subset 8 trades and 10 of 53 winners). Cost side: risk_pct 0.5-0.75 n 64 has avg_cost 0.1203378126141847 and avg_net_r -0.06915065542382245. Ledger: widening the stop on the wick lineage at 3m moved search net avg R from -0.5298 (wick_4h, buffer_atr 0.5, line 1) to -0.07992900053176524 (buffer_pct 1.5, line 166) and -0.06436653258770107 (2.0, line 223). The only pin-lineage stop trial is buffer_atr 1.0 on e1-i2-comparator-1 (line 55: 304 / -0.17683730199534287 vs base line 64: 336 / -0.1533883266049473). buffer_pct has never been changed on de3f5dd33897. Base note: the counts hold on the 97-trade subset, which failed only the bootstrap (-0.1567, line 238) on n, so the subset is a fair new base for a change that can add fills. Falsifier: L1 share not below 0.6869, or search net avg R < -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i4-15m-1",
+   "change": "Remove the 1d bias filter: filters.bias_1d {len: 25} -> absent. Setups no longer drop as COUNTER_BIAS / BIAS_UNDEF and a bias flip no longer cancels resting limits; trigger, zone, sl, tp and lifecycle unchanged. ONE challenger only, on the old base: the new base e2-i3-comparator-2 already has no filters.bias_1d (`u2algo diff recipes/wick_4h.yaml recipes/gen/e2-i3-comparator-2.yaml`: filters.bias_1d {\"len\": 25} -> null), so a new-base variant would be trade-for-trade identical to the merge's own batched run (e2-i3 hygiene note a) and must not be written.",
+   "loss_share": 0.6742424242424242,
+   "rationale": "Champion `losses`: by_dir long n 120, losers 89, loss_share 0.6742424242424242, avg_net_r -0.22976050483676638, against short n 66, avg_net_r 0.05392827967848896. by_bias_1d is 'with' for all 186 trades and all 132 losers, so 1d alignment did not keep the long side positive. The filter is the biggest funnel sink: COUNTER_BIAS 1529 of SEEN 3190 (0.4793103448275862), plus BIAS_UNDEF 44. Removing it is the controller's 'many more trades / new trade set' route; n is the binding limit at 15m (e2-i2-comparator-3: 'validation n 13 < 15', ledger line 252). Ledger evidence from another lineage: adding bias_1d {len 25} as the only change (`u2algo diff` e1-i2-e1-sizing-2 vs e1-i3-s1-structure-1) cut n and never raised search net avg R. 3m: 435 / -0.2183 -> 229 / -0.275 (lines 43/46). 5m: 318 / -0.0198 -> 170 / -0.0478 (44/47). 15m: 96 / +0.0698 -> 44 / +0.0695 (45/48). The htf_wick lineage has never tested this: no recipes/gen file changes filters.bias_1d. On the 2.0 % base e2-i2-e1-sizing-1 (line 225) the long side is again the loss bucket: long n 113, losers 61, loss_share 0.6932, avg_net_r 0.06166161879065725, against short 0.2099273824528998. Falsifier: search n not above the base's, search net avg R below champion -0.1291 + 0.05 margin, or net-negative challenger_only trades vs the base.",
+   "needs_part": false,
+   "domain_agent": "s1-structure",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i4-3m-2",
+   "change": "entry.price touch -> ce: the limit rests at the midpoint (CE) of the pre-CHoCH FVG instead of its near edge; zone pre_choch_fvg, fvg_body_min 0.6, stop, targets and tp1_at_r 1.0 unchanged. Same single field change on the new base e2-i3-comparator-2 (entry.price touch there too).",
+   "loss_share": 0.47474747474747475,
+   "rationale": "47 of 99 losers (0.47474747474747475) traded 0.3-1.0 R in favour of the near-edge fill and then stopped out; 32 of them are shorts. On the subset the count is 28 of 44 (0.6363636363636364). The zone lies between the stop and the near edge, so d (half the zone) is <= 0.5 R. A CE fill therefore moves the 1R leg nearer in price by 2d (TP1_ce = TP1_touch - 2d). It also re-prices the RR check at arming from the deeper limit, which changes the trade set rather than subsetting it. The only touch-vs-ce pair in the ledger is on the pin family at 3m (pin_fvg_touch line 4 -> pin_fvg_ce line 3). In its baseline-run funnels ARMED went 311 -> 428, FILLED 185 -> 229 and RR_LT_MIN 1290 -> 1189, with search n 117 -> 141 and net avg R -0.22801270806176616 -> -0.16423805978636719. Fill coverage: 41 of 106 winners had mae_r <= -0.5, so they reached any CE (subset 25 of 53). 35 winners had mae_r > -0.25 and are the ones at risk of going unfilled. Risks: a smaller CE risk meets filters.min_risk_pct 0.5, and by_risk_pct 0.5-1 holds 117 of 205 trades, so RISK_LT_MIN (165) will rise. Never-worked losers still fill because they cross the CE on the way to the stop. Every pin_sweep recipe in recipes/gen uses touch, so this is untested on the lineage. Falsifier: L5 share not below 0.4747, or search net avg R < -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i3-comparator-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

@@ -1,0 +1,56 @@
+# c2-fvg-ob challenger (H-e2-i4-3m-2), new base = e2-i3-comparator-2 (latest merged recipe; entry.price touch there).
+# Evidence: the 3m champion run (`.venv/Scripts/python -m u2algo losses
+#   research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`, search): all n 205, losers 99, avg_net_r
+#   -0.03547250319251671; funnel ARMED 566, FILLED 334, MISSED 82, RISK_LT_MIN 165, RR_LT_MIN 326.
+#   Hypothesis: 47 of 99 losers (loss_share 0.47474747474747475) traded 0.3-1.0 R in favour of the near-edge fill
+#   and then stopped out (subset count 28 of 44).
+# Only touch-vs-ce pair in the ledger (research/ledger/iterations.jsonl lines 4 -> 3, 3m): pin_fvg_touch search n 117,
+#   net_avg_r -0.22801270806176616 -> pin_fvg_ce search n 141, net_avg_r -0.16423805978636719.
+# Reference: mpa_youtube_analysis.md:54 (§3 Imbalance / FVG) 'Target = 50% fill (equilibrium) or full fill'.
+# Change (one field): entry.price touch -> ce, same single field as e2-i4-c2-fvg-ob-1 on the new base. The limit rests
+#   at the midpoint of the pre-CHoCH FVG; the RR check at arming is re-priced from the deeper limit.
+#   Everything else = e2-i3-comparator-2 (wick_min 0.66, disp_bars 2, fvg_body_min 0.6, session 0-17, tp1_at_r 1.0,
+#   be_at_r 2.0). meta.merges of the base is dropped: this file is a single-hypothesis challenger, not a merge.
+# Falsifiable: the 0.3-1.0 R-in-favour loser share not below 0.4747, or search net avg R < -0.0355 + 0.05.
+name: e2-i4-c2-fvg-ob-2
+meta:
+  hypothesis: H-e2-i4-3m-2
+  base: e2-i3-comparator-2
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: ce                  # H-e2-i4-3m-2: limit at the FVG midpoint (CE) instead of the near edge (touch)
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 2.0

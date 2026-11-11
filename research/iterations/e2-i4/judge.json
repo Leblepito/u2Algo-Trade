@@ -1,0 +1,1320 @@
+{
+ "verdicts": {},
+ "rationale": "# e2-i4 — improve iteration 4 of epoch 2 (research-judge)\n\n## Hypotheses\n\nThree hypotheses (ids from the `meta` of `recipes/gen/e2-i4-*.yaml`, plan `research/iterations/e2-i4/propose.json`, `parts: []`, `dropped: []`), owned by e1-sizing, s1-structure and c2-fvg-ob — none of the three was active in e2-i3 (c1-patterns / e2-trade-mgmt / s2-levels), and s1-structure is active for the first time in epoch 2. No hypothesis needed a new part. The \"new\" base of every pick is the e2-i3 comparator merge `recipes/gen/e2-i3-comparator-2.yaml` (H-e2-i3-merge-5m: 3m champion lineage + `trigger.wick_min` 0.66, `trigger.disp_bars` 2, `entry.fvg_body_min` 0.6, `filters.session_utc` 0-17, `lifecycle.tp1_at_r` 1.0 + `lifecycle.be_at_r` 2.0), which had no run of its own and was batched alongside (6 recipes x 3 TFs = 18 runs, `research/runs/batch-e2-i4-e1-sizing-1-18.json`: failures 0, costs `fills`, fill_rule `through`, 10 symbols, 2022-10-01 .. 2026-11-08).\n\n| id | agent | recipe (hash) | base | change | evidence cited in the recipe / plan |\n|---|---|---|---|---|---|\n| H-e2-i4-3m-1 | e1-sizing | e2-i4-e1-sizing-1 (f03a18cd2189) | e1-i6-s3-regime-2 (3m champion, old) | `sl.buffer_pct` 0.20 -> 0.40: the stop sits 0.40 % beyond the pin extreme (`sl.anchor` ext unchanged) | 3m champion search_trades: 68 of 99 losers (loss_share 0.6868686868686869) had a stop bar that went < 0.2 % of price past the stop ((-mae_r - 1) * risk_pct < 0.2) — an upper bound, the path after that bar is not recorded; against: 17 of 205 trades have tp2 <= 1.8 R of the widened risk, 20 of 106 winners had mfe below the widened 1R leg; funnel RISK_LT_MIN 165 holds setups a wider stop can lift over the 0.5 % floor (new trade set). `buffer_pct` had never been changed on de3f5dd33897. Falsifier: L1 share not below 0.6869, or search net avg R < -0.0355 + 0.05 |\n| H-e2-i4-3m-1 | e1-sizing | e2-i4-e1-sizing-2 (a3c8b3f131d3) | e2-i3-comparator-2 (new) | same single field `sl.buffer_pct` 0.20 -> 0.40 | wick_min 0.66 subset (e2-i3-c1-patterns-1 3m): 30 of 44 losers (0.6818181818181818) in the L1 bucket; against: 8 of 97 trades with tp2 <= 1.8 R of the widened risk, 10 of 53 winners with mfe below the widened 1R leg; funnel RISK_LT_MIN 84 |\n| H-e2-i4-15m-1 | s1-structure | e2-i4-s1-structure-1 (68a0e8640b43) | wick_4h (15m champion, old) — one challenger only, the new base already has no `filters.bias_1d` | `filters.bias_1d` {len: 25} -> absent: setups no longer drop as COUNTER_BIAS (1529 of SEEN 3190) / BIAS_UNDEF (44) and a bias flip no longer cancels resting limits; trigger, zone, sl, tp, lifecycle unchanged | wick_4h 15m `losses`: long n 120, losers 89, loss_share 0.6742424242424242, avg_net_r -0.22976050483676638 vs short n 66, avg_net_r 0.05392827967848896, with by_bias_1d 'with' for all 186 trades; ledger: adding bias_1d {len 25} as the only change on the pin lineage cut n on all three TFs and never raised search net avg R (lines 43/46, 44/47, 45/48). Falsifier: search n not above 186, search net avg R below -0.1291 + 0.05, or net-negative challenger_only trades vs the base |\n| H-e2-i4-3m-2 | c2-fvg-ob | e2-i4-c2-fvg-ob-1 (f41af93b9b6b) | e1-i6-s3-regime-2 (3m champion, old) | `entry.price` touch -> ce: the limit rests at the midpoint of the pre-CHoCH FVG instead of its near edge; the RR check at arming is re-priced from the deeper limit (new trade set, not a subset); zone, fvg_body_min 0.6, stop, targets, tp1_at_r 1.0 unchanged | 3m champion: 47 of 99 losers (loss_share 0.47474747474747475) traded 0.3-1.0 R in favour of the near-edge fill and then stopped out (32 of them shorts); only touch-vs-ce pair in the ledger (pin_fvg_touch line 4 -> pin_fvg_ce line 3, 3m): search n 117 -> 141, net avg R -0.22801270806176616 -> -0.16423805978636719; reference mpa_youtube_analysis.md:54 (\"Target = 50% fill (equilibrium) or full fill\"). Risks named in the recipe: RISK_LT_MIN (165) rises because the CE risk is smaller; shallow-MAE winners (35 winners with mae_r > -0.25) go unfilled. Falsifier: L5 share not below 0.4747, or search net avg R < -0.0355 + 0.05 |\n| H-e2-i4-3m-2 | c2-fvg-ob | e2-i4-c2-fvg-ob-2 (27936cadf3ae) | e2-i3-comparator-2 (new) | same single field `entry.price` touch -> ce; `meta.merges` of the base dropped (single-hypothesis challenger) | subset count 28 of 44 losers (0.6363636363636364) in the 0.3-1.0 R bucket on the wick_min 0.66 subset |\n| H-e2-i3-merge-5m | comparator (base run) | e2-i3-comparator-2 (96894ab9f518) | e2-i3-c1-patterns-1 + e2-i3-e2-trade-mgmt-1 | the i3 merge itself, run for the first time (the comparator's own caveat: `be_at_r` 2.0 is expected to leave the base's search trades unchanged under `tp1_at_r` 1.0) | e2-i3-c1-patterns-1 3m 97 / +0.0760, 5m 62 / +0.0903 (e2-i3 report) |\n\nChampions at the start of the iteration: 3m e1-i6-s3-regime-2 (de3f5dd33897, search -0.0355 / validation +0.0368), 5m e1-i2-e1-sizing-2 (39b39faeef6a, -0.0198 / +0.1250), 15m wick_4h (2f7ff8bf04e4, -0.1291 / -0.2029); the three Kronos tracks have no champion. No run uses Kronos (`uses_kronos` false on all 18), so every run is gated on its plain TF track.\n\nComparator merge: `merged: null` on 3m, 5m and 15m — no e2-i4 merge exists; the \"new\" base for iteration 5 therefore stays `recipes/gen/e2-i3-comparator-2.yaml` unless the i5 loss-analysts cite a reason to build on a single e2-i4 run.\n\n## Results\n\nRows copied from the gate / comparator output (costs `fills`, fill_rule `through` on every run). Auditor: the overfit-auditor verdict list is empty — no run was audited; the gate ran at the auditor's default OK on all 18 runs.\n\n| recipe | TF | search n / net avg R | validation n / net avg R | auditor | promote |\n|---|---|---|---|---|---|\n| e2-i4-e1-sizing-1 | 3m | 214 / -0.0203 | 69 / -0.0114 | none (default OK) | no |\n| e2-i4-e1-sizing-1 | 5m | 137 / -0.0156 | 51 / -0.0056 | none (default OK) | no |\n| e2-i4-e1-sizing-1 | 15m | 36 / +0.1161 | 7 / +0.5713 | none (default OK) | no |\n| e2-i4-e1-sizing-2 | 3m | 102 / +0.1629 | 27 / -0.0362 | none (default OK) | no |\n| e2-i4-e1-sizing-2 | 5m | 61 / +0.0694 | 19 / -0.1371 | none (default OK) | no |\n| e2-i4-e1-sizing-2 | 15m | 19 / +0.1130 | 1 / +1.7983 | none (default OK) | no |\n| e2-i4-s1-structure-1 | 3m | 157 / -0.5741 | 43 / -0.8080 | none (default OK) | no |\n| e2-i4-s1-structure-1 | 5m | 201 / -0.4123 | 55 / -0.3532 | none (default OK) | no |\n| e2-i4-s1-structure-1 | 15m | 332 / -0.1236 | 125 / -0.3139 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-1 | 3m | 199 / -0.0405 | 64 / -0.0689 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-1 | 5m | 144 / -0.0040 | 52 / +0.0027 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-1 | 15m | 45 / -0.0009 | 10 / +0.0742 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-2 | 3m | 88 / -0.0009 | 23 / -0.0234 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-2 | 5m | 64 / +0.0834 | 16 / -0.2139 | none (default OK) | no |\n| e2-i4-c2-fvg-ob-2 | 15m | 23 / +0.0493 | 3 / -0.0462 | none (default OK) | no |\n| e2-i3-comparator-2 | 3m | 97 / +0.0760 | 23 / +0.1901 | none (default OK) | no |\n| e2-i3-comparator-2 | 5m | 62 / +0.0903 | 16 / +0.0409 | none (default OK) | no |\n| e2-i3-comparator-2 | 15m | 24 / -0.0636 | 2 / +0.4255 | none (default OK) | no |\n\nComparator overlap (search split, challenger vs the TF champion, from the comparator rows) and same-base checks (search_trades keyed by symbol / dir / open_t / entry, printed by a throw-away script `C:/tmp/e2i4_scratch/a.py` over the run JSONs; `losses` definitions: loser = gross r <= 0.05, L1 = losers with (-mae_r - 1) * risk_pct < 0.2, L5 = losers with 0.3 <= mfe_r < 1.0):\n- **e2-i3-comparator-2 3m vs e2-i3-c1-patterns-1 3m: shared 97, identical net_r on all 97, 0 trades on either side** — `be_at_r` 2.0 is a full no-op on the lineage under `tp1_at_r` 1.0, exactly as the merge's caveat predicted; the 5m (62 / +0.0903, validation 16 / +0.0409) and 15m (24 / -0.0636, validation 2 / +0.4255) rows reproduce the e2-i3 c1-patterns-1 rows number for number. The three comparator-2 rows carry no information beyond e2-i3 and the 3m row fails the same single criterion (bootstrap -0.1567).\n- **3m e2-i4-e1-sizing-2 vs its base e2-i3-comparator-2** (new trade set, as predicted): shared 89, challenger_only 13 (net R +0.9963586793138769), base_only 8 (net R -4.873069080827404); funnel RISK_LT_MIN 84 -> 4, RR_LT_MIN 147 -> 210, FILLED 144 -> 154. Of the 89 shared trades, outcomes changed: BE -> SL n 4 (base +1.6191 -> challenger -4.4069), SL -> TP2 n 3 (-3.3731 -> +5.2686), BE -> TP2 n 3 (+1.2485 -> +5.9307), SL -> BE n 1 (-1.089 -> +0.4463), BE -> MAX_HOLD n 1 (+0.4663 -> -0.0424); TP2 -> TP2 n 15 shrank from +33.5296 to +28.3588 (the wider risk makes each R smaller), SL -> SL n 34 -37.4411 -> -36.7285. Run net_total_r 7.375270085194107 -> 16.61246598194616. L1 share 30/44 = 0.6818 -> 25/45 = 0.5555555555555556; never_worked 16/44 = 0.3636 -> 20/45 = 0.4444444444444444.\n- **3m e2-i4-e1-sizing-1 vs champion e1-i6-s3-regime-2**: shared 188, challenger_only 26 (-3.6081831987444444), reference_only 17 (-8.321485409963945); funnel RISK_LT_MIN 165 -> 9, RR_LT_MIN 326 -> 467, FILLED 334 -> 344. Changed outcomes on the shared trades: BE -> SL n 9 (+3.6834 -> -9.875), SL -> TP2 n 4 (-4.4508 -> +7.1356), BE -> TP2 n 3 (+1.2485 -> +5.9307), SL -> BE n 2 (-2.2528 -> +0.8596); TP2 -> TP2 n 26 +57.2624 -> +48.8468. Run net_total_r -7.271863154465927 -> -4.352990954309323. L1 share 68/99 = 0.6869 -> 65/104 = 0.625.\n- **5m e2-i4-e1-sizing-2 vs its base e2-i3-comparator-2**: shared 55, challenger_only 6 (-5.3008829091425795), base_only 7 (+1.9064527545708858); BE -> SL n 3 (+1.2847 -> -3.242), BE -> TP2 n 5 (+2.1229 -> +9.2055), SL -> TP2 n 2 (-2.2052 -> +3.0055), TP2 -> TP2 n 8 +18.8474 -> +16.5069; run net_total_r 5.595761578759071 -> 4.235599687396492.\n- **3m e2-i4-c2-fvg-ob-1 vs champion** (comparator overlap): shared 99 (net R -10.938009951405322), challenger_only 100 (+2.8717488109515865), reference_only 106 (+3.5677058181627954); funnel RISK_LT_MIN 165 -> 246 (the recipe's named risk), ARMED 566 -> 557, FILLED 334 -> 313, MISSED 82 -> 88. by_dir flipped: long n 101, losers 51, net_total_r -10.9763 (champion long 106 / 46 / +2.552); short n 98, losers 47, +2.91 (champion -9.8239). L5 share 47/99 = 0.4747 -> 48/98 = 0.4897959183673469. **e2-i4-c2-fvg-ob-2 vs champion**: shared 42 (-2.5092131170318805), challenger_only 46 (+2.431764332469663), reference_only 163 (-7.203439715967797); vs its base e2-i3-comparator-2 the funnel went RISK_LT_MIN 84 -> 120, FILLED 144 -> 130; L5 share 28/44 = 0.6364 -> 27/42 = 0.6428571428571429.\n- **15m e2-i4-s1-structure-1 vs champion wick_4h: a pure superset** — shared 186 with identical net_r on all 186, challenger_only 146 (net R -17.020276916612094), reference_only 0; funnel COUNTER_BIAS 1529 / BIAS_UNDEF 44 -> absent, ARMED 902 -> 1825, FILLED 293 -> 552, MISSED 596 -> 1225, RR_LT_MIN 392 -> 749. by_dir: long n 181, losers 131, net_total_r -23.3931 (champion long 120 / 89 / -27.5713); short n 151, losers 104, -17.6392 (champion short 66 / 43 / +3.5593). by_risk_pct: 0.5-1 n 161, losers 116, -34.6758; <0.5 n 65, losers 48, -12.3904; 1-2 n 90, losers 60, +7.2488.\n- The wick_4h-lineage run at 3m / 5m (s1-structure-1: 157 / -0.5741, 201 / -0.4123) and the pin-lineage runs at 15m (e1-sizing-1 n 36, e1-sizing-2 n 19, c2-fvg-ob-1 n 45, c2-fvg-ob-2 n 23, comparator-2 n 24) share 0 trades with their TF champion (different families); the 15m pin-lineage rows all sit under the validation floor (7 / 1 / 10 / 3 / 2).\n\nFalsifier outcome per hypothesis (search-split clauses only; the validation / bootstrap criteria are the gate's):\n- H-e2-i4-3m-1, old base: L1 share 0.625 is below 0.6869 (clause 1 not met) but search -0.0203 < -0.0355 + 0.05 (clause 2 met) -> falsified on the champion. New base: L1 share 0.5556 below 0.6818 and search +0.1629 above the margin -> the recipe's own falsifier was not met; the gate rejected the run on validation and bootstrap (quoted below).\n- H-e2-i4-15m-1: search n 332 > 186 (clause 1 not met); search -0.1236 is below -0.1291 + 0.05 (clause 2 met); challenger_only 146 trades net -17.0203 (clause 3 met) -> falsified.\n- H-e2-i4-3m-2, both bases: L5 share 0.4898 (old) / 0.6429 (new) not below 0.4747 (clause 1 met); search -0.0405 / -0.0009 both < -0.0355 + 0.05 (clause 2 met) -> falsified on both bases. The ledger's touch -> ce gain on the pin_fvg family did not replicate on the pin_sweep + pre_choch_fvg lineage.\n\n## Decision\n\nNo run was audited (verdict list empty) and no run passed the numeric gate, so there is no `python -m u2algo gate --auditor <verdict>` call to quote; every decision below is the numeric gate's (`u2algo.research.gate.decide`, each run against the champion of its own track, auditor at its default OK), and the gate promotes nothing. Champions after e2-i4: 3m e1-i6-s3-regime-2, 5m e1-i2-e1-sizing-2, 15m wick_4h unchanged; 3m-kronos, 5m-kronos, 15m-kronos stay without a champion.\n\n**3m (champion e1-i6-s3-regime-2, search -0.0355 / validation +0.0368):**\n- e2-i4-e1-sizing-1: `promote false` — \"search net avg R -0.0203 < champion -0.0355 + 0.05 margin\"; \"validation net avg R -0.0114 <= champion +0.0368\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.1774 <= 0\".\n- e2-i4-e1-sizing-2: `promote false` — \"validation net avg R -0.0362 <= champion +0.0368\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.0396 <= 0\" (search +0.1629 clears -0.0355 + 0.05; n 102 / 27 clear the floors).\n- e2-i4-s1-structure-1: `promote false` — \"search net avg R -0.5741 < champion -0.0355 + 0.05 margin\"; \"validation net avg R -0.8080 <= champion +0.0368\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.8393 <= 0\".\n- e2-i4-c2-fvg-ob-1: `promote false` — \"search net avg R -0.0405 < champion -0.0355 + 0.05 margin\"; \"validation net avg R -0.0689 <= champion +0.0368\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2077 <= 0\".\n- e2-i4-c2-fvg-ob-2: `promote false` — \"search net avg R -0.0009 < champion -0.0355 + 0.05 margin\"; \"validation net avg R -0.0234 <= champion +0.0368\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2250 <= 0\".\n- e2-i3-comparator-2: `promote false` — \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.1567 <= 0\" (the only failed criterion, identical to e2-i3-c1-patterns-1 in e2-i3).\n\n**5m (champion e1-i2-e1-sizing-2, search -0.0198 / validation +0.1250):**\n- e2-i4-e1-sizing-1: `promote false` — \"search net avg R -0.0156 < champion -0.0198 + 0.05 margin\"; \"validation net avg R -0.0056 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2321 <= 0\".\n- e2-i4-e1-sizing-2: `promote false` — \"validation net avg R -0.1371 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2465 <= 0\".\n- e2-i4-s1-structure-1: `promote false` — \"search net avg R -0.4123 < champion -0.0198 + 0.05 margin\"; \"validation net avg R -0.3532 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.6775 <= 0\".\n- e2-i4-c2-fvg-ob-1: `promote false` — \"search net avg R -0.0040 < champion -0.0198 + 0.05 margin\"; \"validation net avg R +0.0027 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2286 <= 0\".\n- e2-i4-c2-fvg-ob-2: `promote false` — \"validation net avg R -0.2139 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.1876 <= 0\".\n- e2-i3-comparator-2: `promote false` — \"validation net avg R +0.0409 <= champion +0.1250\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.1851 <= 0\".\n\n**15m (champion wick_4h, search -0.1291 / validation -0.2029):**\n- e2-i4-e1-sizing-1: `promote false` — \"validation n 7 < 15\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.1698 <= 0\".\n- e2-i4-e1-sizing-2: `promote false` — \"search n 19 < 30\"; \"validation n 1 < 15\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2960 <= 0\".\n- e2-i4-s1-structure-1: `promote false` — \"search net avg R -0.1236 < champion -0.1291 + 0.05 margin\"; \"validation net avg R -0.3139 <= champion -0.2029\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2558 <= 0\".\n- e2-i4-c2-fvg-ob-1: `promote false` — \"validation n 10 < 15\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.2311 <= 0\".\n- e2-i4-c2-fvg-ob-2: `promote false` — \"search n 23 < 30\"; \"validation n 3 < 15\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.3175 <= 0\".\n- e2-i3-comparator-2: `promote false` — \"search n 24 < 30\"; \"validation n 2 < 15\"; \"bootstrap 5% quantile of (challenger - champion) search net avg R -0.3922 <= 0\".\n\n## Next\n\nWhat the search-split losses say (numbers from the throw-away script over `search_trades`, the run funnels and the comparator rows; validation figures belong to the gate and are not used here):\n\n1. **3m — H-e2-i4-3m-1 on the new base (e2-i4-e1-sizing-2, 102 / +0.1629) is the best 3m search row of epoch 2 and the closest any 3m challenger has come to the bootstrap (lb -0.0396 after -0.1494 / -0.1567 for the two stricter-pin filters).** The wider stop did what the hypothesis said on the stop-bar bucket (L1 share 0.6818 -> 0.5556; SL -> TP2 n 3 and SL -> BE n 1 recovered +5.2686 + 0.4463 from -3.3731 - 1.089) and admitted a net-positive set (RISK_LT_MIN 84 -> 4, challenger_only 13 trades +0.9964, base_only 8 trades -4.8731 dropped as RR_LT_MIN 147 -> 210), at the price the recipe named: TP2 -> TP2 n 15 shrank +33.5296 -> +28.3588 and BE -> SL n 4 cost +1.6191 -> -4.4069. The same change on the full champion (e1-sizing-1) is net-neutral (BE -> SL n 9 +3.6834 -> -9.875 against SL -> TP2 n 4 -4.4508 -> +7.1356; -7.2719 -> -4.3530) and failed the margin, so the gain is specific to the wick_min 0.66 subset; at 5m it went the other way (BE -> SL n 3, +0.0903 -> +0.0694). Remaining losses on e1-sizing-2 3m: short n 49, losers 27 (loss_share 0.6), net_total_r -1.1351 vs long n 53 +17.7475; never_worked 20/45 = 0.4444; 00-08 UTC n 44, avg_net_r 0.036753364493556685 vs 08-16 n 51, 0.22935078468508835; by_risk_pct >=2 n 14, losers 7, -1.5341; SOLUSDT n 9, losers 5, -2.4457; median_bars_held winners 172 vs losers 48. Since the comparator produced no merge, the i5 \"new\" base is still e2-i3-comparator-2; the 3m loss-analyst should say whether e2-i4-e1-sizing-2 (one field beyond it, gate-failed on validation / bootstrap only) is a fairer base for a short-side or session hypothesis (s3-regime / s1-structure — the short side has been the 3m loss bucket since e2-i3: champion short n 99 / -9.8239, subset short n 46 / -7.8325, sizing-2 short n 49 / -1.1351). Pushing `buffer_pct` past 0.40 has no loss evidence left (L1 bucket already halved, TP2 R shrinking); ledger H-e2-i4-3m-1 as tested on both bases.\n\n2. **3m — H-e2-i4-3m-2 (CE entry) is falsified on both bases and should be ledgered as tested on the pin_sweep + pre_choch_fvg lineage.** The deeper limit raised RISK_LT_MIN (165 -> 246 old base, 84 -> 120 new base) as the recipe's risk clause predicted, the L5 bucket did not shrink (0.4747 -> 0.4898; 0.6364 -> 0.6429) and never_worked losers still fill (50/98 = 0.5102 old base). On the champion the CE fill flipped the direction split (long +2.552 -> -10.9763, short -9.8239 -> +2.91) on 99 shared trades net -10.938 — the midpoint helps the short side and hurts the long side; by_risk_pct 1-2 n 79, losers 44, -17.6522 carries the loss. No further c2-fvg-ob variant of `entry.price` is warranted without a direction-conditioned argument.\n\n3. **5m — nothing moved: the 5m champion's own 318 fills remain the only measured set above n 137 on the track, and every pin-lineage subset (comparator-2 62 / +0.0903, c2-fvg-ob-2 64 / +0.0834, e1-sizing-2 61 / +0.0694) fails the bootstrap at -0.1851 .. -0.2465.** On the champion the open buckets are unchanged from e2-i3: median_bars_held winners 317.5 vs losers 33.0, never_worked 91/232 = 0.3922, reached_1r_then_lost 73/232 = 0.3147, SL n 228 net_total_r -248.1666 vs MAX_HOLD n 39 +84.6995 / TP2 n 23 +88.1871, XRPUSDT n 27 losers 22 -14.6171, BNBUSDT n 27 losers 21 -7.241, DOGEUSDT n 37 losers 28 -6.8871, by_risk_pct 1-2 n 142 losers 108 -22.8037. e1-sizing has now tested `buffer_pct` at 5m on both bases (and `buffer_atr` 1.0 at line 55) — ledger as tested; the untested 5m evidence is the time axis (a time-conditioned exit, e2-trade-mgmt / e3-guardian, pre-checked on the champion's search_trades for the number of trades it would touch) and the symbol bucket (XRPUSDT / BNBUSDT, s3-regime or e3-guardian).\n\n4. **15m — H-e2-i4-15m-1 (no 1d bias) is falsified: the 146 added fills net -17.0203 R, and the short side the filter had been protecting went from +3.5593 (n 66) to -17.6392 (n 151).** The bias filter is therefore not the cause of the long-side loss (long n 181, losers 131, -23.3931 with the filter off vs 120 / 89 / -27.5713 with it on); ledger as tested on wick_4h. What the superset shows instead is the risk axis: by_risk_pct <0.5 n 65, losers 48, -12.3904 and 0.5-1 n 161, losers 116, -34.6758 against 1-2 n 90, losers 60, +7.2488 (on the champion: <0.5 n 36 / 27 / -10.6329, 0.5-1 n 89 / 65 / -21.5523, 1-2 n 49 / 32 / +8.1649), plus MISSED 596 (champion) / 1225 (superset) limits never touched and median_bars_held losers 9 vs winners 27. The e2-i2 `buffer_pct` 2.0 run moved every trade to risk >= 2 and remains the nearest 15m row (e2-i2-comparator-3 lb -0.0110, n 48); the tested 15m levers on wick_4h are now bias (i4), stop width (e2-i2), max_rr (e1-i7 / e2-i3) and be_at_r (no-op). A `filters.min_risk_pct` floor on wick_4h (null there; the pin lineage uses 0.5) is the one risk-axis lever the ledger has not recorded on this lineage — the 15m loss-analyst must check `recipes/gen` and the ledger before proposing it, and expect it to cut n (the binding 15m constraint). The pin lineage at 15m stays unmeasurable (n 36 / 19 / 45 / 23 / 24).\n\n5. **Hygiene for i5.** (a) Three of 18 rows (e2-i3-comparator-2 x3) reproduce ledgered e2-i3-c1-patterns-1 numbers trade for trade (`be_at_r` 2.0 inert under `tp1_at_r` 1.0, as the merge's caveat said) — a merge whose added field is predicted inert should not be batched again without a field that changes trades; (b) the wick_4h-lineage s1-structure-1 at 3m / 5m and the five pin-lineage rows at 15m share 0 trades with their champion and decide nothing — single-TF hypotheses still cost 3 runs each; (c) domain rotation: e2-i3 c1-patterns / e2-trade-mgmt / s2-levels, e2-i4 e1-sizing / s1-structure / c2-fvg-ob, so s3-regime / c3-po3 / e3-guardian (last active in e2-i1) are the agents due, and the loss evidence above points at s3-regime (3m short side, 5m symbols) and e3-guardian (5m time exit, 15m risk floor); (d) no run of e2-i1 .. e2-i4 has reached the overfit-auditor and the bootstrap is still the binding criterion on all three TFs (best lb -0.0396 at 3m, -0.1851 at 5m, -0.1698 at 15m under the n floor); whether epoch 2 continues to i5 or goes to the §2.6 / §2.7 step is the controller's call, not this rationale's.",
+ "merged": [],
+ "unaudited": [],
+ "audits": [],
+ "runs": [
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-1.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__3m.json",
+   "hash": "f03a18cd2189",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 214,
+    "win_rate": 0.514018691588785,
+    "net_avg_r": -0.0203410792257445,
+    "net_total_r": -4.352990954309323
+   },
+   "validation": {
+    "n": 69,
+    "net_avg_r": -0.011371401621513457
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.0203 < champion -0.0355 + 0.05 margin",
+     "validation net avg R -0.0114 <= champion +0.0368",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1774 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-1.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__5m.json",
+   "hash": "f03a18cd2189",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 137,
+    "win_rate": 0.5328467153284672,
+    "net_avg_r": -0.015585096477298676,
+    "net_total_r": -2.1351582173899186
+   },
+   "validation": {
+    "n": 51,
+    "net_avg_r": -0.00557552398777923
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.0156 < champion -0.0198 + 0.05 margin",
+     "validation net avg R -0.0056 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2321 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-1.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__15m.json",
+   "hash": "f03a18cd2189",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 36,
+    "win_rate": 0.5,
+    "net_avg_r": 0.11614735190841399,
+    "net_total_r": 4.181304668702904
+   },
+   "validation": {
+    "n": 7,
+    "net_avg_r": 0.5713026976627081
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation n 7 < 15",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1698 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-2.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__3m.json",
+   "hash": "a3c8b3f131d3",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 102,
+    "win_rate": 0.5588235294117647,
+    "net_avg_r": 0.16286731354849174,
+    "net_total_r": 16.61246598194616
+   },
+   "validation": {
+    "n": 27,
+    "net_avg_r": -0.03616310167712972
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation net avg R -0.0362 <= champion +0.0368",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.0396 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-2.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__5m.json",
+   "hash": "a3c8b3f131d3",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 61,
+    "win_rate": 0.5081967213114754,
+    "net_avg_r": 0.06943606044912283,
+    "net_total_r": 4.235599687396492
+   },
+   "validation": {
+    "n": 19,
+    "net_avg_r": -0.13708910620896012
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation net avg R -0.1371 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2465 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-e1-sizing-2.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__15m.json",
+   "hash": "a3c8b3f131d3",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 19,
+    "win_rate": 0.47368421052631576,
+    "net_avg_r": 0.11299896203751114,
+    "net_total_r": 2.1469802787127117
+   },
+   "validation": {
+    "n": 1,
+    "net_avg_r": 1.798280122774701
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search n 19 < 30",
+     "validation n 1 < 15",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2960 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-s1-structure-1.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__3m.json",
+   "hash": "68a0e8640b43",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 157,
+    "win_rate": 0.17197452229299362,
+    "net_avg_r": -0.5740502641730778,
+    "net_total_r": -90.12589147517322
+   },
+   "validation": {
+    "n": 43,
+    "net_avg_r": -0.808010137757296
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.5741 < champion -0.0355 + 0.05 margin",
+     "validation net avg R -0.8080 <= champion +0.0368",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.8393 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-s1-structure-1.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__5m.json",
+   "hash": "68a0e8640b43",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 201,
+    "win_rate": 0.21890547263681592,
+    "net_avg_r": -0.4123056283758607,
+    "net_total_r": -82.873431303548
+   },
+   "validation": {
+    "n": 55,
+    "net_avg_r": -0.3532201300162542
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.4123 < champion -0.0198 + 0.05 margin",
+     "validation net avg R -0.3532 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.6775 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-s1-structure-1.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__15m.json",
+   "hash": "68a0e8640b43",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 332,
+    "win_rate": 0.2921686746987952,
+    "net_avg_r": -0.1235911778260355,
+    "net_total_r": -41.032271038243785
+   },
+   "validation": {
+    "n": 125,
+    "net_avg_r": -0.3138849801839732
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.1236 < champion -0.1291 + 0.05 margin",
+     "validation net avg R -0.3139 <= champion -0.2029",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2558 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-1.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__3m.json",
+   "hash": "f41af93b9b6b",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 199,
+    "win_rate": 0.507537688442211,
+    "net_avg_r": -0.04053397558016953,
+    "net_total_r": -8.066261140453737
+   },
+   "validation": {
+    "n": 64,
+    "net_avg_r": -0.06889188312043781
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.0405 < champion -0.0355 + 0.05 margin",
+     "validation net avg R -0.0689 <= champion +0.0368",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2077 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-1.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__5m.json",
+   "hash": "f41af93b9b6b",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 144,
+    "win_rate": 0.5625,
+    "net_avg_r": -0.003978166751314043,
+    "net_total_r": -0.5728560121892222
+   },
+   "validation": {
+    "n": 52,
+    "net_avg_r": 0.0026717157767269985
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.0040 < champion -0.0198 + 0.05 margin",
+     "validation net avg R +0.0027 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2286 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-1.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__15m.json",
+   "hash": "f41af93b9b6b",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 45,
+    "win_rate": 0.5111111111111111,
+    "net_avg_r": -0.0008606851519567453,
+    "net_total_r": -0.03873083183805354
+   },
+   "validation": {
+    "n": 10,
+    "net_avg_r": 0.07418376627847242
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation n 10 < 15",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2311 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-2.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__3m.json",
+   "hash": "27936cadf3ae",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 88,
+    "win_rate": 0.5227272727272727,
+    "net_avg_r": -0.000880099824570652,
+    "net_total_r": -0.07744878456221738
+   },
+   "validation": {
+    "n": 23,
+    "net_avg_r": -0.023416380805900753
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search net avg R -0.0009 < champion -0.0355 + 0.05 margin",
+     "validation net avg R -0.0234 <= champion +0.0368",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2250 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-2.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__5m.json",
+   "hash": "27936cadf3ae",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 64,
+    "win_rate": 0.578125,
+    "net_avg_r": 0.08340631965443629,
+    "net_total_r": 5.3380044578839225
+   },
+   "validation": {
+    "n": 16,
+    "net_avg_r": -0.21385309478744619
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation net avg R -0.2139 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1876 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i4-c2-fvg-ob-2.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__15m.json",
+   "hash": "27936cadf3ae",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 23,
+    "win_rate": 0.5217391304347826,
+    "net_avg_r": 0.04933213979927121,
+    "net_total_r": 1.1346392153832379
+   },
+   "validation": {
+    "n": 3,
+    "net_avg_r": -0.04616024386951597
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search n 23 < 30",
+     "validation n 3 < 15",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.3175 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i3-comparator-2.yaml",
+   "tf": "3m",
+   "path": "research/runs/e2-i3-comparator-2__96894ab9f518__3m.json",
+   "hash": "96894ab9f518",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 97,
+    "win_rate": 0.5463917525773195,
+    "net_avg_r": 0.07603371221849595,
+    "net_total_r": 7.375270085194107
+   },
+   "validation": {
+    "n": 23,
+    "net_avg_r": 0.19006764524433697
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1567 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i3-comparator-2.yaml",
+   "tf": "5m",
+   "path": "research/runs/e2-i3-comparator-2__96894ab9f518__5m.json",
+   "hash": "96894ab9f518",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 62,
+    "win_rate": 0.5806451612903226,
+    "net_avg_r": 0.09025421901224309,
+    "net_total_r": 5.595761578759071
+   },
+   "validation": {
+    "n": 16,
+    "net_avg_r": 0.04088125798298206
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "validation net avg R +0.0409 <= champion +0.1250",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1851 <= 0"
+    ]
+   }
+  },
+  {
+   "recipe": "recipes/gen/e2-i3-comparator-2.yaml",
+   "tf": "15m",
+   "path": "research/runs/e2-i3-comparator-2__96894ab9f518__15m.json",
+   "hash": "96894ab9f518",
+   "costs": "fills",
+   "fill_rule": "through",
+   "uses_kronos": false,
+   "search": {
+    "n": 24,
+    "win_rate": 0.4583333333333333,
+    "net_avg_r": -0.06364841440549558,
+    "net_total_r": -1.527561945731894
+   },
+   "validation": {
+    "n": 2,
+    "net_avg_r": 0.4254964145239206
+   },
+   "gate": {
+    "promote": false,
+    "reasons": [
+     "search n 24 < 30",
+     "validation n 2 < 15",
+     "bootstrap 5% quantile of (challenger - champion) search net avg R -0.3922 <= 0"
+    ]
+   }
+  }
+ ],
+ "failures": [],
+ "comparisons": [
+  {
+   "tf": "3m",
+   "reference": "e1-i6-s3-regime-2",
+   "reference_is_champion": true,
+   "rows": [
+    {
+     "recipe": "e2-i4-e1-sizing-1",
+     "run": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__3m.json",
+     "diff": [
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i4-e1-sizing-1\"",
+      "sl.buffer_pct: 0.2 -> 0.4"
+     ],
+     "search": {
+      "n": 214,
+      "win_rate": 0.514018691588785,
+      "net_avg_r": -0.0203410792257445,
+      "net_total_r": -4.352990954309323
+     },
+     "validation": {
+      "n": 69,
+      "net_avg_r": -0.011371401621513457
+     },
+     "overlap": {
+      "shared": 188,
+      "challenger_only": 26,
+      "reference_only": 17,
+      "net_r": {
+       "shared": -0.7448077555648788,
+       "challenger_only": -3.6081831987444444,
+       "reference_only": -8.321485409963945
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.0203 < champion -0.0355 + 0.05 margin",
+       "validation net avg R -0.0114 <= champion +0.0368",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1774 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-e1-sizing-2",
+     "run": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__3m.json",
+     "diff": [
+      "lifecycle.be_at_r: null -> 2.0",
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i4-e1-sizing-2\"",
+      "sl.buffer_pct: 0.2 -> 0.4",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 102,
+      "win_rate": 0.5588235294117647,
+      "net_avg_r": 0.16286731354849174,
+      "net_total_r": 16.61246598194616
+     },
+     "validation": {
+      "n": 27,
+      "net_avg_r": -0.03616310167712972
+     },
+     "overlap": {
+      "shared": 89,
+      "challenger_only": 13,
+      "reference_only": 116,
+      "net_r": {
+       "shared": 15.616107302632283,
+       "challenger_only": 0.9963586793138769,
+       "reference_only": -19.52020232048744
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation net avg R -0.0362 <= champion +0.0368",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.0396 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-s1-structure-1",
+     "run": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__3m.json",
+     "diff": [
+      "entry.fvg_body_min: 0.6 -> null",
+      "entry.zone: \"pre_choch_fvg\" -> \"break_window_ob_bb\"",
+      "filters.min_risk_pct: 0.5 -> null",
+      "filters.session_utc: {\"start_h\": 0, \"end_h\": 17} -> null",
+      "lifecycle.tp1_at_r: 1.0 -> null",
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i4-s1-structure-1\"",
+      "sl.anchor: \"ext\" -> \"min_ext_zone\"",
+      "sl.buffer_atr: null -> 0.5",
+      "sl.buffer_pct: 0.2 -> null",
+      "structure.kind: \"choch\" -> \"none\"",
+      "structure.window_h: 4.0 -> null",
+      "tp.min_rr: 1.8 -> 1.5",
+      "tp.pick: \"nearest_strict\" -> \"first_meeting_rr\"",
+      "tp.pool: [\"HTF_LIQ\", \"LIQ\", \"EQ\"] -> [\"OB\", \"BB\", \"FVG\"]",
+      "tp.source_tf: \"15m\" -> \"entry\"",
+      "trigger.disp_bars: 2 -> null",
+      "trigger.kind: \"pin_sweep\" -> \"htf_wick\"",
+      "trigger.sweep_tf: \"15m\" -> null",
+      "trigger.tf: \"1h\" -> \"4h\"",
+      "trigger.wait_bars: null -> 6"
+     ],
+     "search": {
+      "n": 157,
+      "win_rate": 0.17197452229299362,
+      "net_avg_r": -0.5740502641730778,
+      "net_total_r": -90.12589147517322
+     },
+     "validation": {
+      "n": 43,
+      "net_avg_r": -0.808010137757296
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 157,
+      "reference_only": 205,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": -90.12589147517322,
+       "reference_only": -7.271863154465927
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.5741 < champion -0.0355 + 0.05 margin",
+       "validation net avg R -0.8080 <= champion +0.0368",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.8393 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-1",
+     "run": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__3m.json",
+     "diff": [
+      "entry.price: \"touch\" -> \"ce\"",
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i4-c2-fvg-ob-1\""
+     ],
+     "search": {
+      "n": 199,
+      "win_rate": 0.507537688442211,
+      "net_avg_r": -0.04053397558016953,
+      "net_total_r": -8.066261140453737
+     },
+     "validation": {
+      "n": 64,
+      "net_avg_r": -0.06889188312043781
+     },
+     "overlap": {
+      "shared": 99,
+      "challenger_only": 100,
+      "reference_only": 106,
+      "net_r": {
+       "shared": -10.938009951405322,
+       "challenger_only": 2.8717488109515865,
+       "reference_only": 3.5677058181627954
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.0405 < champion -0.0355 + 0.05 margin",
+       "validation net avg R -0.0689 <= champion +0.0368",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2077 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-2",
+     "run": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__3m.json",
+     "diff": [
+      "entry.price: \"touch\" -> \"ce\"",
+      "lifecycle.be_at_r: null -> 2.0",
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i4-c2-fvg-ob-2\"",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 88,
+      "win_rate": 0.5227272727272727,
+      "net_avg_r": -0.000880099824570652,
+      "net_total_r": -0.07744878456221738
+     },
+     "validation": {
+      "n": 23,
+      "net_avg_r": -0.023416380805900753
+     },
+     "overlap": {
+      "shared": 42,
+      "challenger_only": 46,
+      "reference_only": 163,
+      "net_r": {
+       "shared": -2.5092131170318805,
+       "challenger_only": 2.431764332469663,
+       "reference_only": -7.203439715967797
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.0009 < champion -0.0355 + 0.05 margin",
+       "validation net avg R -0.0234 <= champion +0.0368",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2250 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i3-comparator-2",
+     "run": "research/runs/e2-i3-comparator-2__96894ab9f518__3m.json",
+     "diff": [
+      "lifecycle.be_at_r: null -> 2.0",
+      "name: \"e1-i6-s3-regime-2\" -> \"e2-i3-comparator-2\"",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 97,
+      "win_rate": 0.5463917525773195,
+      "net_avg_r": 0.07603371221849595,
+      "net_total_r": 7.375270085194107
+     },
+     "validation": {
+      "n": 23,
+      "net_avg_r": 0.19006764524433697
+     },
+     "overlap": {
+      "shared": 97,
+      "challenger_only": 0,
+      "reference_only": 108,
+      "net_r": {
+       "shared": 7.375270085194107,
+       "challenger_only": 0,
+       "reference_only": -14.647133239660034
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1567 <= 0"
+      ]
+     }
+    }
+   ],
+   "merged": null
+  },
+  {
+   "tf": "5m",
+   "reference": "e1-i2-e1-sizing-2",
+   "reference_is_champion": true,
+   "rows": [
+    {
+     "recipe": "e2-i4-e1-sizing-1",
+     "run": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__5m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i4-e1-sizing-1\"",
+      "sl.buffer_pct: 0.2 -> 0.4",
+      "trigger.disp_bars: 4 -> 2"
+     ],
+     "search": {
+      "n": 137,
+      "win_rate": 0.5328467153284672,
+      "net_avg_r": -0.015585096477298676,
+      "net_total_r": -2.1351582173899186
+     },
+     "validation": {
+      "n": 51,
+      "net_avg_r": -0.00557552398777923
+     },
+     "overlap": {
+      "shared": 124,
+      "challenger_only": 13,
+      "reference_only": 194,
+      "net_r": {
+       "shared": 4.969780026660211,
+       "challenger_only": -7.10493824405013,
+       "reference_only": -15.723929487470127
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.0156 < champion -0.0198 + 0.05 margin",
+       "validation net avg R -0.0056 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2321 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-e1-sizing-2",
+     "run": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__5m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i4-e1-sizing-2\"",
+      "sl.buffer_pct: 0.2 -> 0.4",
+      "trigger.disp_bars: 4 -> 2",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 61,
+      "win_rate": 0.5081967213114754,
+      "net_avg_r": 0.06943606044912283,
+      "net_total_r": 4.235599687396492
+     },
+     "validation": {
+      "n": 19,
+      "net_avg_r": -0.13708910620896012
+     },
+     "overlap": {
+      "shared": 55,
+      "challenger_only": 6,
+      "reference_only": 263,
+      "net_r": {
+       "shared": 9.536482596539072,
+       "challenger_only": -5.3008829091425795,
+       "reference_only": -15.82353271830352
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation net avg R -0.1371 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2465 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-s1-structure-1",
+     "run": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__5m.json",
+     "diff": [
+      "entry.zone: \"pre_choch_fvg\" -> \"break_window_ob_bb\"",
+      "filters.min_risk_pct: 0.5 -> null",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i4-s1-structure-1\"",
+      "sl.anchor: \"ext\" -> \"min_ext_zone\"",
+      "sl.buffer_atr: null -> 0.5",
+      "sl.buffer_pct: 0.2 -> null",
+      "structure.kind: \"choch\" -> \"none\"",
+      "structure.window_h: 4.0 -> null",
+      "tp.min_rr: 1.8 -> 1.5",
+      "tp.pick: \"nearest_strict\" -> \"first_meeting_rr\"",
+      "tp.pool: [\"HTF_LIQ\", \"LIQ\", \"EQ\"] -> [\"OB\", \"BB\", \"FVG\"]",
+      "tp.source_tf: \"15m\" -> \"entry\"",
+      "trigger.disp_bars: 4 -> null",
+      "trigger.kind: \"pin_sweep\" -> \"htf_wick\"",
+      "trigger.sweep_tf: \"15m\" -> null",
+      "trigger.tf: \"1h\" -> \"4h\"",
+      "trigger.wait_bars: null -> 6"
+     ],
+     "search": {
+      "n": 201,
+      "win_rate": 0.21890547263681592,
+      "net_avg_r": -0.4123056283758607,
+      "net_total_r": -82.873431303548
+     },
+     "validation": {
+      "n": 55,
+      "net_avg_r": -0.3532201300162542
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 201,
+      "reference_only": 318,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": -82.873431303548,
+       "reference_only": -6.288768524601621
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.4123 < champion -0.0198 + 0.05 margin",
+       "validation net avg R -0.3532 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.6775 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-1",
+     "run": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__5m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.price: \"touch\" -> \"ce\"",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i4-c2-fvg-ob-1\"",
+      "trigger.disp_bars: 4 -> 2"
+     ],
+     "search": {
+      "n": 144,
+      "win_rate": 0.5625,
+      "net_avg_r": -0.003978166751314043,
+      "net_total_r": -0.5728560121892222
+     },
+     "validation": {
+      "n": 52,
+      "net_avg_r": 0.0026717157767269985
+     },
+     "overlap": {
+      "shared": 80,
+      "challenger_only": 64,
+      "reference_only": 238,
+      "net_r": {
+       "shared": 10.56111993983697,
+       "challenger_only": -11.133975952026193,
+       "reference_only": -21.831468435120122
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.0040 < champion -0.0198 + 0.05 margin",
+       "validation net avg R +0.0027 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2286 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-2",
+     "run": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__5m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.price: \"touch\" -> \"ce\"",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i4-c2-fvg-ob-2\"",
+      "trigger.disp_bars: 4 -> 2",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 64,
+      "win_rate": 0.578125,
+      "net_avg_r": 0.08340631965443629,
+      "net_total_r": 5.3380044578839225
+     },
+     "validation": {
+      "n": 16,
+      "net_avg_r": -0.21385309478744619
+     },
+     "overlap": {
+      "shared": 37,
+      "challenger_only": 27,
+      "reference_only": 281,
+      "net_r": {
+       "shared": 11.383601900267452,
+       "challenger_only": -6.04559744238353,
+       "reference_only": -9.134128128371199
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation net avg R -0.2139 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1876 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i3-comparator-2",
+     "run": "research/runs/e2-i3-comparator-2__96894ab9f518__5m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"e1-i2-e1-sizing-2\" -> \"e2-i3-comparator-2\"",
+      "trigger.disp_bars: 4 -> 2",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 62,
+      "win_rate": 0.5806451612903226,
+      "net_avg_r": 0.09025421901224309,
+      "net_total_r": 5.595761578759071
+     },
+     "validation": {
+      "n": 16,
+      "net_avg_r": 0.04088125798298206
+     },
+     "overlap": {
+      "shared": 62,
+      "challenger_only": 0,
+      "reference_only": 256,
+      "net_r": {
+       "shared": 5.595761578759071,
+       "challenger_only": 0,
+       "reference_only": -16.209546165949476
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation net avg R +0.0409 <= champion +0.1250",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1851 <= 0"
+      ]
+     }
+    }
+   ],
+   "merged": null
+  },
+  {
+   "tf": "15m",
+   "reference": "wick_4h",
+   "reference_is_champion": true,
+   "rows": [
+    {
+     "recipe": "e2-i4-e1-sizing-1",
+     "run": "research/runs/e2-i4-e1-sizing-1__f03a18cd2189__15m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.zone: \"break_window_ob_bb\" -> \"pre_choch_fvg\"",
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "filters.min_risk_pct: null -> 0.5",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"wick_4h\" -> \"e2-i4-e1-sizing-1\"",
+      "sl.anchor: \"min_ext_zone\" -> \"ext\"",
+      "sl.buffer_atr: 0.5 -> null",
+      "sl.buffer_pct: null -> 0.4",
+      "structure.kind: \"none\" -> \"choch\"",
+      "structure.window_h: null -> 4.0",
+      "tp.min_rr: 1.5 -> 1.8",
+      "tp.pick: \"first_meeting_rr\" -> \"nearest_strict\"",
+      "tp.pool: [\"OB\", \"BB\", \"FVG\"] -> [\"HTF_LIQ\", \"LIQ\", \"EQ\"]",
+      "tp.source_tf: \"entry\" -> \"15m\"",
+      "trigger.disp_bars: null -> 2",
+      "trigger.kind: \"htf_wick\" -> \"pin_sweep\"",
+      "trigger.sweep_tf: null -> \"15m\"",
+      "trigger.tf: \"4h\" -> \"1h\"",
+      "trigger.wait_bars: 6 -> null"
+     ],
+     "search": {
+      "n": 36,
+      "win_rate": 0.5,
+      "net_avg_r": 0.11614735190841399,
+      "net_total_r": 4.181304668702904
+     },
+     "validation": {
+      "n": 7,
+      "net_avg_r": 0.5713026976627081
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 36,
+      "reference_only": 186,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": 4.181304668702904,
+       "reference_only": -24.011994121631695
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation n 7 < 15",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1698 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-e1-sizing-2",
+     "run": "research/runs/e2-i4-e1-sizing-2__a3c8b3f131d3__15m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.zone: \"break_window_ob_bb\" -> \"pre_choch_fvg\"",
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "filters.min_risk_pct: null -> 0.5",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"wick_4h\" -> \"e2-i4-e1-sizing-2\"",
+      "sl.anchor: \"min_ext_zone\" -> \"ext\"",
+      "sl.buffer_atr: 0.5 -> null",
+      "sl.buffer_pct: null -> 0.4",
+      "structure.kind: \"none\" -> \"choch\"",
+      "structure.window_h: null -> 4.0",
+      "tp.min_rr: 1.5 -> 1.8",
+      "tp.pick: \"first_meeting_rr\" -> \"nearest_strict\"",
+      "tp.pool: [\"OB\", \"BB\", \"FVG\"] -> [\"HTF_LIQ\", \"LIQ\", \"EQ\"]",
+      "tp.source_tf: \"entry\" -> \"15m\"",
+      "trigger.disp_bars: null -> 2",
+      "trigger.kind: \"htf_wick\" -> \"pin_sweep\"",
+      "trigger.sweep_tf: null -> \"15m\"",
+      "trigger.tf: \"4h\" -> \"1h\"",
+      "trigger.wait_bars: 6 -> null",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 19,
+      "win_rate": 0.47368421052631576,
+      "net_avg_r": 0.11299896203751114,
+      "net_total_r": 2.1469802787127117
+     },
+     "validation": {
+      "n": 1,
+      "net_avg_r": 1.798280122774701
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 19,
+      "reference_only": 186,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": 2.1469802787127117,
+       "reference_only": -24.011994121631695
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search n 19 < 30",
+       "validation n 1 < 15",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2960 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-s1-structure-1",
+     "run": "research/runs/e2-i4-s1-structure-1__68a0e8640b43__15m.json",
+     "diff": [
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "name: \"wick_4h\" -> \"e2-i4-s1-structure-1\""
+     ],
+     "search": {
+      "n": 332,
+      "win_rate": 0.2921686746987952,
+      "net_avg_r": -0.1235911778260355,
+      "net_total_r": -41.032271038243785
+     },
+     "validation": {
+      "n": 125,
+      "net_avg_r": -0.3138849801839732
+     },
+     "overlap": {
+      "shared": 186,
+      "challenger_only": 146,
+      "reference_only": 0,
+      "net_r": {
+       "shared": -24.011994121631695,
+       "challenger_only": -17.020276916612094,
+       "reference_only": 0
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search net avg R -0.1236 < champion -0.1291 + 0.05 margin",
+       "validation net avg R -0.3139 <= champion -0.2029",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2558 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-1",
+     "run": "research/runs/e2-i4-c2-fvg-ob-1__f41af93b9b6b__15m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.price: \"touch\" -> \"ce\"",
+      "entry.zone: \"break_window_ob_bb\" -> \"pre_choch_fvg\"",
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "filters.min_risk_pct: null -> 0.5",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"wick_4h\" -> \"e2-i4-c2-fvg-ob-1\"",
+      "sl.anchor: \"min_ext_zone\" -> \"ext\"",
+      "sl.buffer_atr: 0.5 -> null",
+      "sl.buffer_pct: null -> 0.2",
+      "structure.kind: \"none\" -> \"choch\"",
+      "structure.window_h: null -> 4.0",
+      "tp.min_rr: 1.5 -> 1.8",
+      "tp.pick: \"first_meeting_rr\" -> \"nearest_strict\"",
+      "tp.pool: [\"OB\", \"BB\", \"FVG\"] -> [\"HTF_LIQ\", \"LIQ\", \"EQ\"]",
+      "tp.source_tf: \"entry\" -> \"15m\"",
+      "trigger.disp_bars: null -> 2",
+      "trigger.kind: \"htf_wick\" -> \"pin_sweep\"",
+      "trigger.sweep_tf: null -> \"15m\"",
+      "trigger.tf: \"4h\" -> \"1h\"",
+      "trigger.wait_bars: 6 -> null"
+     ],
+     "search": {
+      "n": 45,
+      "win_rate": 0.5111111111111111,
+      "net_avg_r": -0.0008606851519567453,
+      "net_total_r": -0.03873083183805354
+     },
+     "validation": {
+      "n": 10,
+      "net_avg_r": 0.07418376627847242
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 45,
+      "reference_only": 186,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": -0.03873083183805354,
+       "reference_only": -24.011994121631695
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "validation n 10 < 15",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.2311 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i4-c2-fvg-ob-2",
+     "run": "research/runs/e2-i4-c2-fvg-ob-2__27936cadf3ae__15m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.price: \"touch\" -> \"ce\"",
+      "entry.zone: \"break_window_ob_bb\" -> \"pre_choch_fvg\"",
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "filters.min_risk_pct: null -> 0.5",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"wick_4h\" -> \"e2-i4-c2-fvg-ob-2\"",
+      "sl.anchor: \"min_ext_zone\" -> \"ext\"",
+      "sl.buffer_atr: 0.5 -> null",
+      "sl.buffer_pct: null -> 0.2",
+      "structure.kind: \"none\" -> \"choch\"",
+      "structure.window_h: null -> 4.0",
+      "tp.min_rr: 1.5 -> 1.8",
+      "tp.pick: \"first_meeting_rr\" -> \"nearest_strict\"",
+      "tp.pool: [\"OB\", \"BB\", \"FVG\"] -> [\"HTF_LIQ\", \"LIQ\", \"EQ\"]",
+      "tp.source_tf: \"entry\" -> \"15m\"",
+      "trigger.disp_bars: null -> 2",
+      "trigger.kind: \"htf_wick\" -> \"pin_sweep\"",
+      "trigger.sweep_tf: null -> \"15m\"",
+      "trigger.tf: \"4h\" -> \"1h\"",
+      "trigger.wait_bars: 6 -> null",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 23,
+      "win_rate": 0.5217391304347826,
+      "net_avg_r": 0.04933213979927121,
+      "net_total_r": 1.1346392153832379
+     },
+     "validation": {
+      "n": 3,
+      "net_avg_r": -0.04616024386951597
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 23,
+      "reference_only": 186,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": 1.1346392153832379,
+       "reference_only": -24.011994121631695
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search n 23 < 30",
+       "validation n 3 < 15",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.3175 <= 0"
+      ]
+     }
+    },
+    {
+     "recipe": "e2-i3-comparator-2",
+     "run": "research/runs/e2-i3-comparator-2__96894ab9f518__15m.json",
+     "diff": [
+      "entry.fvg_body_min: null -> 0.6",
+      "entry.zone: \"break_window_ob_bb\" -> \"pre_choch_fvg\"",
+      "filters.bias_1d: {\"len\": 25} -> null",
+      "filters.min_risk_pct: null -> 0.5",
+      "filters.session_utc: null -> {\"start_h\": 0, \"end_h\": 17}",
+      "lifecycle.be_at_r: null -> 2.0",
+      "lifecycle.tp1_at_r: null -> 1.0",
+      "name: \"wick_4h\" -> \"e2-i3-comparator-2\"",
+      "sl.anchor: \"min_ext_zone\" -> \"ext\"",
+      "sl.buffer_atr: 0.5 -> null",
+      "sl.buffer_pct: null -> 0.2",
+      "structure.kind: \"none\" -> \"choch\"",
+      "structure.window_h: null -> 4.0",
+      "tp.min_rr: 1.5 -> 1.8",
+      "tp.pick: \"first_meeting_rr\" -> \"nearest_strict\"",
+      "tp.pool: [\"OB\", \"BB\", \"FVG\"] -> [\"HTF_LIQ\", \"LIQ\", \"EQ\"]",
+      "tp.source_tf: \"entry\" -> \"15m\"",
+      "trigger.disp_bars: null -> 2",
+      "trigger.kind: \"htf_wick\" -> \"pin_sweep\"",
+      "trigger.sweep_tf: null -> \"15m\"",
+      "trigger.tf: \"4h\" -> \"1h\"",
+      "trigger.wait_bars: 6 -> null",
+      "trigger.wick_min: 0.4 -> 0.66"
+     ],
+     "search": {
+      "n": 24,
+      "win_rate": 0.4583333333333333,
+      "net_avg_r": -0.06364841440549558,
+      "net_total_r": -1.527561945731894
+     },
+     "validation": {
+      "n": 2,
+      "net_avg_r": 0.4254964145239206
+     },
+     "overlap": {
+      "shared": 0,
+      "challenger_only": 24,
+      "reference_only": 186,
+      "net_r": {
+       "shared": 0,
+       "challenger_only": -1.527561945731894,
+       "reference_only": -24.011994121631695
+      }
+     },
+     "gate": {
+      "promote": false,
+      "reasons": [
+       "search n 24 < 30",
+       "validation n 2 < 15",
+       "bootstrap 5% quantile of (challenger - champion) search net avg R -0.3922 <= 0"
+      ]
+     }
+    }
+   ],
+   "merged": null
+  }
+ ]
+}

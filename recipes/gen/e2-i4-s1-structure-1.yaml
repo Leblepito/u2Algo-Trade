@@ -1,0 +1,46 @@
+# e2-i4 improve, 15m (H-e2-i4-15m-1). Base = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search n 186, net avg R -0.12909674258941772.
+# Change: filters.bias_1d {len: 25} -> absent (no 1d swing-trend filter). Setups no longer drop as COUNTER_BIAS
+# (1529 of SEEN 3190) / BIAS_UNDEF (44), and a bias flip no longer cancels resting limits. Trigger, zone, sl, tp and
+# lifecycle are the champion's, unchanged.
+# Evidence (`u2algo losses` on the champion run): long n 120, losers 89, loss_share 0.6742424242424242,
+# avg_net_r -0.22976050483676638 vs short n 66, avg_net_r 0.05392827967848896, with by_bias_1d 'with' for all 186.
+# Single challenger on the old base only: the new base e2-i3-comparator-2 has no filters.bias_1d already.
+# Falsifier: search n not above 186, search net avg R below -0.1291 + 0.05, or net-negative challenger_only trades.
+name: e2-i4-s1-structure-1
+meta:
+  hypothesis: H-e2-i4-15m-1
+  base: wick_4h
+  agent: s1-structure
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters: {}              # bias_1d removed (H-e2-i4-15m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
