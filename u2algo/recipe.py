@@ -35,6 +35,13 @@ The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the 
 so every bar opening in [8, 13) closes by 13:00; ``swing_len`` stays required (> 0), unused by the trigger itself (the
 ``HTF_LIQ`` tp pool still reads it, as for every kind). A new enum value: existing recipe hashes are unchanged.
 
+The ``trigger.kind`` value ``bos_displacement`` (``u2algo.parts.trigger``: a closed trigger.tf candle closing beyond the
+last confirmed, still unbroken swing high / low (swing_len) with |close - open| > 1.5 x the mean high - low of the 14
+trigger.tf bars before it) uses ``tf`` and ``swing_len`` (> 0) only: every optional trigger key must be null. Its setups
+carry the break candle's window, so ``entry.zone`` 'break_window_ob_bb' accepts it (as 'htf_wick', with
+``structure.kind`` 'none'); 'choch_ob' / 'pre_choch_fvg' with ``structure.kind`` 'choch' work unchanged. A new enum
+value: existing recipe hashes are unchanged.
+
 The scalar ``trigger.sweep_vol_mult`` (a number > 0, bool rejected; only with ``trigger.kind`` 'pin_sweep', non-null
 with any other kind is an error: the pin's earliest same-direction sweep candle needs volume >= sweep_vol_mult x the
 mean volume of the 20 sweep_tf rows before it, else the pin emits no setup, funnel ``NO_VOL_SPIKE``;
@@ -57,7 +64,7 @@ import yaml
 from u2algo.kronos.predictor import MAX_CONTEXT as KRONOS_MAX_CONTEXT
 from u2algo.timeframes import TF_MS
 
-TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep")
+TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement")
 STRUCTURE_KINDS = ("none", "choch")
 ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
 PRICES = ("touch", "ce")
@@ -234,9 +241,11 @@ _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": S
 _TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
                  "htf_sweep": set(),
                  "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"},
-                 "asian_range_sweep": set()}
+                 "asian_range_sweep": set(),
+                 "bos_displacement": set()}
 _TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars", "sweep_vol_mult"}
 _PIN_MAY_SET = {"sweep_tf", "sweep_vol_mult"}           # pin_sweep: null or set; every other kind: null
+_BREAK_WINDOW_KINDS = ("htf_wick", "bos_displacement")  # kinds whose setups carry a break-candle window
 
 
 def _keys(raw: Any, path: str, allowed: set, required: set, errors: list) -> bool:
@@ -343,8 +352,10 @@ def _consistency(r: Recipe) -> list:
                  f"[8, 13) UTC closes by 13:00), got {r.trigger.tf!r}")
     if (r.structure.kind == "choch") != (r.structure.window_h is not None):
         e.append("structure.window_h: must be set exactly when structure.kind is 'choch'")
-    if r.entry.zone == "break_window_ob_bb" and (r.trigger.kind != "htf_wick" or r.structure.kind != "none"):
-        e.append("entry.zone: 'break_window_ob_bb' needs trigger.kind 'htf_wick' and structure.kind 'none'")
+    if r.entry.zone == "break_window_ob_bb" and (r.trigger.kind not in _BREAK_WINDOW_KINDS
+                                                 or r.structure.kind != "none"):
+        e.append("entry.zone: 'break_window_ob_bb' needs trigger.kind 'htf_wick' or 'bos_displacement' and "
+                 "structure.kind 'none'")
     if r.entry.zone != "break_window_ob_bb" and r.structure.kind != "choch":
         e.append(f"entry.zone: {r.entry.zone!r} needs structure.kind 'choch'")
     v = r.entry.fvg_body_min

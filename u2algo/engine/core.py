@@ -27,6 +27,12 @@ SEEN; ``u2algo.parts.trigger``); ``trigger.kind`` ``asian_range_sweep`` counts U
 ``trigger.tf`` bar opening in [8, 13): NO_ASIAN_RANGE (the day's [0, 8) bars incomplete or of zero height; the day
 emits nothing) and NO_MANIPULATION (a range, but no bar in [8, 13) with a wick beyond it and a close back inside); each
 of its setups is then SEEN on the entry bar opening at its trigger bar's close (``u2algo.parts.trigger``).
+``trigger.kind`` ``bos_displacement`` counts ``trigger.tf`` bars whose close lies within the entry data (t[0] <= close <
+t[-1] + entry TF): NO_BOS (the bar's close breaks no confirmed, still unbroken swing high / low: the legacy htf_wicks
+break rule) and NO_DISPLACEMENT (a break whose |close - open| is not above 1.5 x the mean high - low of the 14
+trigger.tf bars before it, or fewer than 14 such bars, a NaN in them or on the bar, or a mean <= 0; the break still
+consumes the swing); a passing break is SEEN on the entry bar opening at its close (none: dropped, never SEEN) with
+the break candle's window for zone ``break_window_ob_bb`` (``u2algo.parts.trigger``).
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its

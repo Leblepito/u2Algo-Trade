@@ -23,6 +23,20 @@
   level = the swept range side); no once-per-day state (a later one replaces / takes an earlier pending one in the
   engine). Funnel, per day D with at least one bar opening in LONDON: ``NO_ASIAN_RANGE`` (no range; D emits nothing),
   ``NO_MANIPULATION`` (a range, no qualifying bar). The range is complete at 08:00, before any LONDON bar opens.
+- ``bos_displacement`` (H-e2-i5-15m-2; mpa_youtube_analysis.md:58 'Breakout Candle | Large body candle (>1.5x ATR)
+  closing beyond key level'): on the closed ``trigger.tf`` bars k, (1) the break is the legacy ``htf_wicks`` break rule
+  (``bos_breaks``; ict_sweep_eval.py:170-187: ``leg_changes(h, l, swing_len)`` sets the last confirmed swing high
+  sh = h[i - swing_len] / low sl = l[i - swing_len] and clears its broken flag; bar k breaks up when c[k] > sh, not
+  (c[k-1] > sh) and sh not yet broken, down when c[k] < sl, not (c[k-1] < sl) and sl not yet broken; both on one bar
+  → the short; BOS and CHoCH alike, no trend-state filter), (2) the break candle is a displacement (``displaced``):
+  |c[k] - o[k]| > DISP_MULT · mean(h[j] - l[j], j = k - DISP_SMA_LEN .. k - 1) (constants 1.5 and 14, not recipe
+  keys), fail-closed for fewer than 14 rows before k, a NaN in the window or on bar k, or a mean <= 0. A passing break
+  is a setup in the htf_wick shape: dir = the break direction, key = t[k], ext = l[k] (long) / h[k] (short),
+  anchor_t = t[k] + trigger.tf (the candle's close), window = (t[k], t[k] + trigger.tf) (the break candle's window, as
+  htf_wick's (bt, btc), read by zone ``break_window_ob_bb``), registered on the entry bar opening exactly at the
+  candle's close (none → dropped). Funnel, per trigger.tf bar whose close lies within the entry data (t[0] <= close <
+  t[-1] + entry TF, the bars whose setup could register): ``NO_BOS`` (no break), ``NO_DISPLACEMENT`` (a break failing
+  (2); it still consumes the swing). Only bars closed by the registration bar's open are read.
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
@@ -38,7 +52,7 @@ import numpy as np
 import pandas as pd
 
 from u2algo.legacy.ict_pin_fvg_eval import NEVER, fvg_displacement, pin_bars
-from u2algo.legacy.ict_sweep_eval import htf_sweeps, htf_wicks
+from u2algo.legacy.ict_sweep_eval import htf_sweeps, htf_wicks, leg_changes
 from u2algo.recipe import Trigger
 from u2algo.timeframes import TF_MS
 
@@ -48,6 +62,10 @@ NO_ASIAN_RANGE = "NO_ASIAN_RANGE"
 NO_MANIPULATION = "NO_MANIPULATION"
 NO_VOL_SPIKE = "NO_VOL_SPIKE"
 VOL_SMA_LEN = 20         # trigger.sweep_vol_mult baseline: SMA(volume, 20) of the sweep_tf rows before the sweep candle
+NO_BOS = "NO_BOS"
+NO_DISPLACEMENT = "NO_DISPLACEMENT"
+DISP_MULT = 1.5          # bos_displacement: body > 1.5 x SMA(high - low, 14) (mpa_youtube_analysis.md:58)
+DISP_SMA_LEN = 14        # rows of trigger.tf before the break candle
 _HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
 
 
@@ -61,7 +79,7 @@ class Setup:
     act_i: int          # first entry bar of the structure stage
     win_i: int          # entry bar from which the CHoCH window counts
     level: float = math.nan    # swept swing level (htf_sweep), SL anchor "level"
-    window: tuple = ()  # (bt, btc) HTF break-candle window, zone break_window_ob_bb (htf_wick)
+    window: tuple = ()  # (bt, btc) HTF break-candle window, zone break_window_ob_bb (htf_wick, bos_displacement)
     fail: str = ""      # pin: "NO_15M_FVG" | "DISP_TAKEN", counted at fail_i
     fail_i: int = -1
 
@@ -177,9 +195,68 @@ def _asian_setups(trig: Trigger, t: np.ndarray, data: dict, funnel: Counter) -> 
     return out
 
 
+def bos_breaks(df: pd.DataFrame, size: int) -> np.ndarray:
+    """Per bar of ``df``: +1 / -1 where the close breaks the last confirmed, still unbroken swing high / low, else 0 —
+    the break rule of legacy ``htf_wicks`` (ict_sweep_eval.py:170-187, its ``brk``; both on one bar → -1)."""
+    h, l, c = (df[k].to_numpy(dtype=float) for k in ("high", "low", "close"))
+    ch = leg_changes(h, l, size)
+    sh = sl = math.nan
+    shx = slx = False
+    out = np.zeros(len(df), dtype=int)
+    for i in range(len(df)):
+        if ch[i] == 1:
+            sl, slx = l[i - size], False
+        elif ch[i] == -1:
+            sh, shx = h[i - size], False
+        pc = c[i - 1] if i else math.nan
+        if not math.isnan(sh) and c[i] > sh and not (pc > sh) and not shx:
+            shx, out[i] = True, 1
+        if not math.isnan(sl) and c[i] < sl and not (pc < sl) and not slx:
+            slx, out[i] = True, -1
+    return out
+
+
+def displaced(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> bool:
+    """|c[k] - o[k]| > DISP_MULT · mean(h[j] - l[j], j = k - DISP_SMA_LEN .. k - 1); False (fail-closed) for fewer than
+    DISP_SMA_LEN rows before k, a NaN in the window or on bar k, or a mean <= 0."""
+    if k < DISP_SMA_LEN or np.isnan([o[k], h[k], l[k], c[k]]).any():
+        return False
+    rng = h[k - DISP_SMA_LEN:k] - l[k - DISP_SMA_LEN:k]
+    if np.isnan(rng).any():
+        return False
+    mean = float(rng.mean())
+    return mean > 0 and bool(abs(c[k] - o[k]) > DISP_MULT * mean)
+
+
+def _bos_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel: Counter) -> list:
+    """``bos_displacement`` (module docstring): the trigger.tf bars whose close lies in [t[0], t[-1] + entry TF) are
+    counted (NO_BOS / NO_DISPLACEMENT) or emit a setup on the entry bar opening at their close (``_bar_at``)."""
+    if not len(t):
+        return []
+    df, ms = data[trig.tf], TF_MS[trig.tf]
+    tt = df.index.to_numpy(dtype=np.int64)
+    o, h, l, c = (df[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    brk = bos_breaks(df, trig.swing_len)
+    k0, k1 = np.searchsorted(tt + ms, [int(t[0]), int(t[-1]) + TF_MS[entry_tf]], side="left")
+    out = []
+    for k in range(int(k0), int(k1)):
+        d = int(brk[k])
+        if not d:
+            funnel[NO_BOS] += 1
+        elif not displaced(o, h, l, c, k):
+            funnel[NO_DISPLACEMENT] += 1
+        else:
+            bt, btc = int(tt[k]), int(tt[k]) + ms
+            i = _bar_at(t, btc)
+            if i is not None:
+                out.append(Setup(d, bt, float(l[k] if d == 1 else h[k]), btc, i, i, i, window=(bt, btc)))
+    return out
+
+
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
     """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP,
-    NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days)."""
+    NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days; bos_displacement: NO_BOS,
+    NO_DISPLACEMENT, counted in trigger.tf bars)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel
@@ -187,4 +264,6 @@ def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd
         return _sweep_setups(trig, t, data), funnel
     if trig.kind == "asian_range_sweep":
         return _asian_setups(trig, t, data, funnel), funnel
+    if trig.kind == "bos_displacement":
+        return _bos_setups(trig, entry_tf, t, data, funnel), funnel
     return _pin_setups(trig, entry_tf, t, data, funnel), funnel

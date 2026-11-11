@@ -376,7 +376,8 @@ def _sweep(**trigger):
 
 
 def test_kind_is_listed_last():
-    assert TRIGGER_KINDS == ("htf_wick", "htf_sweep", "pin_sweep", KIND)
+    # bos_displacement (tests/test_part_bos_displacement.py) is appended after it; the first four keep their order
+    assert TRIGGER_KINDS[:4] == ("htf_wick", "htf_sweep", "pin_sweep", KIND)
 
 
 @pytest.mark.parametrize("name", sorted(PINNED_HASHES))
