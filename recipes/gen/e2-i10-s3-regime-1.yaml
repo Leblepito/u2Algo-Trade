@@ -1,0 +1,59 @@
+# s3-regime challenger (H-e2-i10-5m-3), old base e1-i2-e1-sizing-2 (5m champion, hash 39b39faeef6a): session regime
+# skip - no fills on entry bars opening 20:00-23:59 UTC (late US session into the Asia open). Existing filter part
+# u2algo.parts.filters.off_session (filters.session_utc {start_h, end_h}; funnel key OFF_SESSION): a resting limit
+# reached on an entry bar whose open hour (UTC) lies outside [start_h, end_h) is cancelled instead of filled; arming /
+# expiry / MISSED unchanged. The rule reads only the bar's open time (a clock fact known before the bar opens).
+# Search evidence (research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json):
+#   `u2algo losses` by_hour_utc 16-24: n 99, 74 losers (loss_share 0.31896551724137934), avg_net_r
+#   -0.24847607416468406.
+#   search_trades by hour_utc: 20-24 n 47, 39 losers, net_total_r -29.552786844259415 (hour 20 -6.963, 21 -8.248,
+#   22 -6.874, 23 -7.467, all negative); kept 00-20 n 271, net avg R 0.08584508605039776 (champion search net avg R
+#   -0.019776001649690633, n 318). Per symbol: kept net avg R above the symbol's full net avg R on 10 of 10 symbols;
+#   dropped 20-24 net total R < 0 on 9 of 10 (LINKUSDT +0.899).
+#   Why not the ledgered {0, 17} cut (e1-i7-s3-regime-1, hash 476373d801e0, search n 232 net avg 0.0453): it also
+#   dropped hours 17-19 (17 -5.502, 18 +5.418, 19 +11.73 net total R). Hour 20 is the cut, not a fit of a search
+#   regime boundary: a calendar hour rule applied to every date.
+#   Stacking: on e2-i9-s2-levels-1 (= this base + tp.max_rr 3.5) 5m search_trades, 20-24 n 28, 21 losers, net total R
+#   -12.13072701434307; kept n 156 net avg R 0.17374246090690335.
+# Slot effects (a cancelled fill frees the pending / position slot) ignored. Falsifier: search net avg R not >=
+# -0.0198 + 0.05, or by_hour_utc 16-24 avg_net_r still below 0.
+# Change (one field): filters.session_utc null -> {start_h: 0, end_h: 20}. Everything else = e1-i2-e1-sizing-2.
+name: e2-i10-s3-regime-1
+meta:
+  hypothesis: H-e2-i10-5m-3
+  base: e1-i2-e1-sizing-2
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 20}   # H-e2-i10-5m-3: fills only on entry bars opening 00:00-19:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

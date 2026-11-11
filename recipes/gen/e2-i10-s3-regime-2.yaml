@@ -1,0 +1,55 @@
+# s3-regime challenger (H-e2-i10-5m-3), new base e2-i9-comparator-2 (latest 5m merge, hash 1112da2b61c5): session
+# regime skip widened from {0, 17} to {0, 20} - fills allowed on entry bars opening 00:00-19:59 UTC, cancelled
+# (OFF_SESSION) on bars opening 20:00-23:59 UTC. Existing filter part u2algo.parts.filters.off_session
+# (filters.session_utc {start_h, end_h}); it reads only the bar's open time (a clock fact known before the bar opens).
+# Hypothesis evidence (old base, research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json search_trades): 20-24 n 47,
+#   39 losers, net total R -29.552786844259415; 17-20 net total R by hour 17 -5.502, 18 +5.418, 19 +11.73.
+# New-base lineage evidence (contra, small n): the session-free ancestor e2-i8-e3-guardian-2 (`u2algo diff` to this
+#   base: entry.price, filters.session_utc, tp.max_rr only), research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__5m.json
+#   search_trades: 00-17 n 27 net avg R 0.33886598314459554; 17-20 n 4, 4 losers, net total R -4.149920175415268;
+#   20-24 n 3, 2 losers, net total R -1.4144852573675522; 00-20 n 31 net avg R 0.16127294740286488. On this lineage
+#   the hours re-admitted (17-19) were net negative in-sample (n 4); the run decides.
+# Slot effects (a re-admitted fill takes the max_open_same_dir 1 slot) ignored.
+# Change (one field): filters.session_utc {start_h: 0, end_h: 17} -> {start_h: 0, end_h: 20}. Everything else =
+# e2-i9-comparator-2.
+name: e2-i10-s3-regime-2
+meta:
+  hypothesis: H-e2-i10-5m-3
+  base: e2-i9-comparator-2
+  agent: s3-regime
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 20}   # H-e2-i10-5m-3: was {0, 17}; fills only on entry bars opening 00:00-19:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1

@@ -1,0 +1,22 @@
+e2-i10-e2-trade-mgmt-1 1acd42bf8735 3m: search n 41 win 15% net avg R -0.1009 | validation n 15 net avg R +0.0482 | 54 s -> research/runs/e2-i10-e2-trade-mgmt-1__1acd42bf8735__3m.json
+e2-i10-e2-trade-mgmt-1 1acd42bf8735 5m: search n 34 win 9% net avg R +0.0281 | validation n 15 net avg R +0.0122 | 29 s -> research/runs/e2-i10-e2-trade-mgmt-1__1acd42bf8735__5m.json
+e2-i10-e2-trade-mgmt-1 1acd42bf8735 15m: search n 142 win 23% net avg R +0.1104 | validation n 43 net avg R +0.0048 | 15 s -> research/runs/e2-i10-e2-trade-mgmt-1__1acd42bf8735__15m.json
+e2-i10-e2-trade-mgmt-2 3574755ed03b 3m: search n 37 win 19% net avg R -0.0591 | validation n 9 net avg R +0.0324 | 55 s -> research/runs/e2-i10-e2-trade-mgmt-2__3574755ed03b__3m.json
+e2-i10-e2-trade-mgmt-2 3574755ed03b 5m: search n 26 win 8% net avg R -0.0549 | validation n 13 net avg R +0.1437 | 28 s -> research/runs/e2-i10-e2-trade-mgmt-2__3574755ed03b__5m.json
+e2-i10-e2-trade-mgmt-2 3574755ed03b 15m: search n 87 win 20% net avg R +0.0526 | validation n 37 net avg R +0.0325 | 14 s -> research/runs/e2-i10-e2-trade-mgmt-2__3574755ed03b__15m.json
+e2-i10-c1-patterns-1 6b25f991cf9c 3m: search n 189 win 52% net avg R -0.0202 | validation n 60 net avg R +0.1192 | 54 s -> research/runs/e2-i10-c1-patterns-1__6b25f991cf9c__3m.json
+e2-i10-c1-patterns-1 6b25f991cf9c 5m: search n 130 win 58% net avg R +0.0044 | validation n 44 net avg R +0.1944 | 30 s -> research/runs/e2-i10-c1-patterns-1__6b25f991cf9c__5m.json
+e2-i10-c1-patterns-1 6b25f991cf9c 15m: search n 39 win 51% net avg R +0.0526 | validation n 9 net avg R +0.4835 | 12 s -> research/runs/e2-i10-c1-patterns-1__6b25f991cf9c__15m.json
+e2-i10-c1-patterns-2 55bd71f21a02 3m: search n 35 win 43% net avg R +0.0268 | validation n 9 net avg R -0.5518 | 57 s -> research/runs/e2-i10-c1-patterns-2__55bd71f21a02__3m.json
+e2-i10-c1-patterns-2 55bd71f21a02 5m: search n 25 win 44% net avg R +0.0324 | validation n 13 net avg R +0.0037 | 28 s -> research/runs/e2-i10-c1-patterns-2__55bd71f21a02__5m.json
+e2-i10-c1-patterns-2 55bd71f21a02 15m: search n 81 win 46% net avg R +0.0883 | validation n 33 net avg R -0.1545 | 14 s -> research/runs/e2-i10-c1-patterns-2__55bd71f21a02__15m.json
+e2-i10-s3-regime-1 4b8c03bad458 3m: search n 371 win 24% net avg R -0.1541 | validation n 119 net avg R -0.1214 | 52 s -> research/runs/e2-i10-s3-regime-1__4b8c03bad458__3m.json
+e2-i10-s3-regime-1 4b8c03bad458 5m: search n 271 win 29% net avg R +0.0858 | validation n 81 net avg R +0.1660 | 33 s -> research/runs/e2-i10-s3-regime-1__4b8c03bad458__5m.json
+e2-i10-s3-regime-1 4b8c03bad458 15m: search n 79 win 34% net avg R +0.1549 | validation n 19 net avg R +0.5724 | 13 s -> research/runs/e2-i10-s3-regime-1__4b8c03bad458__15m.json
+e2-i10-s3-regime-2 0ddbd2fee0b7 3m: search n 40 win 42% net avg R +0.0254 | validation n 10 net avg R -0.3956 | 58 s -> research/runs/e2-i10-s3-regime-2__0ddbd2fee0b7__3m.json
+e2-i10-s3-regime-2 0ddbd2fee0b7 5m: search n 30 win 40% net avg R -0.0552 | validation n 13 net avg R +0.0037 | 31 s -> research/runs/e2-i10-s3-regime-2__0ddbd2fee0b7__5m.json
+e2-i10-s3-regime-2 0ddbd2fee0b7 15m: search n 97 win 44% net avg R +0.0448 | validation n 34 net avg R -0.2890 | 15 s -> research/runs/e2-i10-s3-regime-2__0ddbd2fee0b7__15m.json
+e2-i9-comparator-2 1112da2b61c5 3m: search n 37 win 46% net avg R +0.1117 | validation n 9 net avg R -0.5518 | 55 s -> research/runs/e2-i9-comparator-2__1112da2b61c5__3m.json
+e2-i9-comparator-2 1112da2b61c5 5m: search n 26 win 46% net avg R +0.0961 | validation n 13 net avg R +0.0037 | 30 s -> research/runs/e2-i9-comparator-2__1112da2b61c5__5m.json
+e2-i9-comparator-2 1112da2b61c5 15m: search n 81 win 46% net avg R +0.0883 | validation n 33 net avg R -0.3235 | 15 s -> research/runs/e2-i9-comparator-2__1112da2b61c5__15m.json
+batch: 21 run(s) written, 0 failed -> research/runs/batch-e2-i10-e2-trade-mgmt-1-21.json

@@ -1,0 +1,62 @@
+# e2-i10 comparator merge, 3m (H-e2-i10-merge-3m). Reference = 3m champion e1-i6-s3-regime-2
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json), search net avg R -0.03547250319251671 (n 205).
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e2-i9-comparator-2 0.11173664635090406 (n 37), e2-i10-c1-patterns-2 0.026824814610909357 (n 35),
+#   e2-i10-s3-regime-2 0.025384964162755465 (n 40), e2-i10-c1-patterns-1 -0.020164555210601027 (n 189).
+# Below: e2-i10-e2-trade-mgmt-2 -0.05908695114745914, e2-i10-e2-trade-mgmt-1 -0.10088011864231677,
+#   e2-i10-s3-regime-1 -0.15411027155692444.
+# Base = e2-i9-comparator-2 (highest): its 21 diff fields vs the reference (trigger.kind/tf/wait_bars/sweep_tf/
+#   disp_bars, structure.*, entry.zone/price/fvg_body_min, sl.anchor/buffer_pct, tp.pick/pool/source_tf/min_rr/max_rr,
+#   filters.bias_1d/min_risk_pct, lifecycle.tp1_at_r/max_open_same_dir) are taken.
+# Added one at a time, in search net avg R order (diff vs the reference, `u2algo diff`):
+#   e2-i10-c1-patterns-2: diff includes entry.zone / sl.* / tp.* ... (taken) -> skipped.
+#   e2-i10-s3-regime-2: diff includes entry.zone / sl.* / tp.* ... (taken) -> skipped.
+#   e2-i10-c1-patterns-1: only diff field trigger.body_max 0.4 -> 0.33; no taken field -> adopted (validate passes).
+# Caveat: base + trigger.body_max 0.33 is e2-i10-c1-patterns-2 (`u2algo diff e2-i9-comparator-2
+#   e2-i10-c1-patterns-2` = trigger.body_max 0.4 -> 0.33 only); this merge has the same logic hash 55bd71f21a02 as
+#   that challenger, already run on 3m in this batch: search 0.026824814610909357 (n 35), below the base's
+#   0.11173664635090406 (n 37). Its next-iteration run repeats a known result; the controller may drop it.
+# Result: wick_4h + 2.0 % anchor stop buffer + session {0, 17} + max_open_same_dir 1 + TP1 > 3.5R not armed + limit at
+#   the zone midpoint (e2-i9-comparator-2) + wick-candle body <= 1/3 of range (H-e2-i10-3m-1).
+name: e2-i10-comparator-1
+meta:
+  hypothesis: H-e2-i10-merge-3m
+  base: e2-i9-comparator-2
+  agent: comparator
+  merges: [e2-i9-comparator-2, e2-i10-c1-patterns-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.33         # from e2-i10-c1-patterns-1 (H-e2-i10-3m-1)
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce                  # from e2-i9-comparator-2 (base)
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i9-comparator-2 (base)
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5                # from e2-i9-comparator-2 (base)
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # from e2-i9-comparator-2 (base)

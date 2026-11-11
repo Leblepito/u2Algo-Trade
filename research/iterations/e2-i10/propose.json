@@ -1,0 +1,55 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i10-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e2-i10-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e2-i10-c1-patterns-1.yaml",
+  "recipes/gen/e2-i10-c1-patterns-2.yaml",
+  "recipes/gen/e2-i10-s3-regime-1.yaml",
+  "recipes/gen/e2-i10-s3-regime-2.yaml",
+  "recipes/gen/e2-i9-comparator-2.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e2-i10-15m-1",
+   "change": "lifecycle.be_at_r: null -> 0.3 (move the stop to entry once a post-fill bar trades >= 0.3R in favour before TP1; existing field in u2algo/recipe.py Lifecycle and u2algo/engine/positions.step). One field per challenger.",
+   "loss_share": 0.6461538461538462,
+   "rationale": "42 of the 65 losers (0.6462) reached at least 0.3R before being stopped or timed out. They sit on 9 symbols (ADAUSDT 10, then BCHUSDT and XRPUSDT 6 each). Their gross loss, the most break-even could save, is 36.449R. On the champion, 0.3R of the median 2.603% stop is 0.781% of price. That is close to 1.0R on the old wick_4h base (median stop 0.7957%). Ledger, old base only (wick_4h, ATR 0.5 stop): be_at_r 0.3 (e1-i9-e2-trade-mgmt-1, 5c451a812a68) moved search net avg from -0.1291 to -0.0055 with n 186 unchanged. It improved 9 of 10 symbols (+22.982 net R) and failed only the bootstrap (-0.1325); validation went from -0.2029 to -0.195. be_at_r 1.0 (e1-i3-e2-trade-mgmt-1, 65fe21c4b30d) improved 7 of 10 symbols (+22.631 net R). Neither was tested on a 2% stop base. On the old base these runs kept 0.2796 and 0.5345 of the most break-even could save. Applied here, that implies +0.0778 to +0.1487 avg R on n 131. Earlier break-even exits also free same-direction cap slots (CONCENTRATED 73). Unknown: winners' median mae_r is -0.371 and only 8 of 66 stayed above -0.05, so how many winners retrace to entry after +0.3R needs the backtest. Falsified if search net avg R <= 0.18185885173172464.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e2-i9-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i10-3m-1",
+   "change": "trigger.body_max 0.40 -> 0.33 (only that field). The pin / wick candle's body must be <= 1/3 of its range, the reference's 'small body'.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "never_worked: 51 of 99 losers (loss_share 0.5151515151515151), on all 10 symbols (ADA 8, BCH 6, BNB 5, BTC 4, DOGE 8, ETH 3, LINK 6, SOL 3, TRX 4, XRP 4). Median bars_held is 25 for losers vs 107.5 for winners. On this base only the pin-shape keys have moved the 3m never_worked share. e2-i3-c1-patterns-1 (wick_min 0.40 -> 0.66) is a pure subset (shared 97, challenger_only 0). The 108 champion trades it dropped held 35 of the 51 never_worked losers (net_total -14.647, avg_net -0.1356). Its never_worked share fell to 0.36363636363636365, avg net rose on 7/10 symbols, and search went -0.0355 -> +0.0760 (n 97). e1-i8-c1-patterns-1 (wick_mult 2.0) dropped 41 trades (net_total -11.633): never_worked share 0.4805194805194805, search +0.0266 (n 164). Per the ledger, both failed only the bootstrap (-0.1567, -0.1494), because n fell. body_max is the third pin-shape key and is 0.40 in every recipe (never varied). 0.33 is the reference's 'small body' (efloud_trade_agents_team.md pattern 4) taken as one third of the range, not a tuned value. Ledgered on this base and not re-proposed: wick_mult 2.0, wick_min 0.66, sweep_tf 1h, sweep_vol_mult 2.0, entry.price ce, zone choch_ob, window_h 2. The trade facts do not record pin body, so the link rests on the sibling levers. Falsified if the never_worked share does not fall below 0.5151515151515151 or the removed trades are net positive.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i9-comparator-2.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i10-5m-3",
+   "change": "filters.session_utc null -> {start_h: 0, end_h: 20} on the 5m champion (a resting limit reached on an entry bar opening 20:00-23:59 UTC is cancelled instead of filled; existing part u2algo.parts.filters.off_session). On the new base the same field is already set, so the one-field change there is session_utc {start_h: 0, end_h: 17} -> {start_h: 0, end_h: 20}.",
+   "loss_share": 0.16810344827586207,
+   "rationale": "L3/L3a: the 16-24 bucket has 74 losers (0.31896551724137934, avg_net_r -0.24847607416468406). Its losses sit in hours 20-23: n 47, 39 losers (0.16810344827586207), net_total -29.552786844259415, and each of hours 20/21/22/23 is negative (-6.963/-8.248/-6.874/-7.467). This is the strongest symbol-wide evidence found. Dropping fills at hour >= 20 raises the kept net avg in 10/10 symbols, and the dropped group is net negative in 9/10 (LINKUSDT +0.899 is the exception). In-sample keep is n 271 with net avg +0.0858 (bootstrap lb vs champion -0.1678). Why this is not the ledgered cut (line 122, e1-i7-s3-regime-1, session {0, 17} on this base: search n 232 +0.0453, validation n 71 +0.084, bs -0.2246): that cut also removed hours 17-19 (n 40, net_total +11.646016594017478) and kept hour 16 (-6.692361092061784). Its in-sample estimate (hour < 17: n 231, +0.0503) was close to the run, so this estimate should carry over to a run as well. Stacking: on the e2-i9-s2-levels-1 (tp.max_rr 3.5) search trades, hour >= 20 is n 28 with 21 losers and net_total -12.131; the kept trades are n 156, net avg +0.1737 (lb -0.119), so the cut is additive to the max_rr change for a merge. Falsifier: search net avg R not >= -0.0198 + 0.05, or 16-24 avg_net_r still below 0.",
+   "needs_part": false,
+   "domain_agent": "s3-regime",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e2-i9-comparator-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
