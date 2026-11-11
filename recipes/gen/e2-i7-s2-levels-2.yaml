@@ -1,0 +1,60 @@
+# e2-i7 improve, H-e2-i7-15m-1 (S2 range play: prior-UTC-day deviation + reclaim, range targets), new base =
+# e2-i6-comparator-3 (49b08c2ae04d). Also covers the same family proposed as H-e2-i7-3m-1 / H-e2-i7-5m-2; run on 3m,
+# 5m and 15m.
+# WAITS FOR ONE PART (validated: false until built): request `prior_day_deviation` = the trigger.kind value AND the tp
+# pool tags RANGE_EQ / RANGE_EXT it supplies (the setup carries the prior-day range).
+# Changes vs e2-i6-comparator-3, all from the hypothesis ("everything else as the base"):
+#   trigger.kind pin_sweep -> prior_day_deviation (tf 1h kept); pin-only keys -> null: body_max 0.40, wick_mult 1.5,
+#     wick_min 0.66, sweep_tf 15m, disp_bars 2 (wait_bars already null); swing_len 5 kept (schema-required).
+#   tp.pool [HTF_LIQ, LIQ, EQ] -> [RANGE_EQ, RANGE_EXT].
+# Kept from the base: structure choch window_h 4, entry pre_choch_fvg touch fvg_body_min 0.6 (the FVG between the
+#   deviation bar's open and the CHoCH), sl ext + 0.20 % (ext = the deviation wick extreme), tp nearest_strict
+#   source_tf 15m min_rr 1.8 (TP1 = the nearest range level, EQ, rejected unless R:R > 1.8; TP2 = the opposite
+#   extreme), filters min_risk_pct 0.5 / session_utc {0, 8} / atr_regime {4h, 14, 500, 0.8, 1.25}, lifecycle
+#   tp1_at_r 1.0 / be_at_r 2.0 and the rest.
+# Caveat: session_utc {0, 8} fills only on entry bars opening 00-08 UTC; a limit reached on any other entry bar is
+#   cancelled (OFF_SESSION). Kept: the hypothesis fixes "everything else as the base".
+# Evidence and falsifier: see e2-i7-s2-levels-1.yaml (same hypothesis).
+name: e2-i7-s2-levels-2
+meta:
+  hypothesis: H-e2-i7-15m-1
+  base: e2-i6-comparator-3
+  agent: s2-levels
+trigger:
+  kind: prior_day_deviation   # H-e2-i7-15m-1 (requested part)
+  tf: 1h
+  swing_len: 5           # required by the schema for every kind; unused by prior_day_deviation (base value kept)
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [RANGE_EQ, RANGE_EXT]   # requested tags: prior-day EQ / opposite prior-day extreme
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 8}
+  atr_regime: {tf: 4h, len: 14, median_len: 500, lo: 0.8, hi: 1.25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 2.0

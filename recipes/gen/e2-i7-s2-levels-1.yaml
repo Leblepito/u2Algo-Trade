@@ -1,0 +1,65 @@
+# e2-i7 improve, H-e2-i7-15m-1 (S2 range play: prior-UTC-day deviation + reclaim, range targets), old base = 15m
+# champion wick_4h (2f7ff8bf04e4). Also covers the same family proposed as H-e2-i7-3m-1 / H-e2-i7-5m-2; run on 3m, 5m
+# and 15m.
+# WAITS FOR ONE PART (validated: false until built): request `prior_day_deviation` = the trigger.kind value AND the tp
+# pool tags RANGE_EQ / RANGE_EXT it supplies (the setup carries the prior-day range).
+# Setup (hypothesis text): per UTC day D, range = high / low of the complete prior UTC day D-1 (PDH / PDL), EQ =
+#   (PDH + PDL) / 2. A closed 1h bar of D with high > PDH and close < PDH -> SHORT; low < PDL and close > PDL -> LONG
+#   (strict; both on one bar -> the short, as htf_sweeps). htf_sweep shape: ext = the deviation wick extreme, level =
+#   the swept prior-day extreme, registered on the entry bar opening at the 1h bar's close.
+# Changes vs wick_4h, all from the hypothesis:
+#   trigger.kind htf_wick -> prior_day_deviation, trigger.tf 4h -> 1h, wick-only keys (wait_bars, body_max, wick_mult,
+#     wick_min) -> null; swing_len 5 kept (schema-required, unused by the trigger).
+#   structure none -> choch + entry break_window_ob_bb -> choch_ob (LTF CHoCH after the reclaim,
+#     efloud_reference_videos_analysis.md:150 "Range Deviation + Reclaim + LTF CHoCH"). structure.window_h 12 is the
+#     value of the anchor recipes/sweep_1h.yaml, the htf_sweep-shaped 1h trigger with choch + choch_ob (legacy
+#     choch_bars 48 @15m); the hypothesis names choch without a window, so the anchor's is taken unchanged.
+#   sl.anchor min_ext_zone -> ext: beyond the deviation wick (efloud_reference_videos_analysis.md:175), base buffer
+#     buffer_atr 0.5 kept.
+#   tp.pool [OB, BB, FVG] -> [RANGE_EQ, RANGE_EXT] (mpa_youtube_analysis.md:69 range trades target internal liquidity;
+#     efloud_reference_videos_analysis.md:296 / :300 EQ = 50 % of range). pick first_meeting_rr, min_rr 1.5,
+#     source_tf entry kept: TP1 = EQ when it meets 1.5R, else the opposite prior-day extreme.
+# Kept from wick_4h: price touch, filters.bias_1d {len: 25}, lifecycle (expiry 24 h, max_hold 36 h, tp1 50 %, BE).
+# Evidence (`.venv/Scripts/python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`,
+#   search split): all n 186, losers 132, avg_net_r -0.12909674258941772; by_why SL n 131 avg_net_r
+#   -1.141350436011685. Assignment: 98 of 132 losers had TP1 >= 2R (loss_share 0.7424242424242424).
+# Falsifier (assignment): search n < 30, or search net avg R <= -0.07909674258941772, or the share of losers with
+#   TP1 >= 2R not below 0.7424242424242424.
+name: e2-i7-s2-levels-1
+meta:
+  hypothesis: H-e2-i7-15m-1
+  base: wick_4h
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement | prior_day_deviation (requested)
+  kind: prior_day_deviation   # H-e2-i7-15m-1: prior UTC day high / low deviated by a closed 1h bar, close back inside
+  tf: 1h
+  swing_len: 5           # required by the schema for every kind; unused by prior_day_deviation (base value kept)
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 12           # recipes/sweep_1h.yaml (htf_sweep shape + choch_ob)
+entry:
+  zone: choch_ob
+  price: touch
+sl:
+  anchor: ext            # beyond the deviation wick extreme
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [RANGE_EQ, RANGE_EXT]   # requested tags: prior-day EQ / opposite prior-day extreme
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

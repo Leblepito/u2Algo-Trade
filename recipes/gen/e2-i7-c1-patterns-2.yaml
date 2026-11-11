@@ -1,0 +1,66 @@
+# e2-i7 improve, 15m (H-e2-i7-15m-3). New base = e2-i6-comparator-3 (latest merged 15m recipe; hash 49b08c2ae04d,
+# not yet in research/ledger/iterations.jsonl). The base already confirms on the entry TF (structure choch,
+# window_h 4), so applying the hypothesis here only sets the CHoCH window to its 12 h value (window_h 4 -> 12, the
+# sweep_1h anchor's legacy value, not tuned). Hash a40d80210af4 (absent from the ledger), so per the hypothesis this
+# new-base challenger is written. trigger (pin_sweep 1h / 15m sweep), entry (pre_choch_fvg, fvg_body_min 0.6), sl,
+# tp, filters (min_risk_pct 0.5, session_utc 0-8, atr_regime 4h) and lifecycle unchanged.
+# Engine path (u2algo/engine/core.py advance_pending): a pending setup that sees no CHoCH by win_i + window bars is
+# counted CHOCH_TIMEOUT; a 12 h window gives a 15m setup 48 entry bars instead of 16 to arm on a closed CHoCH
+# (u2algo.engine.core.hours_to_bars(12, '15m') = 48.0, hours_to_bars(4, '15m') = 16.0).
+# Evidence: the base's own base e2-i6-c3-po3-2 (research/runs/e2-i6-c3-po3-2__25c34d4243dc__15m.json, same
+# structure/window as here minus atr_regime): search n 12, net_avg_r 0.15661516710060022; funnel SEEN 4759,
+# CHOCH_TIMEOUT 415, TAKEN 454, ARMED 52, FILLED 15 -- the 4 h window drops 415 setups for lack of a CHoCH, and the
+# base's search n 12 is below the gate's 30.
+# 15m champion evidence (`.venv/Scripts/python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`):
+# never_worked losers 43, loss_share 0.32575757575757575, median bars_held 3 (search_trades).
+# References: efloud_reference_videos_analysis.md:148 (5-star = HTF break + ITF OB/FVG + LTF confirmation), :155
+#   "Confirmation candle MUST close".
+# Funnel keys this should move: CHOCH_TIMEOUT down, ARMED / FILLED up (TAKEN may rise: a longer wait lets price trade
+#   beyond the pin extreme first).
+# Known risk: CHoCH arming shrank n on e2-i5-c1-patterns-1/2 (15m search n 18 and n 9); the atr_regime and 00-08 UTC
+#   session filters of the base still cut fills.
+# Falsifier: search n < 30, never_worked loss_share not below 0.32575757575757575, or search net avg R <=
+#   -0.07909674258941772.
+name: e2-i7-c1-patterns-2
+meta:
+  hypothesis: H-e2-i7-15m-3
+  base: e2-i6-comparator-3
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.66
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 12               # H-e2-i7-15m-3: 4 -> 12 (sweep_1h legacy value)
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 8}
+  atr_regime: {tf: 4h, len: 14, median_len: 500, lo: 0.8, hi: 1.25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  be_at_r: 2.0

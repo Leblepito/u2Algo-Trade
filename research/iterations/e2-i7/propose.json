@@ -1,0 +1,58 @@
+{
+ "recipes": [
+  "recipes/gen/e2-i7-c2-fvg-ob-1.yaml",
+  "recipes/gen/e2-i7-c2-fvg-ob-2.yaml",
+  "recipes/gen/e2-i7-c1-patterns-1.yaml",
+  "recipes/gen/e2-i7-c1-patterns-2.yaml",
+  "recipes/gen/e2-i7-s2-levels-1.yaml",
+  "recipes/gen/e2-i7-s2-levels-2.yaml",
+  "recipes/gen/e2-i6-comparator-1.yaml",
+  "recipes/gen/e2-i6-comparator-3.yaml"
+ ],
+ "parts": [
+  "prior_day_deviation"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e2-i7-15m-1",
+   "change": "One new part, prior_day_deviation: a trigger kind that also supplies the range targets. Per UTC day D: range = high/low of the complete prior UTC day D-1 (PDH/PDL), EQ = (PDH+PDL)/2. A closed trigger.tf (1h) bar of D with high > PDH and close < PDH is a SHORT; low < PDL and close > PDL is a LONG (strict; both on one bar -> the short, as htf_sweeps). Setups use the htf_sweep shape: ext = the deviation wick extreme, level = the swept prior-day extreme, registered at the bar's close. New tp pool tags: RANGE_EQ (prior-day EQ, TP1) and RANGE_EXT (opposite prior-day extreme, TP2). Funnel keys NO_PRIOR_RANGE / NO_DEVIATION. Recipe on the old base: trigger.kind prior_day_deviation (tf 1h, wick-only keys null); structure choch + entry choch_ob; sl.anchor ext (beyond the deviation wick, base buffer); tp.pool [RANGE_EQ, RANGE_EXT]. On the new base: trigger.kind pin_sweep -> prior_day_deviation (pin-only keys null) and tp.pool -> [RANGE_EQ, RANGE_EXT], everything else as the base. This single part also covers the same family proposed as H-e2-i7-3m-1 and H-e2-i7-5m-2; every challenger is run on 3m, 5m and 15m.",
+   "loss_share": 0.7424242424242424,
+   "rationale": "Targets: 98 of the champion's 132 search losers had a picked TP1 at least 2R away (loss_share 0.7424242424242424). Those 122 trades win 0.19672131147540983 with avg_net -0.2768843388512028; TP1 < 2R trades win 0.46875 with avg_net +0.15262336278461006. Median TP1 is 2.560699220106089R for losers vs 1.9368713729000295R for winners.\n\nTrimming the OB/BB/FVG target inside the wick family failed out of sample on this base:\n- tp.max_rr 2.0 (e1-i7-s2-levels-1): search n 64, +0.1526; validation -0.2647\n- tp1_at_r 1.0 (e1-i5): -0.0449 / -0.1875\n- min_rr 1.0 (e1-i4): -0.0537 / -0.2395\n\nThe range play gives a structurally defined internal target instead. References:\n- efloud_reference_videos_analysis.md:150 (3-star Range Deviation + Reclaim + LTF CHoCH), :175 (range stop beyond the deviation wick + buffer), :282/:290 (previous-day highs/lows are BSL/SSL), :296/:300 (EQ = 50% of range, used for range trades and intraday targets)\n- mpa_youtube_analysis.md:45, :69 (range trades target internal liquidity), :106 (RP R:R 1:1-1:3)\n- efloud_trade_agents_team.md:129 (S2 deviation detection)\n\nNew evidence against the closest ledger trial, the Asian-range deviation e2-i1-c3-po3-1 at 15m: n 502, net -0.14039196643869337, never_worked 0.4837662337662338, SL 261 at -1.1360342454705195. Yet its SESSION_END exits (n 152) averaged net +0.3584952798072305: the reversion leg existed, but the structure-pool targets were not reached within the session. This hypothesis changes three things: the range (full prior UTC day, not the 8h Asian box), the stop (the wick, not min_ext_zone) and the target (range EQ / opposite extreme). The prior day is chosen over an N-bar Donchian range to avoid a free N (mpa:45 allows 20-50).\n\nFalsifier: search n < 30, or search net avg R <= -0.07909674258941772 (champion -0.1291 + 0.05, printed), or the share of losers with TP1 >= 2R not below 0.7424242424242424.",
+   "needs_part": true,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i6-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i7-3m-2",
+   "change": "entry.zone pre_choch_fvg -> choch_ob: the limit rests at the near edge of the CHoCH's own unmitigated order block (entry.price touch unchanged). Dependent entry.fvg_body_min 0.6 -> null (required by u2algo/recipe.py for any zone other than pre_choch_fvg). Everything else = the base.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "Same never-worked category: 51 of 99 losers (0.5151515151515151), all SL. 18 of them are stopped within < 5 bars, which is zone quality. The entry zone was never changed on this base; the only zone-price change, entry.price ce (ledger line 262), went to -0.0405. On the 3m run of ancestor e1-i2-e1-sizing-2 the same zone swap had these effects (`losses` of e1-i10-c2-fvg-ob-1__bb260270142f__3m.json vs e1-i2-e1-sizing-2__39b39faeef6a__3m.json): never_worked share 0.3562874251497006 -> 0.2775193798449612, search net avg R -0.2183 -> -0.1907 (ledger lines 43 -> 181), and search n 435 -> 819. The n increase is the funnel widening the e2-i6 report asks for on this lineage. That run had no tp1_at_r, and 219 of its losers reached 1R (reached_1r_then_lost 0.3395348837209302). The champion's tp1_at_r 1.0 banks such paths: reached_1r_then_lost here is 1 loser. New evidence vs ledger line 181: different base (that run lacked tp1_at_r, session_utc and fvg_body_min). Falsifier: search n < 30, or never_worked loss_share not below 0.5151515151515151, or search net avg R <= -0.0355 + 0.05.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i6-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e2-i7-15m-3",
+   "change": "Entry-TF CHoCH confirmation before arming: structure {kind: none, window_h: null} -> {kind: choch, window_h: 12} (12h is the sweep_1h anchor's legacy value, not tuned). entry.zone break_window_ob_bb -> choch_ob because _consistency requires it with structure choch (in-memory parse of wick_4h with these fields: hash 1950d7327ab9, absent from the ledger). Note for the new base: e2-i6-comparator-3 already has structure choch (window_h 4), so the confirmation is already present there; write the new-base challenger only if applying the change (structure.window_h 4 -> 12) yields a recipe whose hash is not in the ledger, otherwise one challenger on the old base.",
+   "loss_share": 0.32575757575757575,
+   "rationale": "Never worked: 43 losers (loss_share 0.32575757575757575) with median bars_held 3; 30 of the 43 were held <= 4 bars. The champion rests its limit as soon as the 4h rejection wick closes, with no entry-TF confirmation.\n\nThe reference ranks HTF break + ITF OB/FVG + LTF confirmation as the 5-star setup (efloud_reference_videos_analysis.md:148) and requires a closed confirmation candle, with no touch entries (:155, :522).\n\nLedger: the only c1 lever tried on this base was trigger.wick_mult 2.0 (e1-i2-c1-patterns-1: search n 174, -0.218). That is a stricter 4h candle, not an LTF confirmation, so htf_wick + CHoCH has not been tested.\n\nKnown risk: CHoCH arming shrank n on another lineage (e2-i5-c1-patterns-1/2, bos_displacement + CHoCH: 15m n 18 and n 9).\n\nFalsifier: search n < 30, never_worked share not below 0.32575757575757575, or search net avg R <= -0.07909674258941772.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/wick_4h.yaml",
+    "new": "recipes/gen/e2-i6-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

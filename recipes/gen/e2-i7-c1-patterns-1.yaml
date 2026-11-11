@@ -1,0 +1,62 @@
+# e2-i7 improve, 15m (H-e2-i7-15m-3). Old base = 15m champion wick_4h
+# (docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json), search n 186, net avg R -0.12909674258941772.
+# Change (one hypothesis, two coupled fields): the closed 4h rejection-wick setup no longer arms a limit at once; it
+# waits for an entry-TF (15m) CHoCH in its direction within 12 h (structure none -> choch, window_h 12 = the sweep_1h
+# anchor's legacy value, not tuned), and the limit rests in that CHoCH's own unmitigated OB (entry.zone
+# break_window_ob_bb -> choch_ob, because _consistency allows break_window_ob_bb only with structure none and any
+# other zone only with structure choch). trigger, sl (min_ext_zone + 0.5 ATR), tp, filters (bias_1d 25), lifecycle
+# unchanged. Hash 1950d7327ab9 (absent from research/ledger/iterations.jsonl).
+# Engine path (u2algo/engine/core.py advance_pending): the wick setup (act_i = win_i = the entry bar where the 4h wick
+# candle has closed, anchor_t = the wick candle's open) is TAKEN when price trades beyond the wick extreme first,
+# arms on the first closed 15m CHoCH (u2algo/parts/structure.py choch_at), else CHOCH_TIMEOUT after 12 h.
+# Evidence (`.venv/Scripts/python -m u2algo losses docs/reports/baseline-runs/wick_4h__2f7ff8bf04e4__15m.json`,
+# search): 54 winners / 132 losers, never_worked (mfe_r < 0.3) losers 43, loss_share 0.32575757575757575; by_why.SL
+# losers 131; median_bars_held winners 27.0 vs losers 9.0. From the run JSON's search_trades (r <= 0.05, mfe_r < 0.3):
+# the 43 never_worked losers all exit SL, median bars_held 3, 30 of them with bars_held <= 4 (1 h at 15m).
+# Funnel (same run): SEEN 3190, COUNTER_BIAS 1529, ARMED 902, FILLED 293, MISSED 596, NO_ZONE 323, RR_LT_MIN 392.
+# References: efloud_reference_videos_analysis.md:148 (5-star = HTF structure break + ITF OB/FVG + LTF confirmation),
+#   :155 "Confirmation candle MUST close", :522 "Mandatory confirmation for all entries. No 'touch' entries."
+# Ledger: e1-i2-c1-patterns-1 (e7366c9d4b6f, trigger.wick_mult 2.0) 15m search n 174, net_avg_r -0.2175635986065278:
+#   a stricter 4h candle, not an LTF confirmation.
+# Funnel keys this should move: ARMED / FILLED down (new TAKEN, CHOCH_TIMEOUT), never_worked loss_share down.
+# Known risk: CHoCH arming shrank n on e2-i5-c1-patterns-1/2 (15m search n 18 and n 9).
+# Falsifier: search n < 30, never_worked loss_share not below 0.32575757575757575, or search net avg R <=
+#   -0.07909674258941772.
+name: e2-i7-c1-patterns-1
+meta:
+  hypothesis: H-e2-i7-15m-3
+  base: wick_4h
+  agent: c1-patterns
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch              # H-e2-i7-15m-3: none -> choch (closed entry-TF CHoCH before arming)
+  window_h: 12             # H-e2-i7-15m-3: null -> 12 (sweep_1h legacy value)
+entry:
+  zone: choch_ob           # H-e2-i7-15m-3: break_window_ob_bb -> choch_ob (required by structure choch)
+  price: touch
+sl:
+  anchor: min_ext_zone
+  buffer_pct: null
+  buffer_atr: 0.5
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
