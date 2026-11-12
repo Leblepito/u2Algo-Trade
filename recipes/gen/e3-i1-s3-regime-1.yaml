@@ -1,0 +1,91 @@
+# e3-i1 s3-regime, seed (H-e3-i1-seed-1, variant 1: trigger.tf 1h). Base = anchor sweep_1h (3232a3fd1675), the
+# closest port: trigger.tf 1h, sl buffer_pct 0.10, tp first_meeting_rr on the full pool [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+# min_rr 1.5 and lifecycle 24 / 36 / 50 / BE / 6 are kept as anchored.
+# NEW FAMILY (epoch-3 brainstorm #2): volatility compression -> expansion breakout. Compression is the setup itself,
+# not a filter on a wick / pin setup: a box of 20 closed 1h bars that all sat in an ATR squeeze, broken by the first
+# closed 1h bar that closes outside it on a volume spike; the limit rests at the broken box edge (the first pullback /
+# retest), the stop beyond the opposite box edge.
+# References: efloud_trade_agents_team.md:149 S3 "BREAKOUT: ATR spike + vol spike + structure break
+#   post-consolidation"; efloud_reference_videos_analysis.md:93-96 "BREAKOUT / VOLATILITY EXPANSION ... Often
+#   post-consolidation (range/flag/wedge) -> Strategy: Momentum entry on retest"; efloud_trade_agents_team.md:378 E2
+#   "Limit orders at zone (key level +- noise buffer) - NO market chase"; :347 E1 "Range: Beyond range extreme".
+# WAITS FOR TWO PARTS (validated: false until built): trigger.kind squeeze_breakout (request `squeeze_breakout`, new
+#   trigger keys box_bars / squeeze_ratio / vol_mult) and entry.zone box_edge (request `box_edge`). The stop needs no
+#   part: the trigger sets the setup's level to the opposite box edge (box low for a long, box high for a short), so
+#   the existing sl.anchor `level` is "beyond the opposite box edge" (no `box_mid` request).
+# Trigger rule (closed trigger.tf bars only): ratio[j] = RMA true-range ATR(14) of bar j over the median of that ATR on
+#   the 500 bars before j (u2algo.parts.filters.regime_ratio, the atr_regime computation; constants 14 / 500 as
+#   e2-i6-s3-regime-1). Bar k is a setup when ratio < squeeze_ratio on each of the box_bars bars k-box_bars..k-1 (the
+#   box = their max high / min low), no bar of that window is itself a box break, close[k] > box high (long) / < box
+#   low (short), and volume[k] >= vol_mult x mean(volume[k-20..k-1]) (VOL_SMA_LEN, _vol_spike). Funnel NO_SQUEEZE /
+#   NO_BREAK / VOL_LT_MULT. Direction = the break side only: no 1d-bias veto (below).
+# Values from the references, not fitted: box_bars 20 = mpa_youtube_analysis.md:45 "Donchian channel (20-50 period)",
+#   lower end; squeeze_ratio 0.8 = the contraction cut fixed in e2-i6-s3-regime-1 (atr_regime lo 0.8; controller Kronos
+#   read: ATR 0.5-0.8x its 500-bar median at the cutoff); vol_mult 2.0 = efloud_trade_agents_team.md:256 / :274
+#   "> 2x average".
+# Changes vs sweep_1h: trigger.kind htf_sweep -> squeeze_breakout (+ box_bars 20, squeeze_ratio 0.8, vol_mult 2.0);
+#   structure choch (window_h 12) -> none (the box edge is the zone, no entry-TF CHoCH stage); entry.zone choch_ob ->
+#   box_edge (touch = the broken edge: box high for a long, box low for a short); sl.anchor min_ext_zone -> level (the
+#   opposite box edge, buffer_pct 0.10 kept); filters.bias_1d {len: 25} -> absent (direction = the break side by the
+#   hypothesis; in the 15m champion lineage the bias veto took COUNTER_BIAS 1529 of SEEN 3190, a density cost this
+#   family's kill rule cannot afford). swing_len 5 kept (the HTF_LIQ pool reads 1h swings); tp, lifecycle unchanged.
+# Not re-proposed: the ATR ratio as a gate on wick setups (e2-i6-s3-regime-1 15m search n 86, net avg R
+#   0.08704303808419908, gate "bootstrap 5% quantile of (challenger - champion) search net avg R -0.1584 <= 0") and a
+#   break without a compression precondition (bos_displacement, e2-i5-s1-structure-1: 15m search n 461, net avg R
+#   -0.1411620574098697; 5m n 271, -0.06612655594179788).
+# Warm-up (printed): DEFAULT_START 2022-10-01 -> search start leaves 2208 1h bars; the first ratio needs 514 bars, the
+#   first box + break bar 534, so the search split is never short-window fail-closed.
+# Evidence (`python -m u2algo losses`, search split): 5m champion e1-i2-e1-sizing-2 n 318, avg_net_r
+#   -0.019776001649690633; reached_1r_then_lost losers 73, loss_share 0.3146551724137931; by_hour_utc 16-24 n 99
+#   avg_net_r -0.24847607416468406 (worst; 00-08 0.0967240198079093, 08-16 0.07258790619253083). 15m champion
+#   e2-i8-e3-guardian-2 n 131, avg_net_r 0.18185885173172464. 3m champion e1-i6-s3-regime-2 n 205, avg_net_r
+#   -0.03547250319251671.
+# FALSIFIABLE (search split of the batch runs): search n >= 30 on 15m and 5m; 5m reached_1r_then_lost.loss_share below
+#   0.3146551724137931 (an expansion leg out of a squeeze should not round-trip); 5m by_hour_utc.16-24 no longer the
+#   worst bucket; 5m search net avg R above -0.019776001649690633 + 0.05.
+# KILL: if VOL_LT_MULT + NO_BREAK leave ARMED below 200 on 15m, or net avg R is negative on all three TFs with
+#   n >= 270, the family is ledgered as tested, not tuned by box length or ratio.
+# Kronos density (no filters.kronos in this seed): a later Kronos variant needs search n >= 30 in the 4-month Kronos
+#   window (2025-09-01 -> 2026-01-01), i.e. this ungated recipe needs search n >= 225.0 on the 30-month search split
+#   (printed: 30 * 30 / 4) before the gate's pass rate (the pin Kronos gate e2-i1-s3-regime-1 reached search n 27 / 20
+#   / 5 on 3m / 5m / 15m).
+name: e3-i1-s3-regime-1
+meta:
+  hypothesis: H-e3-i1-seed-1
+  base: sweep_1h
+  agent: s3-regime
+trigger:                   # kind: ... | prior_day_deviation | squeeze_breakout (requested)
+  kind: squeeze_breakout   # H-e3-i1-seed-1: 20-bar ATR-squeeze box, first close outside it on a 2x volume spike
+  tf: 1h                   # variant 1: box, ATR(14) / median(500) clock, volume SMA(20) and HTF_LIQ swings on 1h
+  swing_len: 5             # required for every kind; unused by the trigger, read by the HTF_LIQ pool
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+  box_bars: 20             # requested key: box = max high / min low of the 20 closed trigger.tf bars before the break
+  squeeze_ratio: 0.8       # requested key: ATR(14) / median(ATR, 500 bars before) < 0.8 on every box bar
+  vol_mult: 2.0            # requested key: break-bar volume >= 2.0 x SMA(volume, 20) of the trigger.tf bars before it
+structure:
+  kind: none               # H-e3-i1-seed-1 (was choch): the box edge is the zone, armed on registration
+  window_h: null           # (was 12)
+entry:
+  zone: box_edge           # H-e3-i1-seed-1 (requested; was choch_ob): the setup's box
+  price: touch             # touch = the broken edge (box high long / box low short)
+sl:
+  anchor: level            # H-e3-i1-seed-1 (was min_ext_zone): level = the opposite box edge
+  buffer_pct: 0.10
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters: {}                # H-e3-i1-seed-1 (was bias_1d {len: 25}): direction = the break side
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

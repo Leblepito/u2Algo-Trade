@@ -1,0 +1,93 @@
+# c1-patterns seed (H-e3-i1-seed-2), epoch-3 brainstorm family #1: weekly / monthly open deviation + reclaim.
+# Variant 1 of 2: structure none, limit AT the reclaimed open (new zone). Variant 2 (e3-i1-c1-patterns-2) = the same
+# trigger with an entry-TF CHoCH + choch_ob instead.
+# Base = anchor wick_4h (2f7ff8bf04e4): structure none, one closed 4h rejection-wick candle. Here the wick rejects a
+# Tier-1 institutional open instead of following a fresh swing break. Execution = the 15m champion
+# e2-i8-e3-guardian-2 (11d3c1a03c8b = wick_4h + sl.buffer_pct 2.0 + lifecycle.max_open_same_dir 1), so the comparison
+# isolates the trigger. Trigger TF 4h = the champion's trigger TF.
+# WAITS FOR TWO PARTS (validated: false until built): trigger.kind `open_level_reclaim` (with the new trigger key
+# `levels`) and entry.zone `level_reclaim`.
+# Pattern: docs/reference/efloud_trade_agents_team.md Agent C1 "1. RECLAIM/WICK REJECTION": "Candle wicks beyond level
+#   -> closes back inside", "Lower wick at support / Upper wick at resistance", "Min wick/body ratio: 2:1"; Confirmation
+#   Gate "Rejects patterns without closed confirmation candle". Levels: Agent S2 "TIER 1 - Institutional: MO, WO, PWO,
+#   PMO" and "Deviation detection: wick beyond level -> reclaim"; mpa_youtube_analysis.md "Weekly Open (Monday 00:00
+#   UTC) | Price often tests WO. WO hold = trend continuation. WO break = reversal signal."
+# Trigger rule (requested part): on each CLOSED 4h bar k, WO = open of the 4h bar opening at the UTC week start (Monday
+#   00:00), PWO = the previous week's, MO = open of the 4h bar opening at 00:00 of the 1st of the UTC month. LONG when
+#   low < L < min(open, close) (L inside the lower wick: opened and closed above it), SHORT when
+#   max(open, close) < L < high; the deviation wick >= wick_mult x |close - open| (wick_mult 2.0 = the 2:1 rule).
+#   ext = the wick extreme, level = the reclaimed L. Registered on the entry bar opening at the 4h bar's close.
+# Entry (requested zone level_reclaim): zone = reclaimed level .. wick extreme; price touch = limit AT the level.
+# Changes vs wick_4h, all from the hypothesis / brief:
+#   trigger.kind htf_wick -> open_level_reclaim; + trigger.levels [WO, PWO, MO]; trigger.wick_mult 1.5 -> 2.0 (2:1);
+#     htf_wick-only keys wait_bars 6 / body_max 0.40 / wick_min 0.40 -> null; tf 4h and swing_len 5 (read by the
+#     HTF_LIQ pool) kept.
+#   entry.zone break_window_ob_bb -> level_reclaim.
+#   sl.anchor min_ext_zone -> ext (beyond the deviation wick); sl.buffer_atr 0.5 -> null, buffer_pct null -> 2.0
+#     (champion execution).
+#   tp.pool [OB, BB, FVG] -> [OB, BB, FVG, HTF_LIQ, LIQ, EQ] (brief: "TP pool reuse HTF_LIQ / LIQ / EQ"; the champion's
+#     OB / BB / FVG kept).
+#   lifecycle.max_open_same_dir null -> 1 (champion execution).
+# Kept: structure none, price touch, tp first_meeting_rr / source_tf entry / min_rr 1.5, filters.bias_1d {len: 25}
+#   (WO hold = continuation: only bias-aligned reclaims), expiry 24 h, max_hold 36 h, tp1 50 %, BE, max_pending 6.
+# Evidence (search split; `.venv/Scripts/python -m u2algo losses <run>` and the run JSONs' splits.search / funnel):
+#   15m champion e2-i8-e3-guardian-2__11d3c1a03c8b__15m: n 131, avg_net_r 0.18185885173172464, avg_cost_r
+#     0.028996576325644608, never_worked losers 23 / loss_share 0.35384615384615387; funnel ARMED 554, RR_LT_MIN 740.
+#   5m champion e1-i2-e1-sizing-2__39b39faeef6a__5m: avg_net_r -0.019776001649690633, avg_cost_r 0.08068383133969315,
+#     never_worked 91 / 0.3922413793103448. 3m champion e1-i6-s3-regime-2__de3f5dd33897__3m: avg_net_r
+#     -0.03547250319251671, avg_cost_r 0.08065186698938466, never_worked 51 / 0.5151515151515151.
+#   Pool: at 15m wick_4h n 186, net_avg_r -0.12909674258941772, funnel ARMED 902 / RR_LT_MIN 392; + HTF_LIQ / LIQ / EQ
+#     (e1-i1-s2-levels-1__1e6e43e4edee) n 204, -0.10431628923720282, ARMED 988 / RR_LT_MIN 306. The 2 % buffer raised
+#     RR_LT_MIN to 740 (e2-i2-e1-sizing-1__a8c5f0efe7ab funnel, ARMED 554): the wider pool serves scarce setups.
+#   Not a range-extreme fade (epoch 2, all negative): e2-i1-c3-po3-1 search n 1141 / 978 / 502, net_avg_r
+#     -0.2674111981033232 / -0.24176106822266477 / -0.14039196643869337 on 3m / 5m / 15m (15m never_worked 0.4837662337662338,
+#     avg_cost_r 0.11638593486310636); e2-i7-s2-levels-1 n 2886 / 2358 / 1325, -0.31600872909196914 /
+#     -0.26143479539856745 / -0.22056820147371184 (15m avg_cost_r 0.20410380868146835). One fixed price per week / month
+#     -> scarcer, HTF-anchored setups.
+# FALSIFIABLE (search split of the batch runs): claim = a reclaim of an institutional open fails straight away less often
+#   than a wick at an arbitrary swing. 15m: search n >= 30, never_worked.loss_share < 0.35384615384615387, search net
+#   avg R > 0.23185885173172466 (= 0.18185885173172464 + 0.05, printed); or, as an independent family, pooled 5m search
+#   net avg R > 0 (champion -0.019776001649690633). Report avg_cost_r per TF (champions 0.08065186698938466 /
+#   0.08068383133969315 / 0.028996576325644608 on 3m / 5m / 15m).
+# KILL: funnel ARMED on 15m < 277.0 (= 554 / 2, printed) AND search net avg R < 0 on all of 3m, 5m and 15m -> the level
+#   adds no edge over swing levels; the family is ledgered as tested, not tuned by level list.
+name: e3-i1-c1-patterns-1
+meta:
+  hypothesis: H-e3-i1-seed-2
+  base: wick_4h
+  agent: c1-patterns
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement | prior_day_deviation | open_level_reclaim (requested)
+  kind: open_level_reclaim   # H-e3-i1-seed-2 (requested part): closed 4h candle wicks through WO / PWO / MO, closes back
+  tf: 4h                 # champion's trigger TF; divides 1d (week / month starts are 4h bar opens)
+  swing_len: 5           # schema-required; unused by the trigger, read by the HTF_LIQ pool (base value kept)
+  levels: [WO, PWO, MO]  # H-e3-i1-seed-2 (requested key): Tier-1 opens
+  wait_bars: null
+  body_max: null
+  wick_mult: 2.0         # H-e3-i1-seed-2: deviation wick >= 2 x body (C1 "Min wick/body ratio: 2:1")
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: level_reclaim    # H-e3-i1-seed-2 (requested part): zone = reclaimed level .. wick extreme
+  price: touch           # limit AT the reclaimed level
+sl:
+  anchor: ext            # beyond the deviation wick extreme
+  buffer_pct: 2.0        # champion execution (e2-i8-e3-guardian-2)
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]   # brief: reuse HTF_LIQ / LIQ / EQ
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1   # champion execution (e2-i8-e3-guardian-2)

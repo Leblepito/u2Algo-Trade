@@ -1,0 +1,67 @@
+# e3-i1 s3-regime, seed (H-e3-i1-seed-1, variant 2: trigger.tf 15m). Base = anchor sweep_1h (3232a3fd1675). The
+# same recipe as e3-i1-s3-regime-1 (variant 1, trigger.tf 1h) except trigger.tf 1h -> 15m: a micro squeeze, a box of
+# 20 closed 15m bars that all sat in an ATR squeeze, broken by the first closed 15m bar that closes outside it on a 15m
+# volume spike; the limit rests at the broken box edge, the stop beyond the opposite box edge. Second variant for
+# density on the 3m / 5m / 15m entry TFs (the family's kill rule needs ARMED >= 200 on 15m).
+# Coupled to trigger.tf, kept in bars on purpose (printed): box_bars 20 = 5.0 h (variant 1: 20.0 h); the ATR(14) /
+#   median(500) clock = 5.21 days (variant 1: 20.83 days); the volume SMA(20) = 5.0 h (variant 1: 20.0 h); the HTF_LIQ
+#   pool reads 15m swings (swing_len 5). Not coupled, kept from the anchor: expiry_h 24, max_hold_h 36 (hours), sl
+#   buffer_pct 0.10 (% of the anchor), min_rr 1.5. At entry TF 15m the trigger bar is the entry bar itself.
+# WAITS FOR TWO PARTS (validated: false until built): trigger.kind squeeze_breakout (request `squeeze_breakout`, new
+#   trigger keys box_bars / squeeze_ratio / vol_mult) and entry.zone box_edge (request `box_edge`); sl.anchor `level`
+#   = the opposite box edge set by the trigger (no `box_mid` request). Trigger rule, reference values (box_bars 20 =
+#   mpa_youtube_analysis.md:45 Donchian 20-50 lower end; squeeze_ratio 0.8 = e2-i6-s3-regime-1 lo; vol_mult 2.0 =
+#   efloud_trade_agents_team.md:256 / :274 "> 2x average"), evidence and references: see e3-i1-s3-regime-1.
+# Changes vs sweep_1h: trigger.kind htf_sweep -> squeeze_breakout (+ box_bars 20, squeeze_ratio 0.8, vol_mult 2.0);
+#   trigger.tf 1h -> 15m; structure choch (window_h 12) -> none; entry.zone choch_ob -> box_edge (touch = the broken
+#   edge); sl.anchor min_ext_zone -> level (opposite box edge, buffer_pct 0.10 kept); filters.bias_1d {len: 25} ->
+#   absent (direction = the break side; 15m champion lineage funnel COUNTER_BIAS 1529 of SEEN 3190). swing_len 5, tp,
+#   lifecycle unchanged.
+# Warm-up (printed): DEFAULT_START 2022-10-01 -> search start leaves 8832 15m bars; the first box + break bar needs 534.
+# FALSIFIABLE (search split of the batch runs): search n >= 30 on 15m and 5m; 5m reached_1r_then_lost.loss_share below
+#   0.3146551724137931 (5m champion e1-i2-e1-sizing-2: 73 losers); 5m by_hour_utc.16-24 no longer the worst bucket
+#   (champion: n 99, avg_net_r -0.24847607416468406); 5m search net avg R above -0.019776001649690633 + 0.05.
+# KILL: if VOL_LT_MULT + NO_BREAK leave ARMED below 200 on 15m, or net avg R is negative on all three TFs with
+#   n >= 270, the family is ledgered as tested, not tuned by box length or ratio.
+# Kronos density (no filters.kronos in this seed): a later Kronos variant needs search n >= 225.0 here (30 trades per
+#   4-month Kronos window over the 30-month search split, printed: 30 * 30 / 4) before the gate's pass rate.
+name: e3-i1-s3-regime-2
+meta:
+  hypothesis: H-e3-i1-seed-1
+  base: sweep_1h
+  agent: s3-regime
+trigger:                   # kind: ... | prior_day_deviation | squeeze_breakout (requested)
+  kind: squeeze_breakout   # H-e3-i1-seed-1: 20-bar ATR-squeeze box, first close outside it on a 2x volume spike
+  tf: 15m                  # variant 2 (variant 1: 1h): box, ATR / median clock, volume SMA and HTF_LIQ swings on 15m
+  swing_len: 5             # required for every kind; unused by the trigger, read by the HTF_LIQ pool
+  wait_bars: null
+  body_max: null
+  wick_mult: null
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+  box_bars: 20             # requested key: box = max high / min low of the 20 closed trigger.tf bars before the break
+  squeeze_ratio: 0.8       # requested key: ATR(14) / median(ATR, 500 bars before) < 0.8 on every box bar
+  vol_mult: 2.0            # requested key: break-bar volume >= 2.0 x SMA(volume, 20) of the trigger.tf bars before it
+structure:
+  kind: none               # H-e3-i1-seed-1 (was choch): the box edge is the zone, armed on registration
+  window_h: null           # (was 12)
+entry:
+  zone: box_edge           # H-e3-i1-seed-1 (requested; was choch_ob): the setup's box
+  price: touch             # touch = the broken edge (box high long / box low short)
+sl:
+  anchor: level            # H-e3-i1-seed-1 (was min_ext_zone): level = the opposite box edge
+  buffer_pct: 0.10
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters: {}                # H-e3-i1-seed-1 (was bias_1d {len: 25}): direction = the break side
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

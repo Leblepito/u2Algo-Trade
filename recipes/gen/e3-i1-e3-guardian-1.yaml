@@ -1,0 +1,79 @@
+# e3-guardian seed (H-e3-i1-seed-3, epoch-3 brainstorm #4): cross-sectional relative-strength selection (leadership).
+# Reference: docs/reference/efloud_trade_agents_team.md Agent E3 line 429 "ETH/BTC <-> Alt/BTC (leadership)", line 453
+# 'Performance Attribution' and line 459 "Winning setups -> increase allocation"; Agent E1 line 356 correlation check
+# (DXY / BTC.D are not in the data: only the 10 coins' own 1h closes are used, no approximation of them).
+# Base: 5m champion e1-i2-e1-sizing-2 (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`:
+# search n 318, losers 232, avg_net_r -0.019776001649690633; same_day_multi_symbol_losers groups 30 / losers 70 /
+# loss_share 0.3017241379310345).
+# Change (one block, part request rel_strength, filters): filters.rel_strength null -> {lookback_h: 168, top_k: 5,
+# bottom_k: 5}. Everything else = e1-i2-e1-sizing-2 (no trigger / entry / SL / TP change).
+# Rule (post-pass next to u2algo/parts/portfolio.cap_same_dir): for each fill (open_t, dir), every symbol's return over
+# lookback_h closed 1h bars = close[L] / close[L - lookback_h h] - 1, L = the last 1h bar with open + 1h <= open_t
+# (bars closed BEFORE the fill only); symbols ranked by (return desc, name asc); a long is kept only when its symbol is
+# among the first top_k, a short only when among the last bottom_k; otherwise the trade is dropped (funnel WEAK_RS).
+# Order with lifecycle.max_open_same_dir (fixed): rel_strength first, then the cap (a WEAK_RS fill takes no slot).
+# Slot-effect approximation (as cap_same_dir): the per-symbol replay is NOT re-run, so limits a symbol skipped while a
+# dropped position would have been open are not resurrected.
+# In-sample preview (stdin script on search_trades only; 1h closes from the month files 2022-11 .. 2025-06 only;
+# u2algo.research.losses.facts on the kept set; 15m = rank on e2-i2-e1-sizing-1's pre-cap search_trades, then
+# cap_same_dir 1, which reproduces the 15m champion's 131 trades without the filter; dropped/added vs the champion):
+#   5m  lb 24  k 3: kept n 80  net avg R 0.18146566034503736   dropped n 238 net R sum -20.80602135220461
+#   5m  lb 24  k 5: kept n 140 net avg R -0.07160205027471261  dropped n 178 net R sum 3.735518513858145
+#   5m  lb 168 k 3: kept n 79  net avg R -0.08440498190602702  dropped n 239 net R sum 0.37922504597451423
+#   5m  lb 168 k 5: kept n 135 net avg R 0.0004901831303511508 dropped n 183 net R sum -6.354943247199026
+#   15m lb 24  k 3: kept n 63  net avg R 0.032382674922120915  dropped n 80 net R sum 21.302122706220263 (added n 12)
+#   15m lb 24  k 5: kept n 88  net avg R 0.03583902689526921   dropped n 51 net R sum 14.61189488449163 (added n 8)
+#   15m lb 168 k 3: kept n 43  net avg R 0.15152374440362254   dropped n 95 net R sum 16.135918756744417 (added n 7)
+#   15m lb 168 k 5: kept n 68  net avg R 0.26218672797958353   dropped n 70 net R sum 3.592532680290793 (added n 7)
+# Choice (one setting for both TFs, not tuned per TF): the largest pooled (5m + 15m champions) net total R change,
+# which is also the only setting with a pooled dropped net R sum < 0: lb 168 k 5 (+0.3601 / -2.7624; lb 24 k 3
+# -0.9774 / +0.4961; lb 24 k 5 -24.4052 / +18.3474; lb 168 k 3 -17.6872 / +16.5151).
+# Rank diagnostic (champion search_trades, net R sum per direction-aligned rank, 1 = strongest for a long / weakest
+# for a short): no monotone gradient. 5m lb 168: rank 1 -10.51, rank 10 +29.06; 5m lb 24: rank 1 -9.25, rank 2
+# +22.20, rank 10 +15.78 (the 5m lb 24 k 3 result rests on rank 2 alone).
+# Falsifiable (5m): search kept n >= 30, overlap-diff dropped net R sum < 0, net avg R > 0.03022399835030937
+# (-0.0198 + 0.05); the preview (0.0004901831303511508) already falls short of that bar, so a FAIL is expected.
+# Second claim: same_day_multi_symbol_losers falls (preview kept 11 / 24 / 0.24742268041237114 vs 30 / 70 / 0.3017).
+# Kill criterion: dropped net R sum >= 0 at lookback 24 h and at 168 h -> symbol dispersion is noise, not leadership.
+# It holds on 15m for every previewed k; on 5m it does not (-20.80602135220461 at 24 h k 3, -6.354943247199026 at
+# 168 h k 5), but the sign flips with k at both lookbacks and the rank diagnostic is non-monotone: read as noise.
+# Do not tune k or lookback further after this run.
+name: e3-i1-e3-guardian-1
+meta:
+  hypothesis: H-e3-i1-seed-3
+  base: e1-i2-e1-sizing-2
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 5}   # NEW (part request rel_strength): long only in the 5 strongest, short only in the 5 weakest symbols over the last 168 closed 1h bars
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

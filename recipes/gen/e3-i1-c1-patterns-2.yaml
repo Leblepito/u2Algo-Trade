@@ -1,0 +1,75 @@
+# c1-patterns seed (H-e3-i1-seed-2), epoch-3 brainstorm family #1: weekly / monthly open deviation + reclaim.
+# Variant 2 of 2: the SAME trigger as e3-i1-c1-patterns-1 (closed 4h reclaim of WO / PWO / MO, 2:1 wick), then an
+# entry-TF CHoCH (C1 pattern 5, LTF structure shift) and the existing choch_ob zone instead of a limit at the level.
+# The pair is an A/B on the confirmation only; this one needs no new entry part.
+# Base = anchor sweep_1h (3232a3fd1675): its htf_sweep trigger is the same shape (wick beyond a level, close back
+# inside) at an arbitrary unswept 1h swing; here the level is a Tier-1 institutional open. The epoch-2 range-extreme
+# fades e2-i1-c3-po3-1 / e2-i7-s2-levels-1 used this same choch (window_h 12) + choch_ob path, so this variant isolates
+# the level against them. Execution = the 15m champion e2-i8-e3-guardian-2 (sl.buffer_pct 2.0,
+# lifecycle.max_open_same_dir 1, filters.bias_1d {len: 25}).
+# WAITS FOR ONE PART (validated: false until built): trigger.kind `open_level_reclaim` (with the new trigger key
+# `levels`). Rule and references: see e3-i1-c1-patterns-1.yaml (same hypothesis, same trigger block).
+# Changes vs sweep_1h, all from the hypothesis / brief:
+#   trigger.kind htf_sweep -> open_level_reclaim; trigger.tf 1h -> 4h (the champion's trigger TF, identical to variant
+#     1); + trigger.levels [WO, PWO, MO]; trigger.wick_mult null -> 2.0 (C1 "Min wick/body ratio: 2:1"); swing_len 5
+#     kept (HTF_LIQ pool).
+#   sl.anchor min_ext_zone -> ext (beyond the deviation wick); sl.buffer_pct 0.10 -> 2.0 (champion execution).
+#   lifecycle.max_open_same_dir null -> 1 (champion execution).
+# Kept from sweep_1h: structure choch window_h 12 (the anchor's value; no search evidence for another window on a 4h
+#   trigger), entry choch_ob touch, tp first_meeting_rr / pool [OB, BB, FVG, HTF_LIQ, LIQ, EQ] (already the brief's
+#   HTF_LIQ / LIQ / EQ) / source_tf entry / min_rr 1.5, filters.bias_1d {len: 25}, expiry 24 h, max_hold 36 h, tp1 50 %,
+#   BE, max_pending 6.
+# Evidence (search split; run JSONs' splits.search / funnel and `.venv/Scripts/python -m u2algo losses <run>`):
+#   sweep_1h__3232a3fd1675__15m: n 642, net_avg_r -0.14758982351632383, funnel ARMED 2017 / RR_LT_MIN 111.
+#   Same choch_ob path at range extremes, 15m: e2-i1-c3-po3-1 n 502, avg_net_r -0.14039196643869337, never_worked
+#     0.4837662337662338, avg_cost_r 0.11638593486310636; e2-i7-s2-levels-1 n 1325, -0.22056820147371184,
+#     never_worked 0.3842159916926272, avg_cost_r 0.20410380868146835 (tight stops: 0.10 % / 0.5 ATR). 15m champion
+#     avg_cost_r 0.028996576325644608 with the 2 % buffer kept here.
+#   Champions and the remaining evidence: see e3-i1-c1-patterns-1.yaml.
+# FALSIFIABLE (search split of the batch runs): 15m: search n >= 30, never_worked.loss_share < 0.35384615384615387,
+#   search net avg R > 0.23185885173172466 (= 0.18185885173172464 + 0.05, printed); or pooled 5m search net avg R > 0
+#   (champion -0.019776001649690633). Report avg_cost_r per TF (champions 0.08065186698938466 / 0.08068383133969315 /
+#   0.028996576325644608 on 3m / 5m / 15m). Versus variant 1: if this one's never_worked.loss_share is not below
+#   variant 1's, the LTF CHoCH adds no confirmation on top of the closed reclaim candle.
+# KILL: funnel ARMED on 15m < 277.0 (= 554 / 2, printed) AND search net avg R < 0 on all of 3m, 5m and 15m -> the level
+#   adds no edge over swing levels; the family is ledgered as tested, not tuned by level list.
+name: e3-i1-c1-patterns-2
+meta:
+  hypothesis: H-e3-i1-seed-2
+  base: sweep_1h
+  agent: c1-patterns
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep | asian_range_sweep | bos_displacement | prior_day_deviation | open_level_reclaim (requested)
+  kind: open_level_reclaim   # H-e3-i1-seed-2 (requested part): closed 4h candle wicks through WO / PWO / MO, closes back
+  tf: 4h                 # H-e3-i1-seed-2: the champion's trigger TF (was 1h); divides 1d
+  swing_len: 5           # schema-required; unused by the trigger, read by the HTF_LIQ pool (base value kept)
+  levels: [WO, PWO, MO]  # H-e3-i1-seed-2 (requested key): Tier-1 opens
+  wait_bars: null
+  body_max: null
+  wick_mult: 2.0         # H-e3-i1-seed-2: deviation wick >= 2 x body (C1 "Min wick/body ratio: 2:1")
+  wick_min: null
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: choch
+  window_h: 12           # recipes/sweep_1h.yaml
+entry:
+  zone: choch_ob
+  price: touch
+sl:
+  anchor: ext            # beyond the deviation wick extreme
+  buffer_pct: 2.0        # champion execution (e2-i8-e3-guardian-2)
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG, HTF_LIQ, LIQ, EQ]
+  source_tf: entry
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1   # champion execution (e2-i8-e3-guardian-2)
