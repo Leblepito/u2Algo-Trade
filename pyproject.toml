@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 kronos = ["torch>=2.0", "einops==0.8.1", "huggingface_hub>=0.33", "safetensors>=0.6"]
+exec = ["ccxt>=4.5.85"]
 
 [tool.setuptools.packages.find]
 include = ["u2algo*"]
