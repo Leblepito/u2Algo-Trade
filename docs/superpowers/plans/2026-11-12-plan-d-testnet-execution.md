@@ -1,0 +1,84 @@
+# u2Algo Trade — Plan D: Binance USD-M testnet execution (Phase 2) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Turn the paper runner's events into real Binance USD-M **testnet** orders (limit entry, reduce-only stop and take-profits, break-even after TP1, max-hold exit) with hard risk limits, while the exchange stays the source of truth for fills; mainnet stays locked.
+
+**Architecture:** The engine already logs ARMED / FILLED / TP1 / CLOSED; Task 1 adds CANCELLED so a resting limit can be pulled when the recipe drops it. An `Executor` consumes runner events and, on every wake, reconciles its own sqlite state with the exchange through an `Exchange` protocol (`CcxtUsdm` for testnet, `FakeExchange` for tests). Pure sizing/rounding functions sit apart from I/O.
+
+**Tech Stack:** Python 3.12, ccxt (`ccxt.binanceusdm`, sandbox mode), sqlite3, pytest. Spec: `docs/superpowers/specs/2026-11-12-vps-binance-deploy-design.md` (Phase 2, Phase 3 lock).
+
+## Global Constraints
+
+- Testnet only. `ExchangeMode` ∈ {"testnet", "mainnet"}; "mainnet" raises `MainnetLocked` unless env `U2ALGO_ALLOW_MAINNET == "I_ACCEPT_REAL_MONEY_RISK"` **and** `deploy/mainnet-approved.json` exists with keys `recipe_hash`, `approved_by`, `approved_at`; Plan D never creates that file.
+- Keys only from env: `BINANCE_TESTNET_API_KEY`, `BINANCE_TESTNET_API_SECRET` (never logged; error messages redact them).
+- Exchange: `ccxt.binanceusdm({"options": {"defaultType": "future"}})`, `set_sandbox_mode(True)` for testnet; isolated margin; one-way position mode (refuse to start if hedge mode is on); leverage 5 per symbol.
+- Risk: 0.5 % of USDT wallet balance per trade (`risk_usdt = balance * 0.005`), qty = risk_usdt / |entry − sl| rounded DOWN to the step size; skip (log `SIZE_TOO_SMALL`) below min qty / min notional; max 2 concurrent (filled positions + resting entries); one per symbol; daily realized PnL ≤ −2 % of the UTC-day starting balance → kill-switch: no new entries until next UTC day, existing positions keep their protection, Telegram alert.
+- Orders: entry LIMIT GTC at the recipe limit; after the fill: STOP_MARKET `reduceOnly` at sl (`workingType: MARK_PRICE`), TP1 LIMIT `reduceOnly` for `round_down(qty * tp1_close_pct/100)` at tp1, TP2 LIMIT `reduceOnly` for the rest at tp2 (single-target trades: one TP for the full qty). After TP1 fills and `move_sl_to_be`: cancel the stop, place a new STOP_MARKET reduceOnly at the entry price. Max hold (recipe `lifecycle.max_hold_h`) → cancel children, MARKET reduceOnly close.
+- Client order ids: `u2a-{sha1(event id)[:16]}-{e|sl|t1|t2|be|mh}` (≤ 36 chars); every order the executor creates carries this prefix; an open `u2a-` order with no tracked state is an orphan and is cancelled on every wake.
+- Stops never rely on the engine: protection is placed as soon as the exchange reports the entry fill (partial fills protect the filled qty).
+- Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+---
+
+### Task 1: CANCELLED events from the engine
+
+**Files:** Modify `u2algo/engine/core.py`, `u2algo/runner/paper.py`; Test `tests/test_engine_cancel_events.py`.
+
+**Interfaces:** `SymbolResult.events` gains `{"kind": "CANCELLED", "t": <open ms of the bar on whose close it is known>, "dir": d, "limit": float, "reason": "EXPIRED"|"MISSED"|"BIAS_FLIP"|"OFF_SESSION"|<any other key that removes a resting candidate>, "src": str}` for every resting candidate that leaves the book without filling. The paper runner stores and notifies it like the other kinds (event id `symbol:CANCELLED:t:dir`).
+
+- [ ] Test: on the fixture data (`tests/data`, recipe `sweep_1h`, 15m), every ARMED event is followed by exactly one FILLED or one CANCELLED with the same `limit`/`dir`; the CANCELLED count per reason equals the funnel counts (`EXPIRED`, `MISSED`, `BIAS_FLIP`) of the same run; characterization tests stay green (events are logging only).
+- [ ] Implement, run `pytest -q tests/test_engine_cancel_events.py tests/test_engine_characterization.py tests/test_runner.py`, commit `feat: engine CANCELLED events for resting limits`.
+
+### Task 2: Sizing and exchange-filter rounding (pure)
+
+**Files:** Create `u2algo/exec/__init__.py`, `u2algo/exec/sizing.py`; Test `tests/test_exec_sizing.py`.
+
+**Interfaces:**
+```python
+@dataclass(frozen=True)
+class MarketRules: tick: float; step: float; min_qty: float; min_notional: float
+def round_price(px: float, tick: float) -> float          # nearest tick
+def round_qty_down(q: float, step: float) -> float
+def size(balance: float, entry: float, sl: float, rules: MarketRules, risk_frac: float = 0.005) -> float  # 0.0 = skip
+def split_tp(qty: float, tp1_close_pct: float, rules: MarketRules, single_target: bool) -> tuple[float, float]
+```
+- [ ] Tests: `size(10_000, 100, 99, MarketRules(0.01, 0.001, 0.001, 5))` = 50.0; below min notional → 0.0; rounding down never exceeds the risk budget (property over 200 random cases with a fixed seed); `split_tp(1.0, 50, step 0.001, False)` = (0.5, 0.5); odd step remainder goes to TP2; single target → (qty, 0.0); prices round to tick. Implement, commit `feat: execution sizing and rounding`.
+
+### Task 3: Exchange protocol, ccxt adapter, fake
+
+**Files:** Create `u2algo/exec/exchange.py`, `u2algo/exec/fake.py`; Modify `pyproject.toml` (extra `exec = ["ccxt>=4.3"]`); Test `tests/test_exec_exchange.py`.
+
+**Interfaces:**
+```python
+class MainnetLocked(RuntimeError): ...
+class Exchange(Protocol):
+    def balance_usdt(self) -> float
+    def rules(self, symbol: str) -> MarketRules
+    def prepare(self, symbol: str) -> None            # isolated margin + leverage 5; raises if hedge mode
+    def place_limit(self, symbol, side, qty, price, client_id, reduce_only=False) -> str
+    def place_stop_market(self, symbol, side, stop_price, qty, client_id) -> str       # reduceOnly, MARK_PRICE
+    def place_market_reduce(self, symbol, side, qty, client_id) -> str
+    def cancel(self, symbol, client_id) -> None       # idempotent: unknown / filled ids are not an error
+    def order(self, symbol, client_id) -> dict | None # {"status": "open"|"closed"|"canceled", "filled": float, "avg": float}
+    def open_orders(self, symbol) -> list[dict]       # each {"client_id", "side", "type", "qty", "price"}
+    def position(self, symbol) -> tuple[float, float] # (signed qty, entry price); (0.0, 0.0) when flat
+def connect(mode: str) -> Exchange                    # "testnet" -> CcxtUsdm(sandbox); "mainnet" -> MainnetLocked unless unlocked
+```
+`symbol` uses the repo form `BTCUSDT`; the adapter maps to ccxt `BTC/USDT:USDT`. `FakeExchange` keeps orders in memory and has `fill(client_id, qty, price)` / `set_mark(symbol, price)` helpers that trigger stops and limits, for executor tests.
+- [ ] Tests (no network): `connect("mainnet")` raises `MainnetLocked` without the env + file and also with only one of them; the ccxt adapter is constructed with `defaultType: "future"` and sandbox on (monkeypatched ccxt module); id/symbol mapping; secrets never appear in `repr()` or raised messages; FakeExchange semantics (reduceOnly cannot open, cancel idempotent, stop triggers at mark). One `@pytest.mark.slow` test talks to the real testnet when `BINANCE_TESTNET_API_KEY` is set: balance > 0, `rules("BTCUSDT")` sane, place a LIMIT 30 % below the mark and cancel it.
+- [ ] Implement, commit `feat: exchange protocol, ccxt USD-M adapter (testnet), fake exchange`.
+
+### Task 4: Executor (state machine + risk limits + orphan sweep)
+
+**Files:** Create `u2algo/exec/executor.py`, `u2algo/exec/store.py`; Test `tests/test_exec_executor.py`.
+
+**Interfaces:** `Executor(exchange: Exchange, store: ExecStore, recipe: Recipe, notifier, now_ms: Callable[[], int])`; `Executor.on_events(events: list[dict]) -> None` (ARMED → maybe place entry; CANCELLED → cancel a still-unfilled entry); `Executor.reconcile() -> list[str]` (per tracked trade: entry fill → protection; TP1 fill → BE stop; flat position → cancel children, close record with realized PnL; max hold → market close; orphan sweep; kill-switch check) returns human-readable actions for logging/notification. `ExecStore` sqlite `state/exec.sqlite`: table `trades(id PK, symbol, dir, status, entry_cid, qty, entry, sl, tp1, tp2, filled_qty, opened_at, closed_at, pnl_usdt)` and `days(utc_day PK, start_balance, realized)`.
+- [ ] Tests with `FakeExchange` (each a scenario): (a) ARMED → entry placed with the sized qty; (b) fill → SL + TP1 + TP2 placed reduceOnly with the right qtys; (c) TP1 fill → stop replaced at entry; (d) SL hit → children cancelled, trade closed, pnl < 0; (e) CANCELLED before fill → entry cancelled; (f) partial fill then CANCELLED → protection for the filled qty only; (g) 2 concurrent limit → third ARMED skipped (`MAX_CONCURRENT`); (h) same symbol busy → skipped; (i) daily −2 % → new ARMED skipped (`KILL_SWITCH`), existing protection kept, one Telegram alert; next UTC day resumes; (j) orphan `u2a-` order cancelled; (k) restart (new Executor on the same store) is idempotent: nothing is placed twice; (l) max hold → market reduce close; (m) exchange error on placing the stop → retried next reconcile and alerted (never left unprotected silently).
+- [ ] Implement, commit `feat: testnet executor with risk limits, BE after TP1, orphan sweep`.
+
+### Task 5: Runner integration, compose, docs
+
+**Files:** Modify `u2algo/runner/__main__.py` (flag `--exec {off,testnet}`, default off; with testnet: build `connect("testnet")`, `ExecStore("state/exec.sqlite")`, call `on_events` after each wake's new events and `reconcile()` on every wake); Create `deploy/docker-compose.testnet.yml` (one service `exec-15m`, same image, recipe `/app/recipes/gen/e2-i8-s2-levels-1.yaml`, `--tf 15m --exec testnet`, own state dir `/state/exec-15m`, limits as the paper services); Modify `Dockerfile` (install `.[exec]`), `docs/deploy-vps.md` (Phase 2 section: create testnet keys at testnet.binancefuture.com, add `BINANCE_TESTNET_API_KEY` / `BINANCE_TESTNET_API_SECRET` to `/opt/u2Algo-Trade/.env`, start the service, check `report`); Test `tests/test_runner_exec_flag.py`.
+- [ ] Tests: `--exec testnet` without keys → exit 2 with a message naming the env vars (no traceback); `--exec mainnet` is not an accepted choice; with a FakeExchange injected, one wake on fixture data calls `on_events` then `reconcile`.
+- [ ] Implement, full suite green, commit `feat: runner --exec testnet, testnet compose service, Phase 2 docs`.
