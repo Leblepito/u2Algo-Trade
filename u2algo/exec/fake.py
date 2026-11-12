@@ -3,8 +3,8 @@
 - Orders rest until ``fill(client_id, qty, price)`` fills an open order (partly or fully) or ``set_mark(symbol,
   price)`` crosses it. A buy limit fills at its price when the mark is at or below it (a sell limit: at or above). A
   sell stop triggers when the mark is at or below its stop price (a buy stop: at or above) and fills at the mark. A
-  limit the mark already crosses fills on placement; a stop the mark already crosses is rejected ("would immediately
-  trigger", Binance -2021). ``place_market_reduce`` fills at the mark at once; with no mark it is an ``ExchangeError``.
+  limit the mark already crosses fills on placement; a stop the mark already crosses is rejected (``StopWouldTrigger``,
+  Binance -2021). ``place_market_reduce`` fills at the mark at once; with no mark it is an ``ExchangeError``.
 - One net (one-way) position per symbol. A reducing fill realizes ``(fill − entry) × qty`` (no fees) into the wallet
   ``balance_usdt``. A fill that is not reduce-only reduces an opposite position and can flip it, as Binance does.
 - reduceOnly: placing one with no position, or on the position's own side, is rejected (Binance -2022). Its fills are
@@ -23,7 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
-from u2algo.exec.exchange import LEVERAGE, ExchangeError, HedgeMode, check_order, term_diff, to_ccxt_symbol
+from u2algo.exec.exchange import (LEVERAGE, ExchangeError, HedgeMode, StopWouldTrigger, check_order, term_diff,
+                                  to_ccxt_symbol)
 from u2algo.exec.sizing import MarketRules
 
 DEFAULT_RULES = MarketRules(tick=0.01, step=0.001, min_qty=0.001, min_notional=5.0)
@@ -170,7 +171,7 @@ class FakeExchange:
             raise ExchangeError(f"place {cid}: -4164 notional {float(q * px)} below min notional {r.min_notional}")
         mark = self.marks.get(symbol)
         if type_ == "STOP_MARKET" and mark is not None and self._crossed(type_, side, px, mark):
-            raise ExchangeError(f"place {cid}: -2021 Order would immediately trigger (mark {float(mark)})")
+            raise StopWouldTrigger(f"place {cid}: -2021 Order would immediately trigger (mark {float(mark)})")
         self._seq += 1
         o = FakeOrder(str(self._seq), cid, symbol, side, type_, q, px, reduce_only)
         self.orders[cid] = o

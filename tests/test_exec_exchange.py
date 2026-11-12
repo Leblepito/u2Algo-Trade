@@ -20,6 +20,7 @@ from u2algo.exec.exchange import (
     HedgeMode,
     MainnetLocked,
     MissingCredentials,
+    StopWouldTrigger,
     client_id,
     connect,
     is_stop_id,
@@ -57,6 +58,10 @@ class FakeMarginModeAlreadySet(FakeCcxtError):
 
 
 class FakeRequestTimeout(FakeCcxtError):
+    pass
+
+
+class FakeOrderImmediatelyFillable(FakeCcxtError):
     pass
 
 
@@ -141,6 +146,7 @@ def fake_ccxt(monkeypatch):
     mod.BaseError = FakeCcxtError
     mod.OrderNotFound = FakeOrderNotFound
     mod.MarginModeAlreadySet = FakeMarginModeAlreadySet
+    mod.OrderImmediatelyFillable = FakeOrderImmediatelyFillable
     monkeypatch.setitem(sys.modules, "ccxt", mod)
     FakeUsdm.created = []
     return mod
@@ -736,11 +742,15 @@ def http_ex(monkeypatch):
 
     def place(make, p):
         """POST an order. Binance refuses a client id only while its order is open (-4116). ``state["post"]``:
-        ``"timeout"`` / ``"-1007"`` = the order lands but the answer is lost / unknown; a dict = a rejection."""
+        ``"timeout"`` / ``"-1007"`` = the order lands but the answer is lost / unknown; ``"lost"`` = a timeout and
+        nothing lands; a dict = a rejection."""
         cid = p.get("clientAlgoId") or p.get("newClientOrderId")
         how = state["post"]
         if isinstance(how, dict):
             return _Resp(400, how)
+        if how == "lost":
+            import requests
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=10)")
         prev = state["orders"].get(cid)
         if prev and (prev.get("algoStatus") or prev.get("status")) == "NEW":
             return _Resp(400, {"code": -4116, "msg": "ClientOrderId is duplicated."})
@@ -895,6 +905,53 @@ def test_real_ccxt_rejected_order_raises(http_ex):
     with pytest.raises(ExchangeError, match="-2019"):
         http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
     assert http_ex.state["orders"] == {}
+
+
+SL_2021 = "u2a-2021abdb2cd11cd8-sl"                    # client_id("BTCUSDT:ARMED:1790319600000:1", "sl")
+
+
+def test_real_ccxt_stop_rejected_with_2021_is_stop_would_trigger(http_ex):
+    http_ex.state["post"] = {"code": -2021, "msg": "Order would immediately trigger."}
+    with pytest.raises(StopWouldTrigger, match="-2021"):
+        http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
+
+
+@pytest.mark.parametrize("how", [{"code": -2019, "msg": "Margin is insufficient."}, "lost"], ids=["-2019", "timeout"])
+def test_real_ccxt_other_stop_errors_are_not_stop_would_trigger_even_with_2021_in_the_id(http_ex, how):
+    # the review's case: the stop id's hash starts with 2021, so the error text carries "-2021" (u2a-2021...)
+    assert client_id("BTCUSDT:ARMED:1790319600000:1", "sl") == SL_2021
+    http_ex.state["post"] = how
+    with pytest.raises(ExchangeError, match="-2021") as e:
+        http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL_2021)
+    assert not isinstance(e.value, StopWouldTrigger)
+
+
+@pytest.mark.parametrize("err", [
+    FakeRequestTimeout(f"binanceusdm POST https://demo-fapi.binance.com/fapi/v1/algoOrder?clientAlgoId={SL_2021} "
+                       f"timed out"),
+    FakeCcxtError('binanceusdm {"code":-20210,"msg":"not -2021"}'),
+], ids=["id-in-the-text", "another-code"])
+def test_a_stop_error_with_2021_in_its_raw_text_is_not_stop_would_trigger(ex, err):
+    ex._x.answers["create_order"] = err
+    with pytest.raises(ExchangeError) as e:
+        ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL_2021)
+    assert not isinstance(e.value, StopWouldTrigger)
+
+
+def test_a_stop_refused_as_immediately_fillable_is_stop_would_trigger(ex):
+    # ccxt maps Binance USD-M -2021 (and -4142) to OrderImmediatelyFillable, whatever the message says
+    ex._x.answers["create_order"] = FakeOrderImmediatelyFillable("binanceusdm Order would immediately trigger.")
+    with pytest.raises(StopWouldTrigger):
+        ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
+
+
+def test_only_a_stop_is_stop_would_trigger(ex):
+    ex._x.answers["create_order"] = FakeCcxtError('binanceusdm {"code":-2021,"msg":"Order would immediately trigger."}')
+    with pytest.raises(StopWouldTrigger):
+        ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
+    with pytest.raises(ExchangeError) as e:
+        ex.place_limit("BTCUSDT", "sell", 0.001, 65000.0, T1, reduce_only=True)
+    assert not isinstance(e.value, StopWouldTrigger)
 
 
 def test_real_ccxt_live_reduce_only_order_placed_again_is_the_same_order(http_ex):
@@ -1178,7 +1235,7 @@ def test_fake_buy_stop_protects_a_short(fx):
 def test_fake_stop_that_would_trigger_immediately_is_rejected(fx):
     _long(fx)
     fx.set_mark("BTCUSDT", 97.0)
-    with pytest.raises(ExchangeError, match="immediately trigger"):
+    with pytest.raises(StopWouldTrigger, match="immediately trigger"):
         fx.place_stop_market("BTCUSDT", "sell", 98.0, 1.0, SL)
 
 
@@ -1333,3 +1390,9 @@ def test_testnet_round_trip(monkeypatch):
         ex.cancel("BTCUSDT", cid)
     assert ex.order("BTCUSDT", cid)["status"] == "canceled"
     ex.cancel("BTCUSDT", cid)                                     # idempotent on the real exchange too
+    # ids never placed: Binance answers -2013 "Order does not exist." on both the order and the algo API (checked on
+    # demo-fapi 2026-11-12), so a reduce-only leg looked up before its retry reads None, and its cancel is a no-op
+    for leg in ("e", "sl"):
+        unknown = client_id(f"slow-test-unknown:{os.getpid()}:{mark}", leg)
+        assert ex.order("BTCUSDT", unknown) is None
+        ex.cancel("BTCUSDT", unknown)

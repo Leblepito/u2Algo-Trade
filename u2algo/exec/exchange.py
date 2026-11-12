@@ -16,7 +16,13 @@
   Binance requires for conditional orders (error -4120 otherwise); ccxt routes them there and keys them by
   ``clientAlgoId``. ``order`` and ``cancel`` look a stop up there by its client id's leg (``-sl`` / ``-be``), so
   ``place_stop_market`` only takes stop-leg ids and the other ``place_*`` never do (``ValueError``). A triggered stop
-  reports the fill of the market order it became (``actualOrderId``).
+  reports the fill of the market order it became (``actualOrderId``). A stop refused because its price is already
+  crossed (Binance -2021 "Order would immediately trigger.") is ``StopWouldTrigger``: told by ccxt's exception class
+  (``OrderImmediatelyFillable``) or the ``"code":-2021`` of Binance's JSON answer, never by a substring of the text,
+  which also holds the client id (``u2a-2021…`` for 1 hash in 65 536).
+- An id Binance does not know: ``GET /fapi/v1/order`` (``origClientOrderId``) and ``GET /fapi/v1/algoOrder``
+  (``clientAlgoId``) both answer HTTP 400 ``{"code":-2013,"msg":"Order does not exist."}`` (ccxt ``OrderNotFound``,
+  so ``order`` is ``None``), and ``GET /fapi/v1/openAlgoOrders`` answers ``[]`` (checked on demo-fapi, 2026-11-12).
 - Only the entry (``-e``) goes out without ``reduceOnly``: ``place_limit`` requires ``reduce_only=False`` for the entry
   leg and ``True`` for every other leg, and the entry leg never takes a stop or a market reduce (``ValueError``). In
   one-way mode a plain TP / close bigger than the position would flip it; a reduce-only one cannot.
@@ -69,6 +75,7 @@ SIDES = frozenset({"buy", "sell"})
 _CID_RE = re.compile(r"^[.A-Z:/a-z0-9_-]{1,36}$")         # Binance newClientOrderId / clientAlgoId
 _SYMBOL_RE = re.compile(r"^([A-Z0-9]+)USDT$")
 _URL_QUERY_RE = re.compile(r"(https?://[^\s?]+)\?\S*")      # ccxt quotes the request URL in its network errors
+_STOP_CROSSED_RE = re.compile(r'"code"\s*:\s*-2021\b')  # Binance's answer: {"code":-2021,"msg":"Order would ..."}
 _STATUS = {"open": "open", "closed": "closed", "canceled": "canceled", "expired": "canceled", "rejected": "canceled"}
 _HTTP_LOG = logging.getLogger("u2algo.exec.ccxt")           # ccxt's request/response debug log carries the API key
 _HTTP_LOG.setLevel(logging.INFO)
@@ -84,6 +91,10 @@ class MissingCredentials(RuntimeError):
 
 class ExchangeError(RuntimeError):
     """The exchange refused or failed a request (message redacted)."""
+
+
+class StopWouldTrigger(ExchangeError):
+    """``place_stop_market``: Binance refused the stop because the mark price has already crossed it (-2021)."""
 
 
 class HedgeMode(ExchangeError):
@@ -106,12 +117,12 @@ class Exchange(Protocol):
     - looks the entry up before it is sent, because the entry is the one order that can open a position. If an order
       with that id exists, in any status, nothing is sent and its id is returned. Other terms are an
       ``ExchangeError``. A lookup that fails sends nothing;
-    - sends a reduce-only order without a lookup first, because a duplicate cannot open a position and a lookup
-      first would make every stop depend on how the algo API reports an unknown id. Sending its id again while it is
-      open returns that order; once it is done, a new order is placed.
+    - sends a reduce-only order without a lookup first, because a duplicate cannot open a position. Sending its id
+      again while it is open returns that order; once it is done, a new order is placed.
 
     So, after a failed ``place_*``, the caller retries on a later wake (an order can take a moment to show up). For a
-    reduce-only leg it calls ``order(client_id)`` first and places only if that is ``None``.
+    reduce-only leg it calls ``order(client_id)`` first and places only if that is ``None`` (Binance answers an
+    unknown id, stops included, with -2013: ``None``). A stop the price already crossed raises ``StopWouldTrigger``.
     """
 
     def balance_usdt(self) -> float: ...
@@ -297,7 +308,10 @@ class CcxtUsdm:
         try:
             return str(self._x.create_order(sym, type_, side, qty, price, params).get("id") or "")
         except Exception as e:  # noqa: BLE001 — redacted below; the order may exist all the same (a timeout)
-            failure = ExchangeError(self._redact(f"place {cid}: {type(e).__name__}: {e}"))
+            crossed = type_ == "STOP_MARKET" and (isinstance(e, self._ccxt.OrderImmediatelyFillable)
+                                                  or _STOP_CROSSED_RE.search(str(e)) is not None)
+            failure = (StopWouldTrigger if crossed else ExchangeError)(
+                self._redact(f"place {cid}: {type(e).__name__}: {e}"))
         try:
             o = self._lookup(sym, cid)
             landed = (o is not None and (_STATUS.get(o.get("status")) in ("open", "closed")

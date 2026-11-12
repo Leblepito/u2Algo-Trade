@@ -872,3 +872,363 @@ def test_store_has_the_planned_tables_and_default_path(tmp_path):
                                    "filled_qty", "opened_at", "closed_at", "pnl_usdt"]
     assert cols["days"][:3] == ["utc_day", "start_balance", "realized"]
     assert DEFAULT_PATH == Path("state/exec.sqlite")
+
+
+# --- review fixes (2026-11-12) ----------------------------------------------------------------------------------------
+
+T2021 = 1_790_319_600_000                   # an ARMED bar whose BTCUSDT long ids read u2a-2021abdb2cd11cd8-{leg}
+
+
+def at_2021(env: Env) -> dict:
+    """The ARMED of bar ``T2021``, the clock one bar later: its error texts carry "-2021" by way of the client id."""
+    a = armed(t=T2021)
+    assert cid(a, "sl") == "u2a-2021abdb2cd11cd8-sl"
+    env.clock.t = T2021 + 15 * MIN
+    return a
+
+
+def failing(real, cid_: str, err: Exception):
+    """``real`` (an ``order`` / ``cancel``), but raising ``err`` for client id ``cid_``."""
+    def call(symbol, c):
+        if c == cid_:
+            raise err
+        return real(symbol, c)
+    return call
+
+
+# stop generations: a growing fill gets a bigger stop under a new client id, never a used one
+
+def test_every_growth_of_the_fill_gets_a_stop_of_a_new_generation_and_no_id_is_reused(env):
+    a = armed()
+    env.ex.on_events([a])
+    for n, (more, total) in enumerate([(20.0, 20.0), (15.0, 35.0), (15.0, 50.0)]):
+        env.fx.fill(cid(a, "e"), more, 100.0)
+        env.ex.reconcile()
+        assert terms(env, cid(a, "sl", n)) == ("sell", "STOP_MARKET", total, 99.0, True, "open")
+        assert [status(env, cid(a, "sl", k)) for k in range(n)] == ["canceled"] * n
+        assert [o["cid"] for o in env.store.orders(tid(a), ("sl", "be"), active_only=True)] == [cid(a, "sl", n)]
+    placed = [c for k, c in env.x.calls if k == "place"]
+    assert len(placed) == len(set(placed))                    # each client id sent once: none reused
+    assert all(c.startswith("u2a-") and len(c) <= 36 for c in env.fx.orders)
+    env.restart()
+    env.ex.reconcile()                                        # the current generation is looked up, not sent again
+    assert [c for k, c in env.x.calls if k == "place"] == placed
+
+
+def test_an_old_stop_generation_whose_cancel_fails_is_swept_and_the_current_one_kept(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()
+    env.fx.fill(cid(a, "e"), 30.0, 100.0)
+    real = env.fx.cancel
+    monkeypatch.setattr(env.fx, "cancel", failing(real, cid(a, "sl"), ExchangeError("cancel: NetworkError")))
+    acts = env.ex.reconcile()                                 # the new stop stands; the old one's cancel fails
+    assert any("cancel failed" in s and cid(a, "sl") in s for s in acts)
+    assert status(env, cid(a, "sl")) == "open" and status(env, cid(a, "sl", 1)) == "open"
+    monkeypatch.setattr(env.fx, "cancel", real)
+    acts = env.ex.reconcile()                                 # the sweep cancels it, not the current generation
+    assert any(f"orphan {cid(a, 'sl')} cancelled" in s for s in acts)
+    assert status(env, cid(a, "sl")) == "canceled" and status(env, cid(a, "sl", 1)) == "open"
+
+
+# an entry lookup that comes back empty (or lower) after a fill never abandons the position
+
+@pytest.mark.parametrize("lost", [None, {"status": "canceled", "filled": 0.0, "avg": 0.0}], ids=["none", "no-fill"])
+def test_a_lost_entry_lookup_after_the_fill_keeps_the_trade_and_its_protection(env, monkeypatch, lost):
+    a = filled(env)                                           # long 50 @ 100, protected; the entry is done
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", lambda s, c: lost if c == cid(a, "e") else real(s, c))
+    for _ in range(2):
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()                                    # the position confirms the stored fill
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"], t["closed_at"]) == ("open", 50.0, None)
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    assert {cid(a, leg) for leg in ("sl", "t1", "t2")} <= env.store.active_cids()
+    assert env.out.sent == []
+    monkeypatch.setattr(env.fx, "order", real)
+    env.fx.set_mark(SYM, 98.9)                                # its stop closes it: booked, so the kill switch sees it
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(-55.0)
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "canceled"
+
+
+def test_a_lost_entry_lookup_never_sends_a_partly_filled_entry_again(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)                     # 20 of 50; the rest still rests
+    env.ex.reconcile()
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", lambda s, c: None if c == cid(a, "e") else real(s, c))
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == 1                       # an entry with a fill is never sent again
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"]) == ("open", 20.0)
+    assert status(env, cid(a, "e")) == "open" and status(env, cid(a, "sl")) == "open"
+    assert env.store.orders(tid(a), ("e",))[0]["active"] == 1
+
+
+def test_a_lost_entry_lookup_with_a_flat_position_alerts_and_touches_nothing(env, monkeypatch):
+    a = filled(env)
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", lambda s, c: None if c == cid(a, "e") else real(s, c))
+    env.fx.set_mark(SYM, 98.9)                                # the stop fills while the entry lookup comes back empty
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"]) == ("open", 50.0)
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "open"   # nothing cancelled on a guess
+    assert [m for m in alerts(env, "does not confirm") if SYM in m]
+    monkeypatch.setattr(env.fx, "order", real)
+    env.ex.reconcile()                                        # the lookup is back: booked as usual
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(-55.0)
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "canceled"
+
+
+def test_a_lost_entry_lookup_while_booking_never_books_less_than_the_fill(env, monkeypatch):
+    a = filled(env)
+    env.fx.place_market_reduce(SYM, "sell", 50.0, "manual-mh")   # closed by hand at the mark 100
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()                                        # flat, unexplained: alerted, not booked yet
+    env.clock.t += 30 * SEC
+    real, seen = env.fx.order, []
+
+    def order(s, c):
+        if c == cid(a, "e"):
+            seen.append(c)
+            if len(seen) > 1:                                 # the trade's own lookup works, the booking's do not
+                return None
+        return real(s, c)
+    monkeypatch.setattr(env.fx, "order", order)
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"]) == ("closed", 50.0)
+    assert t["pnl_usdt"] == pytest.approx(-50.0)              # the 50 closed outside the trade, valued at the stop 99
+
+
+# Binance -2021 ("would immediately trigger") by its code, never by a substring of the error text
+
+def test_a_plain_stop_error_is_not_read_as_crossed_when_the_id_hash_starts_with_2021(env):
+    a = at_2021(env)
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)                               # filled; the stop at 99 is not crossed
+    env.x.fail_next("sl", "lost")                             # "place u2a-2021abdb2cd11cd8-sl: RequestTimeout: ..."
+    env.ex.reconcile()
+    assert cid(a, "mh") not in env.fx.orders and env.fx.position(SYM) == (50.0, 100.0)
+    assert [m for m in alerts(env, "UNPROTECTED") if SYM in m] and not alerts(env, "crossed")
+    env.ex.reconcile()
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+
+
+def test_a_failed_lookup_of_a_standing_stop_keeps_it(env, monkeypatch):
+    a = at_2021(env)
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 50.0, 100.0)                     # no mark price: a market close would fail here
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "open"
+    monkeypatch.setattr(env.fx, "order", failing(env.fx.order, cid(a, "sl"),
+                                                 ExchangeError(f"order {cid(a, 'sl')}: NetworkError: reset")))
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "open" and cid(a, "sl") in env.store.active_cids()
+    assert cid(a, "mh") not in env.fx.orders and not alerts(env, "crossed")
+    assert [m for m in alerts(env, "UNPROTECTED") if SYM in m]
+
+
+# TP2 after TP1; a target that cannot be placed is alerted
+
+def test_a_tp2_missing_when_tp1_fills_is_placed_after_tp1_and_its_failures_are_alerted(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.rejects["t2"] = 'binance {"code":-4016,"msg":"Limit price can\'t be higher than 101.9."}'
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()                                        # SL and TP1 stand, TP2 is refused
+    assert [m for m in alerts(env, cid(a, "t2")) if "-4016" in m]
+    env.fx.set_mark(SYM, 101.5)                               # TP1 fills: BE
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "tp1" and status(env, cid(a, "be")) == "open"
+    del env.x.rejects["t2"]
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()                                        # TP2 goes out after TP1; TP1 never again
+    assert terms(env, cid(a, "t2")) == ("sell", "LIMIT", 25.0, 102.0, True, "open")
+    assert env.x.sent(cid(a, "t1")) == 1
+    env.fx.set_mark(SYM, 102.5)
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(25 * 1.5 + 25 * 2.0)
+
+
+def test_tp1_is_never_sent_again_after_it_filled(env, monkeypatch):
+    a = filled(env)
+    env.fx.set_mark(SYM, 101.5)                               # TP1 fills
+    env.ex.reconcile()
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", lambda s, c: None if c == cid(a, "t1") else real(s, c))
+    env.ex.reconcile()                                        # its lookup comes back empty: still not placed again
+    assert env.x.sent(cid(a, "t1")) == 1 and env.x.sent(cid(a, "t2")) == 1
+
+
+def test_the_targets_are_not_rebuilt_after_tp1_when_the_fill_grows(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()                                        # SL 20, TP1 10, TP2 10
+    env.fx.set_mark(SYM, 101.5)                               # TP1 fills; the rest of the entry is cancelled ...
+    real_cancel, real_order = env.fx.cancel, env.fx.order
+
+    def cancel(symbol, c):
+        if c == cid(a, "e"):
+            env.fx.fill(c, 10.0, 100.0)                       # ... once 10 more filled
+        real_cancel(symbol, c)
+    monkeypatch.setattr(env.fx, "cancel", cancel)
+    env.ex.reconcile()
+    monkeypatch.setattr(env.fx, "cancel", real_cancel)
+    monkeypatch.setattr(env.fx, "order", lambda s, c: None if c == cid(a, "t1") else real_order(s, c))
+    env.ex.reconcile()                                        # the fill grew to 30, TP1's lookup comes back empty
+    assert env.trade(a)["filled_qty"] == 30.0 and env.fx.position(SYM) == (20.0, 100.0)
+    assert cid(a, "t1", 1) not in env.fx.orders and env.x.sent(cid(a, "t1")) == 1
+    assert status(env, cid(a, "t2")) == "open" and cid(a, "t2", 1) not in env.fx.orders
+    assert [o["cid"] for o in env.store.orders(tid(a), ("t1", "t2"), active_only=True)] == [cid(a, "t1"), cid(a, "t2")]
+    assert terms(env, cid(a, "be", 1)) == ("sell", "STOP_MARKET", 20.0, 100.0, True, "open")
+
+
+# the money-safety branches of reconcile, one scenario each
+
+def test_a_position_against_the_trade_is_alerted_and_not_touched(env):
+    a = filled(env)                                           # long 50 @ 100, protected
+    env.fx.place_limit(SYM, "sell", 60.0, 100.0, "manual-e")  # by hand: fills at the mark, short 10
+    before = {c: (o.status, float(o.qty)) for c, o in env.fx.orders.items()}
+    placed = [c for c in env.x.calls if c[0] == "place"]
+    env.ex.reconcile()
+    assert env.fx.position(SYM)[0] == -10.0 and env.trade(a)["status"] == "open"
+    assert {c: (o.status, float(o.qty)) for c, o in env.fx.orders.items()} == before
+    assert [c for c in env.x.calls if c[0] == "place"] == placed
+    assert [m for m in alerts(env, "against") if SYM in m]
+
+
+def test_a_flat_position_cancels_the_working_rest_of_the_entry_and_closes(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()                                        # protects 20; the rest of the entry still rests
+    env.fx.fill(cid(a, "sl"), 20.0, 98.9)                     # the stop closes the 20
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "canceled"             # it cannot reopen the stopped-out position
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"]) == ("closed", 20.0)
+    assert t["pnl_usdt"] == pytest.approx(20 * (98.9 - 100.0))
+
+
+def test_a_fill_that_races_the_cancel_of_the_rest_is_protected_not_closed(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()
+    env.fx.fill(cid(a, "sl"), 20.0, 98.9)                     # flat: the rest of the entry is cancelled ...
+    real = env.fx.cancel
+
+    def cancel(symbol, c):
+        if c == cid(a, "e"):
+            env.fx.fill(c, 10.0, 100.0)                       # ... but 10 more fill before the cancel lands
+        real(symbol, c)
+    monkeypatch.setattr(env.fx, "cancel", cancel)
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "open" and env.fx.position(SYM) == (10.0, 100.0)
+    monkeypatch.setattr(env.fx, "cancel", real)
+    env.ex.reconcile()                                        # the next wake protects the 10
+    assert terms(env, cid(a, "sl", 1)) == ("sell", "STOP_MARKET", 10.0, 99.0, True, "open")
+    assert env.trade(a)["filled_qty"] == 30.0
+
+
+def test_the_rest_of_a_partly_filled_entry_is_cancelled_at_the_expiry_backstop(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()
+    env.clock.t = a["t"] + 25 * HOUR                          # expiry_h 24 + 1 h after the ARMED's bar
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "canceled"
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 20.0, 99.0, True, "open")
+    assert (env.trade(a)["status"], env.trade(a)["filled_qty"]) == ("open", 20.0)
+
+
+def test_tp1_retires_the_working_rest_of_the_entry(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()                                        # SL 20, TP1 10, TP2 10; the rest of the entry rests
+    env.fx.set_mark(SYM, 101.5)                               # TP1 fills
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "canceled" and env.trade(a)["status"] == "tp1"
+    assert terms(env, cid(a, "be")) == ("sell", "STOP_MARKET", 10.0, 100.0, True, "open")
+
+
+def test_an_event_that_fails_is_returned_and_alerted_and_the_others_go_on(env, monkeypatch):
+    a, b = armed(SYM), armed(SYM2)
+    real = env.fx.rules
+
+    def rules(symbol):
+        if symbol == SYM:
+            raise RuntimeError("rules: a bug")
+        return real(symbol)
+    monkeypatch.setattr(env.fx, "rules", rules)
+    assert env.ex.on_events([a, b]) == [a["id"]]
+    assert env.trade(a) is None and status(env, cid(b, "e")) == "open"
+    assert [m for m in env.out.sent if SYM in m and "RuntimeError" in m and "retried" in m]
+    monkeypatch.setattr(env.fx, "rules", real)
+    assert env.ex.on_events([a]) == []                        # handed on again: placed
+    assert status(env, cid(a, "e")) == "open"
+
+
+def test_reconcile_protects_trades_while_the_day_start_balance_is_unavailable(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)                               # fills
+    env.clock.t = (T0 // DAY + 1) * DAY + 15 * SEC            # a new UTC day: its start balance is read first ...
+
+    def down():
+        raise ExchangeError("balance: NetworkError")
+    monkeypatch.setattr(env.fx, "balance_usdt", down)
+    acts = env.ex.reconcile()                                 # ... and fails: the trade is protected all the same
+    assert any("day start balance unavailable" in s for s in acts)
+    assert status(env, cid(a, "sl")) == "open"
+    assert [m for m in alerts(env, "kill_check failed") if "NetworkError" in m]
+    assert env.store.day("2026-11-13") is None
+
+
+def test_a_failing_sweep_of_one_symbol_does_not_stop_the_others(make, monkeypatch):
+    env = make(symbols=(SYM, SYM2))
+    o1, o2 = "u2a-0123456789abcdef-e", "u2a-fedcba9876543210-e"
+    env.fx.place_limit(SYM, "buy", 1.0, 50.0, o1)
+    env.fx.place_limit(SYM2, "buy", 1.0, 50.0, o2)
+    real = env.fx.open_orders
+
+    def open_orders(symbol):
+        if symbol == SYM:
+            raise ExchangeError("open orders BTCUSDT: NetworkError")
+        return real(symbol)
+    monkeypatch.setattr(env.fx, "open_orders", open_orders)
+    acts = env.ex.reconcile()
+    assert any(SYM in s and "orphan sweep failed" in s for s in acts)
+    assert status(env, o1) == "open" and status(env, o2) == "canceled"
+
+
+def test_a_sweep_that_raises_is_alerted_and_reconcile_still_returns(make, monkeypatch):
+    env = make(symbols=(SYM,))
+
+    def position(symbol):
+        raise RuntimeError("position: a bug")
+    monkeypatch.setattr(env.fx, "position", position)
+    acts = env.ex.reconcile()
+    assert any("sweep failed" in s for s in acts)
+    assert [m for m in alerts(env, "sweep failed") if "RuntimeError" in m]
+
+
+def test_an_entry_recorded_but_never_sent_is_dropped_by_its_cancelled(env):
+    a = armed()                                               # a crash between the trade's record and its send
+    env.store.open_trade(tid(a), SYM, 1, 50.0, 100.0, 99.0, 101.5, 102.0, 100.0, a["t"], env.clock.t)
+    env.ex.on_events([cancelled(a)])
+    env.ex.reconcile()
+    assert cid(a, "e") not in env.fx.orders and ("place", cid(a, "e")) not in env.x.calls
+    assert env.trade(a)["status"] == "cancelled"

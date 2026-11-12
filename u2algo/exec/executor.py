@@ -17,11 +17,16 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
   - entry: sent again if it never landed, then read back at once (it may fill on placement). A fill → protection for
     the filled qty: STOP_MARKET reduceOnly at the stop, then TP1 / TP2 LIMIT reduceOnly (``split_tp``; one TP for a
     single target). The stop goes first and the targets follow only once it stands. A larger fill replaces them under
-    new client ids, the old stop cancelled only once the new one stands.
+    new client ids (a new generation, ``ExecStore``), the old stop cancelled only once the new one stands.
+  - an entry with a fill is never sent again. A lookup of it that comes back empty, or below the stored fill (Binance
+    never lowers a fill), keeps the stored fill while the position confirms the trade's direction; otherwise nothing
+    is touched and it is alerted, retried on the next wake. A booking never counts less than the stored fill either.
   - TP1 filled → the rest of the entry is cancelled and, with ``move_sl_to_be``, a STOP_MARKET reduceOnly at the entry
-    replaces the stop (placed before the old one is cancelled).
-  - a stop the price already crossed (Binance -2021 "would immediately trigger") and max hold (``max_hold_h`` after the
-    executor first saw the fill) → MARKET reduceOnly close (leg ``mh``), sent before the children are cancelled.
+    replaces the stop (placed before the old one is cancelled). A TP2 the exchange does not have is still sent after
+    TP1; TP1 never again. A target that is not placed is alerted.
+  - a stop the price already crossed (``StopWouldTrigger``: Binance -2021 "would immediately trigger", by its code) and
+    max hold (``max_hold_h`` after the executor first saw the fill) → MARKET reduceOnly close (leg ``mh``), sent before
+    the children are cancelled. A failed lookup of a standing stop is alerted ``UNPROTECTED`` and the stop is kept.
   - flat after a fill → every child cancelled, the record closed with its realized PnL: the exit fills against the
     entry's average, no fees. A flat read the trade's own exit fills do not explain (a close by hand, a liquidation,
     or a position read that lags a fill or comes back empty) cancels nothing and is alerted; the trade is booked only
@@ -56,7 +61,7 @@ import math
 from datetime import datetime, timezone
 from typing import Callable, Iterable, Optional
 
-from u2algo.exec.exchange import CID_PREFIX, Exchange, ExchangeError, is_stop_id
+from u2algo.exec.exchange import CID_PREFIX, Exchange, ExchangeError, StopWouldTrigger, is_stop_id
 from u2algo.exec.sizing import round_price, size, split_tp
 from u2algo.exec.store import ExecStore
 from u2algo.parts.tp import fill_targets
@@ -70,7 +75,6 @@ MAX_CONCURRENT = 2                  # trades resting or open
 DAILY_LOSS_FRAC = 0.02              # of the UTC day's start balance
 EXPIRY_SLACK_MS = HOUR_MS           # the entry backstop: this long after lifecycle.expiry_h from the ARMED's bar
 FLAT_CONFIRM_MS = 30_000            # a flat read the trade's exits do not explain is booked on one this long after it
-STOP_CROSSED = "-2021"              # Binance: "Order would immediately trigger"
 ACTIVE = ("resting", "open", "tp1")
 UNSUPPORTED = ("be_at_r", "close_at_utc_h")
 NO_ORDER = {"status": "canceled", "filled": 0.0, "avg": 0.0}
@@ -218,12 +222,17 @@ class Executor:
     def _trade(self, t: dict) -> list[str]:
         sym, d, now, lc = t["symbol"], t["dir"], self.now_ms(), self.recipe.lifecycle
         e_row = self.store.orders(t["id"], ("e",))[0]
-        expired = now >= self._deadline(t["armed_t"])
-        if e_row["active"] and not expired:
+        expired, acts = now >= self._deadline(t["armed_t"]), []
+        if e_row["active"] and not expired and not t["filled_qty"]:
             e = self._ensure(sym, e_row, read_back=True)
-        else:                                               # not wanted, or past the backstop: looked up, never sent
-            e = (self.x.order(sym, e_row["cid"]) if e_row["sent"] else None) or NO_ORDER
-        working, filled, acts = e["status"] == "open", e["filled"], []
+        else:                                   # not wanted, past the backstop, or it filled: looked up, never sent
+            e = self.x.order(sym, e_row["cid"]) if e_row["sent"] else None
+            if t["filled_qty"] and (e is None or e["filled"] < t["filled_qty"]):
+                e, acts = self._lost_entry(t, e_row, e)
+                if e is None:
+                    return acts
+            e = e or NO_ORDER
+        working, filled = e["status"] == "open", e["filled"]
         if not working and e_row["active"]:
             self.store.set_order(e_row["cid"], active=0)
             e_row["active"] = 0
@@ -255,6 +264,20 @@ class Executor:
             return acts + self._market_close(t, "max hold")
         return acts + self._protect(t, pos, filled, e_row if working and e_row["active"] else None)
 
+    def _lost_entry(self, t: dict, e_row: dict, e: Optional[dict]) -> tuple[Optional[dict], list[str]]:
+        """The entry's lookup came back empty, or with less than the fill it reported before (Binance never lowers a
+        fill): the stored fill stands while the position confirms it (the entry state to go on with); otherwise
+        nothing is touched and it is alerted (``None``)."""
+        sym, d = t["symbol"], t["dir"]
+        pos = self.x.position(sym)[0]
+        what = (f"{sym}: entry {e_row['cid']} looked up with {'nothing' if e is None else e['filled']}, below its "
+                f"fill {t['filled_qty']}")
+        if pos * d <= 0:
+            return None, [self._alert(f"{what}; position {pos} does not confirm trade {t['id']} ({SIDE[d]}): nothing "
+                                      f"touched, retried on the next wake")]
+        state = {"status": "open" if e_row["active"] else "closed", "filled": t["filled_qty"], "avg": t["entry"]}
+        return state, [f"{what}; position {pos} confirms it: the stored fill stands"]
+
     def _filled(self, t: dict, filled: float, now: int) -> dict:
         fields = {"filled_qty": filled}
         if t["opened_at"] is None:
@@ -279,7 +302,7 @@ class Executor:
         be = t["status"] == "tp1" and self.recipe.lifecycle.move_sl_to_be
         stop_acts, stands = self._stop(t, abs(pos), "be" if be else "sl", t["entry"] if be else t["sl"])
         acts += stop_acts
-        if stands and t["status"] != "tp1":
+        if stands:
             acts += self._targets(t, filled, tps, states)
         return acts
 
@@ -305,7 +328,7 @@ class Executor:
 
     def _stop_failed(self, t: dict, o: dict, err: ExchangeError) -> list[str]:
         sym = t["symbol"]
-        if STOP_CROSSED in str(err):
+        if isinstance(err, StopWouldTrigger):               # a placement refused as crossed, never a failed lookup
             acts = [self._alert(f"{sym}: stop {o['price']} already crossed ({err}); closing at market")]
             self.store.set_order(o["cid"], active=0)
             return acts + self._market_close(t, "stop crossed")
@@ -313,9 +336,11 @@ class Executor:
                             f"retried on the next wake")]
 
     def _targets(self, t: dict, filled: float, tps: list[dict], states: dict) -> list[str]:
-        """TP1 / TP2 for the filled qty; rebuilt under new ids while the fill grows and no target has filled."""
-        sym, acts = t["symbol"], []
-        if filled > sum(o["qty"] for o in tps) and not any((s or NO_ORDER)["filled"] for s in states.values()):
+        """TP1 / TP2 for the filled qty; rebuilt under new ids while the fill grows and no target has filled. After TP1
+        only a TP2 the exchange does not have is sent (again), never TP1. A target not placed is alerted."""
+        sym, acts, after_tp1 = t["symbol"], [], t["status"] == "tp1"
+        if not after_tp1 and filled > sum(o["qty"] for o in tps) and not any((s or NO_ORDER)["filled"]
+                                                                             for s in states.values()):
             acts += [self._retire(sym, o, "resized") for o in tps]
             q1, q2 = split_tp(filled, self.recipe.lifecycle.tp1_close_pct, self.x.rules(sym), t["tp2"] is None)
             side = _exit_side(t["dir"])
@@ -324,13 +349,14 @@ class Executor:
                 tps.append(self.store.add_order(t["id"], "t2", side, q2, t["tp2"]))
             states = {}
         for o in tps:
-            if states.get(o["cid"]) is not None:
-                continue                                    # on the exchange (looked up this wake)
+            if states.get(o["cid"]) is not None or (after_tp1 and o["leg"] == "t1"):
+                continue                                    # on the exchange (looked up this wake), or TP1 is done
             try:
                 self._send(sym, o)
                 acts.append(f"{sym}: target {o['cid']} LIMIT reduceOnly {o['qty']} @ {o['price']}")
             except ExchangeError as e:
-                acts.append(f"{sym}: target {o['cid']} not confirmed; looked up and retried on the next wake: {e}")
+                acts.append(self._alert(f"{sym}: target {o['cid']} ({o['qty']} @ {o['price']}) not confirmed; looked "
+                                        f"up and retried on the next wake: {e}"))
         return acts
 
     def _market_close(self, t: dict, why: str) -> list[str]:
@@ -379,7 +405,7 @@ class Executor:
         sym, d = t["symbol"], t["dir"]
         state = {o["cid"]: (self.x.order(sym, o["cid"]) if o["sent"] else None) or NO_ORDER for o in rows}
         entry = state[t["entry_cid"]]
-        filled, avg = entry["filled"], entry["avg"] or t["entry"]
+        filled, avg = max(entry["filled"], t["filled_qty"]), entry["avg"] or t["entry"]   # a lookup never lowers it
         exits = [state[o["cid"]] for o in rows if o["leg"] != "e"]
         pnl = d * sum(s["filled"] * (s["avg"] - avg) for s in exits if s["filled"])
         rest = filled - sum(s["filled"] for s in exits)
