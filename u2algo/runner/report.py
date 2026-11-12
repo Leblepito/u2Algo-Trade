@@ -21,8 +21,8 @@ the last ``days`` days against a backtest replay of the same days, per symbol:
   ``status``, ``r``, ``close_t``; floats within a relative 1e-9). A paper position left ``open`` whose backtest twin
   closed shows as ``differs`` on ``status``.
 - Exit 1 when a symbol's replay failed (the others are still reported), else 0, mismatches or not.
-- A recipe that sets the cross-symbol ``lifecycle.max_open_same_dir`` is refused (exit 2): the per-symbol replay cannot
-  apply it (``u2algo.parts.portfolio.per_symbol_only``).
+- A recipe that sets the cross-symbol ``lifecycle.max_open_same_dir`` or ``filters.rel_strength`` is refused (exit 2):
+  the per-symbol replay cannot apply it (``u2algo.parts.portfolio.per_symbol_only``).
 
 The recipe and TF are arguments because the state does not record which champion wrote it (``docs/runner.md``).
 """

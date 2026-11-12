@@ -93,7 +93,11 @@ open across the run's symbols at its open time; its trade is dropped, a refused 
 included, and FILLED / SKIPPED keep the replay's counts; ``u2algo.parts.portfolio.cap_same_dir``, applied once over all
 symbols' results in ``u2algo.__main__._run_symbols``). Slot-effect approximation: the replay is not re-run, so the
 refused fill's symbol stays busy in its own replay for the refused position's life (limits it SKIPPED, or fills it could
-have taken, in that time are not simulated).
+have taken, in that time are not simulated). WEAK_RS (``filters.rel_strength``, the same kind of post-pass, applied
+before the cap so a dropped fill takes no slot): a fill dropped because its symbol is not among the top_k (long) /
+bottom_k (short) of the run's symbols ranked by the return close[L] / close[L - lookback_h h] - 1 of their 1h closes,
+L = the last 1h bar closed at or before the fill's open (ret desc, name asc), or because its own symbol has no such
+return (fail closed); same counting and slot-effect approximation (``u2algo.parts.portfolio.rel_strength``).
 
 ``SymbolResult.events`` logs the lifecycle for the paper runner (``u2algo.runner.paper``), in engine order, each at the
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,

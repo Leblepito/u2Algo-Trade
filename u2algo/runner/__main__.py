@@ -5,7 +5,7 @@ Wakes at start, then at each entry-TF close + 15 s (UTC-aligned); each wake is o
 current month fetched), with the state in ``state/paper.sqlite`` under the working directory and Telegram notifications
 when ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID`` are set (log-only otherwise; see ``.env.example``). ``--once``: one
 wake, then exit. Ctrl+C stops the loop. No exchange keys, no orders. A recipe that sets the cross-symbol
-``lifecycle.max_open_same_dir`` is refused (exit 2): the per-symbol replay cannot apply it
+``lifecycle.max_open_same_dir`` or ``filters.rel_strength`` is refused (exit 2): the per-symbol replay cannot apply it
 (``u2algo.parts.portfolio.per_symbol_only``).
 
 ``python -m u2algo.runner report {--daily,--drift} ...``: the paper reports (``u2algo.runner.report``). Running the
