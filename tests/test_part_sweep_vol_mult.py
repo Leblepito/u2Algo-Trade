@@ -421,8 +421,9 @@ def _base_raw(name="gen/e1-i6-s3-regime-2", **trig):
 def test_sweep_vol_mult_is_the_last_trigger_field_and_defaults_to_off():
     f = dataclasses.fields(Trigger)
     assert f[-1].name == "sweep_vol_mult" and f[-1].default is None
-    assert [x.name for x in f[:-1]] == ["kind", "tf", "swing_len", "wait_bars", "body_max", "wick_mult", "wick_min",
-                                        "sweep_tf", "disp_bars"]
+    # the positional fields (squeeze_breakout's keyword-only box_bars / squeeze_ratio / vol_mult sit before it)
+    assert [x.name for x in f if not x.kw_only][:-1] == ["kind", "tf", "swing_len", "wait_bars", "body_max",
+                                                         "wick_mult", "wick_min", "sweep_tf", "disp_bars"]
 
 
 @pytest.mark.parametrize("name", sorted(PINNED_HASHES))

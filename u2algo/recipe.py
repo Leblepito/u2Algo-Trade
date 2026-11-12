@@ -54,6 +54,14 @@ with any other kind is an error: the pin's earliest same-direction sweep candle 
 mean volume of the 20 sweep_tf rows before it, else the pin emits no setup, funnel ``NO_VOL_SPIKE``;
 ``u2algo.parts.trigger``) may be absent from the trigger block (= null = off) and is then left out of the hash.
 
+The ``trigger.kind`` value ``squeeze_breakout`` (``u2algo.parts.trigger``: the first closed trigger.tf bar closing
+outside a box of ``box_bars`` bars that all sat in an ATR squeeze, on a volume spike) uses the three scalar trigger keys
+``box_bars`` (an integer > 0), ``squeeze_ratio`` and ``vol_mult`` (numbers > 0); bool rejected. They are required
+(non-null) for this kind and must be null for every other kind; they may be absent from the trigger block (= null) and
+are then left out of the hash, so every existing recipe keeps its hash. With squeeze_breakout every other optional
+trigger key must be null; ``swing_len`` stays required (> 0), unused by the trigger itself (read by the ``HTF_LIQ``
+pool). Any trigger.tf (``run_symbol`` needs a multiple of the entry TF). A new enum value, appended last.
+
 The block ``filters.atr_regime`` ``{tf, len, median_len, lo, hi}`` (all five required, no other key; tf an interval,
 len and median_len integers > 0, lo a number > 0, hi a number > lo; bool rejected): a setup arms only when the ratio of
 the RMA true-range ATR(len) of the last ``tf`` bar closed by the arming entry bar's close over the median of that ATR on
@@ -77,7 +85,8 @@ import yaml
 from u2algo.kronos.predictor import MAX_CONTEXT as KRONOS_MAX_CONTEXT
 from u2algo.timeframes import TF_MS
 
-TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", "prior_day_deviation")
+TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", "prior_day_deviation",
+                 "squeeze_breakout")
 STRUCTURE_KINDS = ("none", "choch")
 ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
 PRICES = ("touch", "ce")
@@ -98,6 +107,11 @@ class Trigger:
     wick_min: Optional[float]
     sweep_tf: Optional[str]
     disp_bars: Optional[int]
+    # keyword-only, declared before sweep_vol_mult: the earlier keys keep their positional order and sweep_vol_mult
+    # stays last (squeeze_breakout's box_bars / squeeze_ratio / vol_mult)
+    box_bars: Optional[int] = field(default=None, kw_only=True)
+    squeeze_ratio: Optional[float] = field(default=None, kw_only=True)
+    vol_mult: Optional[float] = field(default=None, kw_only=True)
     sweep_vol_mult: Optional[float] = None
 
 
@@ -243,7 +257,8 @@ _INTERVAL = _enum(*TF_MS)
 SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     Trigger: {"kind": _enum(*TRIGGER_KINDS), "tf": _INTERVAL, "swing_len": _int, "wait_bars": _opt(_int),
               "body_max": _opt(_float), "wick_mult": _opt(_float), "wick_min": _opt(_float),
-              "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int), "sweep_vol_mult": _opt(_float)},
+              "sweep_tf": _opt(_INTERVAL), "disp_bars": _opt(_int), "sweep_vol_mult": _opt(_float),
+              "box_bars": _opt(_int), "squeeze_ratio": _opt(_float), "vol_mult": _opt(_float)},
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
     Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
@@ -259,7 +274,8 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
                 "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
 }
 # keys that may be absent (= null = the default, off)
-_OPTIONAL = {Trigger: {"sweep_vol_mult"}, Entry: {"fvg_body_min"}, TakeProfit: {"max_rr", "single_target"},
+_OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult"}, Entry: {"fvg_body_min"},
+             TakeProfit: {"max_rr", "single_target"},
              Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
@@ -269,8 +285,10 @@ _TRIGGER_USES = {"htf_wick": {"wait_bars", "body_max", "wick_mult", "wick_min"},
                  "pin_sweep": {"body_max", "wick_mult", "wick_min", "disp_bars"},
                  "asian_range_sweep": set(),
                  "bos_displacement": set(),
-                 "prior_day_deviation": set()}
-_TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars", "sweep_vol_mult"}
+                 "prior_day_deviation": set(),
+                 "squeeze_breakout": {"box_bars", "squeeze_ratio", "vol_mult"}}
+_TRIGGER_OPTIONAL = {"wait_bars", "body_max", "wick_mult", "wick_min", "sweep_tf", "disp_bars", "sweep_vol_mult",
+                     "box_bars", "squeeze_ratio", "vol_mult"}
 _PIN_MAY_SET = {"sweep_tf", "sweep_vol_mult"}           # pin_sweep: null or set; every other kind: null
 _BREAK_WINDOW_KINDS = ("htf_wick", "bos_displacement")  # kinds whose setups carry a break-candle window
 
@@ -328,6 +346,8 @@ def _consistency(r: Recipe) -> list:
                     ("trigger.body_max", r.trigger.body_max), ("trigger.wick_mult", r.trigger.wick_mult),
                     ("trigger.wick_min", r.trigger.wick_min), ("trigger.disp_bars", r.trigger.disp_bars),
                     ("trigger.sweep_vol_mult", r.trigger.sweep_vol_mult),
+                    ("trigger.box_bars", r.trigger.box_bars), ("trigger.squeeze_ratio", r.trigger.squeeze_ratio),
+                    ("trigger.vol_mult", r.trigger.vol_mult),
                     ("structure.window_h", r.structure.window_h), ("tp.min_rr", r.tp.min_rr),
                     ("tp.max_rr", r.tp.max_rr),
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
@@ -449,13 +469,15 @@ def recipe_hash(r: Recipe) -> str:
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``filters.atr_regime`` / ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` /
     ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` /
-    ``trigger.sweep_vol_mult`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
+    ``trigger.sweep_vol_mult`` / ``trigger.box_bars`` / ``trigger.squeeze_ratio`` / ``trigger.vol_mult`` is left out, as
+    before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("filters", "atr_regime"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
                    ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"),
-                   ("tp", "max_rr"), ("trigger", "sweep_vol_mult")):
+                   ("tp", "max_rr"), ("trigger", "sweep_vol_mult"), ("trigger", "box_bars"),
+                   ("trigger", "squeeze_ratio"), ("trigger", "vol_mult")):
         if d[sec][k] is None:
             del d[sec][k]
     if d["tp"]["single_target"] is not True:

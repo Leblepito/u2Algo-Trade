@@ -38,7 +38,17 @@ trigger.tf bars incomplete on their grid or of zero height / NaN — always the 
 and NO_DEVIATION (a prior-day range, but no bar of the day with a wick beyond its high / low and a close back inside);
 each of its setups is SEEN on the entry bar opening at its trigger bar's close (none: dropped, never SEEN) and carries
 the prior-day range, which ``Targets.pick`` receives at arming (``rng``) for the tp pool tags RANGE_EQ / RANGE_EXT
-(``u2algo.parts.tp.range_levels``; every other setup passes nan, which no pick selects).
+(``u2algo.parts.tp.range_levels``; every other setup passes nan, which no pick selects). ``trigger.kind``
+``squeeze_breakout`` counts ``trigger.tf`` bars whose close lies within the entry data (t[0] <= close < t[-1] + entry
+TF), in this order: NO_SQUEEZE (the box W(k) = the box_bars trigger.tf rows before bar k is not usable: k < box_bars,
+a ratio RMA ATR(14) / median of that ATR on the 500 rows before (``u2algo.parts.filters.regime_ratio``) in W(k) NaN or
+>= squeeze_ratio, a NaN high / low in W(k), max high <= min low, or a row of W(k) that is itself a close outside its
+own squeezed box — volume not read for that, so only the first close outside a box counts and a break failing the
+volume test uses the box up too), NO_BREAK (close[k] inside [min low, max high] of W(k), or NaN) and VOL_LT_MULT
+(volume[k] below vol_mult x the mean volume of the 20 trigger.tf rows before k, or fewer than 20 such rows, a NaN in
+them or on bar k, or a mean <= 0); a passing bar is SEEN on the entry bar opening at its close (none: dropped, never
+SEEN), its level the opposite box edge (sl anchor ``level``) and its box (``Setup.box_hi`` / ``box_lo``) carried for
+the entry zone (``u2algo.parts.trigger``).
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its

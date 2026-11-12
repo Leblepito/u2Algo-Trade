@@ -49,6 +49,21 @@
   (a later one replaces / takes an earlier pending one in the engine). Funnel, per UTC day D with at least one
   trigger.tf bar: ``NO_PRIOR_RANGE`` (no range — the first day of the data always; D emits nothing), ``NO_DEVIATION``
   (a range, no qualifying bar). The range is complete at d0, before any bar of D opens.
+- ``squeeze_breakout`` (H-e3-i1-seed-1, S3 volatility compression -> expansion; efloud_trade_agents_team.md:149
+  'BREAKOUT: ATR spike + vol spike + structure break post-consolidation'): on df = the closed ``trigger.tf`` bars,
+  ratio = ``u2algo.parts.filters.regime_ratio(df, 14, 500)`` (``SQUEEZE_ATR_LEN`` / ``SQUEEZE_MEDIAN_LEN``: the e2-i6
+  atr_regime constants, not recipe keys), N = ``trigger.box_bars``, W(k) = rows k - N .. k - 1, box_hi(k) / box_lo(k)
+  = max high / min low over W(k). Row b is a box break when b >= N, every ratio in W(b) < ``squeeze_ratio`` (NaN
+  fails), box_hi(b) > box_lo(b) and close[b] > box_hi(b) or < box_lo(b); volume is not read for it. Each trigger.tf bar
+  k whose close lies in [t[0], t[-1] + entry TF) counts, in this order: ``NO_SQUEEZE`` (k < N, a ratio in W(k) NaN or
+  >= squeeze_ratio, a NaN high / low in W(k), box_hi <= box_lo, or a box break among the rows of W(k): only the first
+  close outside a box counts, a break failing the volume test uses the box up too), ``NO_BREAK`` (box_lo <= close[k]
+  <= box_hi, or close[k] NaN), ``VOL_LT_MULT`` (not ``_vol_spike(volume, k, vol_mult)``: VOL_SMA_LEN 20 trigger.tf
+  rows before k, fail-closed), else a setup: dir = +1 when close[k] > box_hi else -1, key = t[k], ext = low[k] (long)
+  / high[k] (short), level = box_lo (long) / box_hi (short) — the opposite box edge, sl anchor ``level`` — and the box
+  (box_hi, box_lo) (nan for every other kind), anchor_t = t[k] + trigger.tf, registered on the entry bar opening
+  exactly at t[k] + trigger.tf (none → dropped, never SEEN); no break window. Only bars closed by the registration
+  bar's open are read.
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
@@ -62,9 +77,11 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 from u2algo.legacy.ict_pin_fvg_eval import NEVER, fvg_displacement, pin_bars
 from u2algo.legacy.ict_sweep_eval import htf_sweeps, htf_wicks, leg_changes
+from u2algo.parts.filters import regime_ratio
 from u2algo.recipe import Trigger
 from u2algo.timeframes import TF_MS
 
@@ -80,6 +97,11 @@ DISP_MULT = 1.5          # bos_displacement: body > 1.5 x SMA(high - low, 14) (m
 DISP_SMA_LEN = 14        # rows of trigger.tf before the break candle
 NO_PRIOR_RANGE = "NO_PRIOR_RANGE"
 NO_DEVIATION = "NO_DEVIATION"
+NO_SQUEEZE = "NO_SQUEEZE"
+NO_BREAK = "NO_BREAK"
+VOL_LT_MULT = "VOL_LT_MULT"
+SQUEEZE_ATR_LEN = 14     # squeeze_breakout: ratio = RMA ATR(14) over its median on the 500 trigger.tf rows before
+SQUEEZE_MEDIAN_LEN = 500  # (regime_ratio; the e2-i6 atr_regime values)
 _HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
 
 
@@ -100,6 +122,9 @@ class Setup:
     # repr so every other kind's setups print as before (tests/test_part_sweep_vol_mult.py pins a digest of the repr)
     range_hi: float = field(default=math.nan, repr=False)
     range_lo: float = field(default=math.nan, repr=False)
+    # squeeze_breakout: the broken box's high / low (nan for every other kind); out of the repr as range_hi / range_lo
+    box_hi: float = field(default=math.nan, repr=False)
+    box_lo: float = field(default=math.nan, repr=False)
 
 
 def _bar_at(t: np.ndarray, at: int) -> Optional[int]:
@@ -305,11 +330,56 @@ def _bos_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel:
     return out
 
 
+def squeeze_boxes(df: pd.DataFrame, n: int, squeeze_ratio: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per row b of ``df``: box_hi(b), box_lo(b) = max high / min low of rows b - n .. b - 1 (nan for b < n or a NaN in
+    them), and ok(b): b >= n, every ``regime_ratio`` of those rows < squeeze_ratio (NaN fails) and box_hi > box_lo."""
+    m = len(df)
+    hi, lo, ok = np.full(m, np.nan), np.full(m, np.nan), np.zeros(m, dtype=bool)
+    if m <= n:
+        return hi, lo, ok
+    h, l = (df[k].to_numpy(dtype=float) for k in ("high", "low"))
+    squeezed = regime_ratio(df, SQUEEZE_ATR_LEN, SQUEEZE_MEDIAN_LEN) < squeeze_ratio      # NaN compares False
+    hi[n:] = sliding_window_view(h, n)[:-1].max(axis=1)         # window j = rows j .. j + n - 1 = W(j + n)
+    lo[n:] = sliding_window_view(l, n)[:-1].min(axis=1)         # a NaN propagates: hi > lo fails below
+    ok[n:] = sliding_window_view(squeezed, n)[:-1].all(axis=1) & (hi[n:] > lo[n:])
+    return hi, lo, ok
+
+
+def _squeeze_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel: Counter) -> list:
+    """``squeeze_breakout`` (module docstring): the trigger.tf bars whose close lies in [t[0], t[-1] + entry TF) are
+    counted (NO_SQUEEZE / NO_BREAK / VOL_LT_MULT) or emit a setup on the entry bar opening at their close
+    (``_bar_at``)."""
+    if not len(t):
+        return []
+    df, ms, n = data[trig.tf], TF_MS[trig.tf], trig.box_bars
+    tt = df.index.to_numpy(dtype=np.int64)
+    h, l, c, v = (df[k].to_numpy(dtype=float) for k in ("high", "low", "close", "volume"))
+    hi, lo, ok = squeeze_boxes(df, n, trig.squeeze_ratio)
+    brk = ok & ((c > hi) | (c < lo))                            # box breaks (volume not read)
+    n_brk = np.concatenate(([0], np.cumsum(brk)))               # n_brk[k] = box breaks in rows 0 .. k - 1
+    k0, k1 = np.searchsorted(tt + ms, [int(t[0]), int(t[-1]) + TF_MS[entry_tf]], side="left")
+    out = []
+    for k in range(int(k0), int(k1)):
+        if not ok[k] or n_brk[k] > n_brk[k - n]:                # ok[k] implies k >= n
+            funnel[NO_SQUEEZE] += 1
+        elif not brk[k]:
+            funnel[NO_BREAK] += 1
+        elif not _vol_spike(v, k, trig.vol_mult):
+            funnel[VOL_LT_MULT] += 1
+        else:
+            d = 1 if c[k] > hi[k] else -1
+            i = _bar_at(t, int(tt[k]) + ms)
+            if i is not None:
+                out.append(Setup(d, int(tt[k]), float(l[k] if d == 1 else h[k]), int(tt[k]) + ms, i, i, i,
+                                 level=float(lo[k] if d == 1 else hi[k]), box_hi=float(hi[k]), box_lo=float(lo[k])))
+    return out
+
+
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
     """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP,
     NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days; bos_displacement: NO_BOS,
     NO_DISPLACEMENT, counted in trigger.tf bars; prior_day_deviation: NO_PRIOR_RANGE, NO_DEVIATION, counted in
-    days)."""
+    days; squeeze_breakout: NO_SQUEEZE, NO_BREAK, VOL_LT_MULT, counted in trigger.tf bars)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel
@@ -321,4 +391,6 @@ def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd
         return _bos_setups(trig, entry_tf, t, data, funnel), funnel
     if trig.kind == "prior_day_deviation":
         return _prior_day_setups(trig, t, data, funnel), funnel
+    if trig.kind == "squeeze_breakout":
+        return _squeeze_setups(trig, entry_tf, t, data, funnel), funnel
     return _pin_setups(trig, entry_tf, t, data, funnel), funnel
