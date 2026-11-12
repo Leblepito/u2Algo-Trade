@@ -1,8 +1,12 @@
 """Promotion gate (spec §2.5, "bariz fark") — deterministic code, not an LLM; the orchestrator cannot override it.
 
 A challenger run replaces its TF champion only if: search n >= 30; validation n >= 15; search net avg R >= champion's
-+ 0.05; validation net avg R > champion's; the bootstrap (2000 resamples, seed 7, each trade set resampled
-independently) 5th percentile of (challenger - champion) search net avg R > 0; auditor verdict != BLOCK. Without a
++ 0.05; validation net avg R > champion's; the bootstrap (2000 resamples, seed 7) 5th percentile of (challenger -
+champion) search net avg R > 0; auditor verdict != BLOCK. The bootstrap of a plain pair is paired: each resample draws
+UTC weeks (of the trades' ``open_t``) with replacement and scores both runs on the same weeks, so the trades they share
+cancel (controller decision 2026-11-12, docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md; before it
+the two trade sets were resampled independently, which counted every shared trade twice as noise). A Kronos pair keeps
+the independent resampling, because its gate sidecar carries no timestamps. Without a
 champion the first run with search n >= 30 becomes champion. Net = ``fills`` costs and ``through`` fills, so only such
 runs are scored, and a champion must share the challenger's entry TF, cost / fill model and split table: a Kronos run
 (``uses_kronos``) is scored on ``KRONOS_SPLITS``, any other on ``SPLITS`` (spec §2.1), so their search and validation
@@ -22,7 +26,7 @@ import json
 import math
 from pathlib import Path
 
-from u2algo.research.bootstrap import diff_lower_bound
+from u2algo.research.bootstrap import diff_lower_bound, paired_block_diff_lower_bound, week_of
 
 SEARCH_MIN_N = 30
 VALIDATION_MIN_N = 15
@@ -121,6 +125,8 @@ def _checks(ch: dict, champ: dict | None, auditor: str, ch_path, champ_path) -> 
                     + (" (no validation trades: counts as -inf)" if undefined else "")))
     champ_nets, side = _sidecar(champ, champ_path, "champion")
     out += side
+    if ch_nets is None and champ_nets is None:                    # plain pair: paired weekly-block bootstrap
+        return out + _paired_check(ch, champ)
     lb = diff_lower_bound([t["net_r"] for t in ch["search_trades"]] if ch_nets is None else ch_nets,
                           [t["net_r"] for t in champ["search_trades"]] if champ_nets is None else champ_nets,
                           n=BOOT_N, seed=BOOT_SEED, q=BOOT_Q)
@@ -128,6 +134,29 @@ def _checks(ch: dict, champ: dict | None, auditor: str, ch_path, champ_path) -> 
     out.append((ok, f"bootstrap {BOOT_Q:.0%} quantile of (challenger - champion) search net avg R {_r(lb)} "
                     f"{'>' if ok else '<='} 0"))
     return out
+
+
+def _weeks(trades: list, who: str) -> list[int]:
+    """UTC week of each trade's ``open_t``; ``ValueError`` naming ``who`` when a trade has no integer ``open_t``."""
+    if not all(type(t.get("open_t")) is int for t in trades):
+        raise ValueError(f"{who}: a search trade without an integer open_t, so the paired weekly-block bootstrap "
+                         "cannot place it (rerun it with `batch` / `backtest`)")
+    return [week_of(t["open_t"]) for t in trades]
+
+
+def _paired_check(ch: dict, champ: dict) -> list[tuple[bool, str]]:
+    """The bootstrap criterion of a plain pair: both runs' search trades resampled by the same draw of UTC weeks, so
+    the trades they share cancel (docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md)."""
+    try:
+        ch_w, champ_w = _weeks(ch["search_trades"], "challenger"), _weeks(champ["search_trades"], "champion")
+    except ValueError as e:
+        return [(False, str(e))]
+    lb = paired_block_diff_lower_bound([t["net_r"] for t in ch["search_trades"]], ch_w,
+                                       [t["net_r"] for t in champ["search_trades"]], champ_w,
+                                       n=BOOT_N, seed=BOOT_SEED, q=BOOT_Q)
+    ok = lb > 0
+    return [(ok, f"paired weekly-block bootstrap {BOOT_Q:.0%} quantile of (challenger - champion) search net avg R "
+                 f"{_r(lb)} {'>' if ok else '<='} 0")]
 
 
 def decide(ch: dict, champ: dict | None, auditor: str, ch_path=None, champ_path=None) -> tuple[bool, list[str]]:

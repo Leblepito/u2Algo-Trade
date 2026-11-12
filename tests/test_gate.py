@@ -5,6 +5,9 @@ from u2algo.research.bootstrap import diff_lower_bound, lower_bound
 from u2algo.research.gate import decide, sidecar_path
 
 
+T0, DAY = 1_699_833_600_000, 86_400_000                                    # 2023-11-13 00:00 UTC, one trade a day
+
+
 def _run(search_net, search_n, val_net=0.2, val_n=20, trades=None, **over):
     """Hand-written run result; search trades default to ``search_n`` copies of ``search_net``."""
     nets = [search_net] * search_n if trades is None else trades
@@ -12,7 +15,7 @@ def _run(search_net, search_n, val_net=0.2, val_n=20, trades=None, **over):
            "uses_kronos": False,
            "splits": {"search": {"n": search_n, "net_avg_r": search_net},
                       "validation": {"n": val_n, "net_avg_r": val_net}},
-           "search_trades": [{"net_r": x} for x in nets]}
+           "search_trades": [{"net_r": x, "open_t": T0 + k * DAY} for k, x in enumerate(nets)]}
     run.update(over)
     return run
 
@@ -127,6 +130,33 @@ def test_identical_trade_lists_fail_the_bootstrap():
     assert not _has(reasons, "margin") and not _has(reasons, "validation")
 
 
+def test_plain_pairs_use_the_paired_weekly_block_bootstrap():
+    """A challenger that is the champion minus some losers: the paired bound sees the gain (shared trades cancel),
+    the independent one would not (docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md)."""
+    champ_nets = [1.5, -1.0, -1.0, 0.8] * 120
+    ch_nets = [x for k, x in enumerate(champ_nets) if not (k % 48 == 2)]         # 10 losers removed
+    champ = _run(sum(champ_nets) / len(champ_nets), len(champ_nets), val_net=0.1, trades=champ_nets)
+    ch = _run(sum(ch_nets) / len(ch_nets), len(ch_nets), val_net=0.2, trades=ch_nets)
+    keep = [k for k in range(len(champ_nets)) if not (k % 48 == 2)]
+    for t, k in zip(ch["search_trades"], keep):                                  # the shared trades keep their time
+        t["open_t"] = T0 + k * DAY
+    ch["splits"]["search"]["net_avg_r"] = champ["splits"]["search"]["net_avg_r"] + 0.05   # margin is not under test
+    ok, reasons = decide(ch, champ, "OK")
+    assert ok, reasons
+    assert _has(reasons, "paired weekly-block bootstrap")
+    assert diff_lower_bound(ch_nets, champ_nets) < 0
+
+
+def test_a_plain_trade_without_open_t_fails_closed():
+    ch, champ = _run(0.30, 40, val_net=0.2), _run(0.10, 40, val_net=0.1)
+    del ch["search_trades"][3]["open_t"]
+    ok, reasons = decide(ch, champ, "OK")
+    assert not ok and _has(reasons, "open_t"), reasons
+    champ["search_trades"][0]["open_t"] = None
+    ok, reasons = decide(_run(0.30, 40, val_net=0.2), champ, "OK")
+    assert not ok and _has(reasons, "open_t"), reasons
+
+
 # --- comparability ----------------------------------------------------------------------------------------------
 
 def test_runs_must_be_gate_runs_on_the_same_tf():
@@ -167,6 +197,7 @@ def test_kronos_runs_bootstrap_on_their_gate_sidecars(tmp_path):
     assert ok, reasons
     lb = diff_lower_bound(up, a)
     assert f"bootstrap 5% quantile of (challenger - champion) search net avg R {lb:+.4f} > 0" in reasons
+    assert not _has(reasons, "paired")                                   # Kronos pairs: independent bootstrap
     assert _has(reasons, f"challenger search net R from its gate sidecar {sidecar_path(ch_path).as_posix()}")
     assert _has(reasons, f"champion search net R from its gate sidecar {sidecar_path(champ_path).as_posix()}")
     same, same_path = _kronos(tmp_path, "same", 0.30, 60, nets=a)          # same summaries, the champion's trades
