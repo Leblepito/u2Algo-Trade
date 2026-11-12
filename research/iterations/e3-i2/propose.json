@@ -1,0 +1,55 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i2-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e3-i2-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e3-i2-e3-guardian-1.yaml",
+  "recipes/gen/e3-i2-c2-fvg-ob-1.yaml",
+  "recipes/gen/e3-i2-c2-fvg-ob-2.yaml"
+ ],
+ "parts": [
+  "leg_discount"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e3-i2-3m-2",
+   "change": "New entry-gate part leg_discount {lo: 0.5, hi: 0.79} (absent / null = off; the only new part of this iteration). At arming, the limit must sit at a retracement in [lo, hi] of the last impulse leg, measured on closed bars only: for a long (leg_high - limit) / (leg_high - leg_low), mirrored for a short (discount half for a long, premium half for a short). Otherwise the setup does not arm: funnel NOT_DISCOUNT (the part must count the rejects). Leg on the old base (pin_sweep / entry.zone pre_choch_fvg): from the setup extreme (Setup.ext) to the most extreme high (long) / low (short) of the closed entry-TF bars from the setup anchor through the arming bar. Leg on the new base (htf_wick / entry.zone break_window_ob_bb), the definition of the duplicate H-e3-i2-15m-1: long = from the last confirmed 4h swing low before the break bar to the highest 4h high from the break bar through the last closed 4h bar at arming; short mirrored. Test cases (from H-e3-i2-15m-1): long leg 100->110: limit 104 (retracement 0.6) arms, 107 (0.3) and 101 (0.9) do not. Everything else = base.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "Controller family (a), the discount/premium entry half. never_worked losers: 51 (loss_share 0.5151515151515151), median bars_held 8, and 38 of them stopped within 20 bars. These fills are run over at once. pre_choch_fvg takes the latest FVG before the CHoCH break, i.e. the one nearest the break end of the leg. No schema field conditions on where the zone sits inside the impulse leg. Earlier zone changes on this base did not beat the champion's search net -0.03547250319251671: entry.price ce (e2-i4-c2-fvg-ob-1) -0.04053397558016953, zone choch_ob (e2-i7-c2-fvg-ob-1) -0.17997505862104732, sweep_vol_mult 2.0 (e2-i2-c2-fvg-ob-1) -0.1584771659209885. A leg-position gate has not been tried. References in efloud_reference_videos_analysis.md: 'Equilibrium (EQ) = 50% of range' and 'Fibonacci: 0.382, 0.5, 0.618, 0.786 of major swings'. That file has no separate OTE section; the 0.79 bound is the controller's. The trade facts do not record leg position, so the post-gate n is unknown (the gate needs search n >= 30). The part must count NOT_DISCOUNT rejects. needs_part: not expressible with the current schema; c2's part-request list covers only zone entry-price variants (distal / FVG fill), not a leg-retracement gate.",
+   "needs_part": true,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i10-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i2-15m-3",
+   "change": "lifecycle.tp1_at_r null -> 1.0 (existing field, u2algo/parts/tp.fill_targets, applied on the fill). The 50 % TP1 leg rests at limit +/- 1.0 x risk, then the stop moves to break-even; the picked TP1 becomes TP2 and the picked TP2 is dropped. Arming, RR_LT_MIN and the MISSED cancel keep the picked TP1, so the filled set is the base's. Everything else = base (one field on each base).",
+   "loss_share": 0.13846153846153847,
+   "rationale": "Category L7: reached_1r_then_lost is 9 of 65 losers (0.13846153846153847), 7 SL + 2 MAX_HOLD. Their minimum mfe_r was 1.053695644724672, but their picked TP1 sat at >= 1.5648885670609003 R, and they netted -7.731335354225777 R. None of the 65 losers had a TP1 (maker) leg. A 1R leg banks half of each such trade and moves the stop to entry. This is the TP1 leg of E2's 50/25/25 (efloud_trade_agents_team.md:386 'TP1 (50% at 1R / First Target)'), the scale-out half of controller family (b); it composes with H-e3-i2-15m-4. Cost side: the 40 TP1-filled trades (TP2 26, TP1 7, MAX_HOLD 5, BE 2) bank their first half at 1R instead of the picked TP1 (median 1.5863927016603903 R on the TP2 exits). Ledger line 90: e1-i5-e2-trade-mgmt-1 (1f04b6c7c7f3) ran the same change on the old ATR-buffer wick_4h base at 15m. It scored net_avg_r -0.0448892116118198 vs wick_4h -0.12909674258941772 and failed only the bootstrap. It has never run on the 2 % stop base. Falsified if search net avg R <= 0.18185885173172464.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e2-i10-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i2-3m-4",
+   "change": "lifecycle.max_open_same_dir null -> 1 on the 3m champion: at most 1 accepted open position per direction across the run's symbols (funnel CONCENTRATED, existing post-pass u2algo/parts/portfolio.cap_same_dir). Everything else = base. One challenger only: the new base e2-i10-comparator-1 already has lifecycle.max_open_same_dir 1, so the change is a no-op there.",
+   "loss_share": 0.1111111111111111,
+   "rationale": "same_day_multi_symbol_losers: 5 groups, 11 losers (loss_share 0.1111111111111111). This cap is the mechanism of the 15m champion e2-i8-e3-guardian-2 (diff max_open_same_dir null -> 1, 15m search net 0.18185885173172464, promoted). On 3m it was only run on the older base e1-i2-e1-sizing-2: e2-i1-e3-guardian-2 had search net -0.18887846938110814 vs base -0.21829125601025193 (not promoted). It has never been run on this champion. Losers also cluster in DOGEUSDT (19 losers, net_total_r -9.908672779403012). Dropping that symbol would not be a pre-trade rule, so the cross-symbol cap is the admissible guardian change.",
+   "needs_part": false,
+   "domain_agent": "e3-guardian",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e2-i10-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

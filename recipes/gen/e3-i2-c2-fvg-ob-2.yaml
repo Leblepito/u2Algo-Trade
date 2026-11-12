@@ -1,0 +1,62 @@
+# c2-fvg-ob challenger (H-e3-i2-3m-2), new base = e2-i10-comparator-1 (55bd71f21a02, the latest merged 3m
+# recipe): the break_window_ob_bb limit must sit in the discount (long) / premium (short) half of the last impulse leg,
+# retracement in [0.5, 0.79]. Controller family (a) of e3-i2: structure-aligned pullback into the discount / premium half.
+# WAITS FOR A PART (validated: false until built): entry.leg_discount {lo, hi} (absent / null = off, out of the hash),
+#   funnel NOT_DISCOUNT. Same part as e3-i2-c2-fvg-ob-1; this file uses the leg of the duplicate H-e3-i2-15m-1.
+# Leg on this base (htf_wick trigger tf 4h, structure none, zone break_window_ob_bb): break bar k = the trigger.tf bar
+#   opening at Setup.window[0]. Long leg_low = low of the last pivot low confirmed (legacy leg_changes(high, low,
+#   trigger.swing_len) == +1) on a trigger.tf bar <= k, i.e. the htf_wicks swing-low state at the break bar; leg_high =
+#   max high of the trigger.tf bars from k through the last one closed by the arming bar's close (open + tf <=
+#   t[i] + entry TF, as filters.atr_regime); retracement = (leg_high - limit) / (leg_high - leg_low). Short mirrored
+#   (leg_high = the last confirmed pivot high, leg_low = min low k .. last closed). Arms only when lo <= retr <= hi.
+# Evidence (search split; this hash already ran as e2-i10-c1-patterns-2, research/runs/
+#   e2-i10-c1-patterns-2__55bd71f21a02__3m.json, `.venv/Scripts/python -m u2algo losses` on it): n 35, losers 20,
+#   avg_net_r 0.026824814610909357; never_worked losers 11, loss_share 0.55; over search_trades of those 11: median
+#   bars_held 76, 4 with bars_held <= 20 (unlike the 3m champion, these losers are not run over at once).
+#   break_window_ob_bb takes the window OB / breaker priced nearest the close on the pullback side (shallowest).
+# Risk: search n 35 is close to the gate's n >= 30; the gate only removes setups, so this challenger may fall below it.
+# References: efloud_reference_videos_analysis.md 'Equilibrium (EQ) = 50% of range' (lo 0.5) and 'Fibonacci: 0.382,
+#   0.5, 0.618, 0.786 of major swings'; hi 0.79 = the controller's OTE bound.
+# Change (one field): entry.leg_discount null -> {lo: 0.5, hi: 0.79}. Everything else = e2-i10-comparator-1.
+name: e3-i2-c2-fvg-ob-2
+meta:
+  hypothesis: H-e3-i2-3m-2
+  base: e2-i10-comparator-1
+  agent: c2-fvg-ob
+trigger:
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.33
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce
+  leg_discount: {lo: 0.5, hi: 0.79}   # H-e3-i2-3m-2: limit retracement of the last 4h impulse leg in [0.5, 0.79]
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1

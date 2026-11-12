@@ -1,0 +1,61 @@
+# e3-guardian improve challenger (H-e3-i2-3m-4), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897): cross-symbol
+# same-direction concentration cap 1 (docs/reference/efloud_trade_agents_team.md Agent E3 'Sector Exposure Tracking':
+# "Long BTC + Long ETH + Long ALT = 1 BET").
+# Evidence (`u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`): search n 205, losers 99,
+# avg_net_r -0.03547250319251671; same_day_multi_symbol_losers groups 5 / losers 11 / loss_share 0.1111111111111111.
+# Prior: the same one-field cap is the 15m champion e2-i8-e3-guardian-2; on 3m it ran only on the older base
+# e1-i2-e1-sizing-2 (e2-i1-e3-guardian-2), never on this champion.
+# Change (one field, existing post-pass u2algo/parts/portfolio.cap_same_dir, funnel CONCENTRATED):
+# lifecycle.max_open_same_dir null -> 1. Everything else = e1-i6-s3-regime-2.
+# Rule: after the per-symbol workers, all symbols' fills ordered by (open_t, symbol); a fill is refused (trade dropped,
+# funnel CONCENTRATED) while 1 accepted same-dir position is open on any symbol ([open_t, close_t)). Slot-effect
+# approximation: the per-symbol replay is NOT re-run, so limits a symbol skipped while its refused position was open
+# are not resurrected.
+# In-sample preview (the cap_same_dir walk on the base's search_trades only, a stdin script): cap 1 kept n 199, kept
+# net avg R -0.011412547503081955, refused n 6, refused losers 5, refused net R sum -5.000766201352618. Cap 2: kept n
+# 204, net avg R -0.030439633875194307, refused n 1 (net R sum -1.0621778439262888), so the cap stays at 1. Small n
+# refused: the effect is modest and the kept set stays net negative in-sample.
+# No second challenger: the new base e2-i10-comparator-1 already sets lifecycle.max_open_same_dir 1 (no-op there).
+# Falsifiable: search net avg R <= -0.03547250319251671 (base) or bootstrap lb vs champion <= 0.
+name: e3-i2-e3-guardian-1
+meta:
+  hypothesis: H-e3-i2-3m-4
+  base: e1-i6-s3-regime-2
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0
+  max_open_same_dir: 1   # H-e3-i2-3m-4: null -> 1 (at most 1 open position per direction across the 10 symbols)
