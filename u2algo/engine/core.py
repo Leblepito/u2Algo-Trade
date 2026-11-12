@@ -76,10 +76,17 @@ strictly past TP1 in the trade direction, from the limit, stop and close of bar 
 setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / SESSION_END / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) →
 RR_GT_MAX
 (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the limit, |tp1 − limit| > max_rr · |limit − stop|,
-all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → VOL_REGIME (``filters.atr_regime``: on the ``tf`` frame the
-RMA true-range ATR(len) of the last tf bar k closed by bar i's close (open + tf <= t[i] + entry TF) over the median of
-that ATR on tf bars k - median_len .. k - 1 lies outside [lo, hi]; fail-closed — also VOL_REGIME — when no tf bar has
-closed, k < median_len, a NaN in the ATR of bar k or of the window, or a median <= 0; for structure ``choch`` bar i is
+all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → NOT_DISCOUNT (``entry.leg_discount``: the limit's retracement of
+the last impulse leg — long (leg_high − limit), short (limit − leg_low), over leg_high − leg_low — lies outside
+[lo, hi]; fail-closed — also NOT_DISCOUNT — for a NaN leg end, leg_high <= leg_low or a missing swing. Structure
+``choch``: the leg runs from Setup.ext to the max high / min low of the entry bars from the first one opening at/after
+Setup.anchor_t through the CHoCH bar i; zone ``break_window_ob_bb``: from the trigger.tf swing low / high state
+(legacy leg_changes) at the break bar k (opening at Setup.window[0]) to the max high / min low of the trigger.tf bars
+k .. the last one closed by bar i's close (``_Run.legs``); with atr_regime and Kronos off it counts exactly the setups
+the gate removes that would otherwise arm; ``u2algo.parts.entry.not_discount``) → VOL_REGIME (``filters.atr_regime``:
+on the ``tf`` frame the RMA true-range ATR(len) of the last tf bar k closed by bar i's close (open + tf <= t[i] + entry
+TF) over the median of that ATR on tf bars k - median_len .. k - 1 lies outside [lo, hi]; fail-closed — also
+VOL_REGIME — when no tf bar has closed, k < median_len, a NaN in the ATR of bar k or of the window, or a median <= 0; for structure ``choch`` bar i is
 the CHoCH bar; ``u2algo.parts.filters.vol_regime``) → KRONOS_EARLY /
 KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
 ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
@@ -183,6 +190,7 @@ class _Run:
 
     session: Optional[SessionUtc] = None        # filters.session_utc (None = off); set per run in __init__
     regime: Optional[tuple] = None              # filters.atr_regime: (cfg, ratio per tf bar, tf bar close times)
+    legs: Optional[entry.HtfLegs] = None        # entry.leg_discount with zone break_window_ob_bb: the trigger.tf leg
 
     def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
                  forecaster: Optional[Forecaster] = None):
@@ -197,6 +205,9 @@ class _Run:
             tf_df = data[a.tf]
             self.regime = (a, regime_ratio(tf_df, a.len, a.median_len),
                            tf_df.index.to_numpy(dtype=np.int64) + TF_MS[a.tf])
+        tr = recipe.trigger
+        if recipe.entry.leg_discount is not None and recipe.entry.zone == "break_window_ob_bb":
+            self.legs = entry.htf_legs(data[tr.tf], tr.swing_len, TF_MS[tr.tf])
         k = recipe.filters.kronos
         self.kronos = None if k is None else KronosFilter(
             k, data[k.tf], symbol, default_forecaster() if forecaster is None else forecaster)
@@ -316,6 +327,12 @@ class _Run:
         far = rr_gt_max(r.tp.max_rr, z.px, stop, tp1)
         if far:
             f[far] += 1
+            return
+        g = r.entry.leg_discount
+        shallow = None if g is None else entry.not_discount(
+            g, d, z.px, *entry.impulse_leg(r.entry, self.ch, i, s, self.legs, int(self.ch.t[i]) + self.entry_ms))
+        if shallow:
+            f[shallow] += 1
             return
         wild = vol_regime(*self.regime, int(self.ch.t[i]) + self.entry_ms) if self.regime is not None else None
         if wild:

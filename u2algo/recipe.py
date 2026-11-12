@@ -97,6 +97,12 @@ when its symbol is among the first top_k, a short only among the last bottom_k, 
 under ``WEAK_RS`` (fail-closed when its own symbol has no return); applied before ``lifecycle.max_open_same_dir``
 (``u2algo.parts.portfolio.rel_strength``). Absent or null it is off and left out of the hash.
 
+The block ``entry.leg_discount`` ``{lo, hi}`` (both required, no other key; numbers with 0 <= lo < hi <= 1, NaN
+rejected; bool rejected) needs ``entry.zone`` in ``LEG_ZONES`` (the zones whose setups have an impulse leg; box_edge /
+level_reclaim have none): a setup arms only when the retracement of its limit into the last impulse leg lies in
+[lo, hi], else funnel ``NOT_DISCOUNT`` (``u2algo.parts.entry.not_discount``). Absent or null it is off and left out of
+the hash. A nested block of a section is parsed like a filters block (``SCHEMA`` maps its key to the block's class).
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -118,6 +124,7 @@ TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos
                  "squeeze_breakout", "open_level_reclaim")
 STRUCTURE_KINDS = ("none", "choch")
 ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", "box_edge", "level_reclaim")
+LEG_ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")     # zones with an impulse leg (entry.leg_discount)
 PRICES = ("touch", "ce")
 SL_ANCHORS = ("min_ext_zone", "ext", "level")
 TP_PICKS = ("first_meeting_rr", "nearest_strict")
@@ -153,9 +160,17 @@ class Structure:
 
 
 @dataclass(frozen=True)
+class LegDiscount:
+    lo: float
+    hi: float
+
+
+@dataclass(frozen=True)
 class Entry:
     zone: str
     price: str
+    # keyword-only, declared before fvg_body_min: the earlier keys keep their positional order, fvg_body_min stays last
+    leg_discount: Optional[LegDiscount] = field(default=None, kw_only=True)
     fvg_body_min: Optional[float] = None
 
 
@@ -306,7 +321,9 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
               "box_bars": _opt(_int), "squeeze_ratio": _opt(_float), "vol_mult": _opt(_float),
               "levels": _opt(_levels)},
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
-    Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float)},
+    Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float),
+            "leg_discount": LegDiscount},
+    LegDiscount: {"lo": _float, "hi": _float},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
     TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float,
                  "max_rr": _opt(_float), "single_target": _opt(_bool)},
@@ -321,7 +338,8 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
                 "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
 }
 # keys that may be absent (= null = the default, off)
-_OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult", "levels"}, Entry: {"fvg_body_min"},
+_OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult", "levels"},
+             Entry: {"fvg_body_min", "leg_discount"},
              TakeProfit: {"max_rr", "single_target"},
              Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
@@ -361,6 +379,10 @@ def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
     for k, check in spec.items():
         if k not in raw:
             ok = ok and k in opt
+            continue
+        if isinstance(check, type):                     # a nested block (entry.leg_discount); null = off
+            out[k] = None if raw[k] is None else _section(raw[k], f"{path}.{k}", check, errors)
+            ok = ok and (raw[k] is None or out[k] is not None)
             continue
         try:
             out[k] = check(raw[k])
@@ -483,6 +505,17 @@ def _consistency(r: Recipe) -> list:
         e.append(f"entry.fvg_body_min: must be in (0, 1], got {v!r}")
     if v is not None and r.entry.zone != "pre_choch_fvg":
         e.append(f"entry.fvg_body_min: needs entry.zone 'pre_choch_fvg', got {r.entry.zone!r}")
+    g = r.entry.leg_discount
+    if g is not None:                                   # written so that a NaN fails every check
+        if not g.lo >= 0:
+            e.append(f"entry.leg_discount.lo: must be >= 0, got {g.lo!r}")
+        if not g.hi <= 1:
+            e.append(f"entry.leg_discount.hi: must be <= 1, got {g.hi!r}")
+        if not g.lo < g.hi:                             # an empty band would reject every setup
+            e.append(f"entry.leg_discount: lo must be < hi, got lo {g.lo!r}, hi {g.hi!r}")
+        if r.entry.zone not in LEG_ZONES:
+            e.append(f"entry.leg_discount: needs entry.zone in {list(LEG_ZONES)} (a zone with an impulse leg), got "
+                     f"{r.entry.zone!r}")
     if (r.sl.buffer_pct is None) == (r.sl.buffer_atr is None):
         e.append("sl: exactly one of buffer_pct / buffer_atr must be set")
     for path, v in (("sl.buffer_pct", r.sl.buffer_pct), ("sl.buffer_atr", r.sl.buffer_atr)):
@@ -529,7 +562,8 @@ def recipe_hash(r: Recipe) -> str:
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``filters.atr_regime`` / ``filters.rel_strength`` / ``lifecycle.be_at_r`` /
     ``lifecycle.tp1_at_r`` /
-    ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` / ``tp.max_rr`` /
+    ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` /
+    ``entry.leg_discount`` / ``tp.max_rr`` /
     ``trigger.sweep_vol_mult`` / ``trigger.box_bars`` / ``trigger.squeeze_ratio`` / ``trigger.vol_mult`` /
     ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
@@ -537,6 +571,7 @@ def recipe_hash(r: Recipe) -> str:
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("filters", "atr_regime"), ("filters", "rel_strength"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
                    ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"),
+                   ("entry", "leg_discount"),
                    ("tp", "max_rr"), ("trigger", "sweep_vol_mult"), ("trigger", "box_bars"),
                    ("trigger", "squeeze_ratio"), ("trigger", "vol_mult"), ("trigger", "levels")):
         if d[sec][k] is None:
@@ -549,7 +584,8 @@ def recipe_hash(r: Recipe) -> str:
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
     """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
     present on one side only (``filters.bias_1d``, ``filters.kronos``, ``filters.session_utc``,
-    ``filters.atr_regime``, ``filters.rel_strength``) is one entry with its plain dict / None."""
+    ``filters.atr_regime``, ``filters.rel_strength``, ``entry.leg_discount``) is one entry with its plain dict /
+    None."""
     out: list = []
 
     def walk(x: Any, y: Any, path: str) -> None:
