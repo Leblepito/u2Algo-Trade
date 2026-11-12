@@ -1,10 +1,14 @@
 """Testnet executor (Plan D, Task 4): turns the paper runner's events into Binance USD-M orders and keeps every trade in
 step with the exchange, which is the source of truth for fills. State: ``ExecStore`` (``state/exec.sqlite``).
 
-- ``on_events``: ``ARMED`` → the risk gates, then ``prepare`` (isolated, leverage 5, one-way) and a LIMIT GTC entry at
-  the limit (on the tick) for ``size``: 0.5 % of the USDT wallet balance on the entry → stop distance. A skip is
-  recorded with its reason: ``KILL_SWITCH``, ``MAX_CONCURRENT`` (2 trades resting or open), ``SYMBOL_BUSY`` (a trade of
-  this store, or any position, on the symbol), ``SIZE_TOO_SMALL``, ``EXCHANGE_ERROR`` (alerted). ``CANCELLED`` →
+- ``on_events`` takes every event of one wake (``paper.step``'s list, all kinds): ``ARMED`` → the risk gates, then
+  ``prepare`` (isolated, leverage 5, one-way) and a LIMIT GTC entry at the limit (on the tick) for ``size``: 0.5 % of
+  the USDT wallet balance on the entry → stop distance. A skip is recorded with its reason: ``STALE`` (the engine's
+  limit no longer rests: the same list holds its CANCELLED, or a FILLED of its symbol and direction at its limit on a
+  later bar, as a catch-up wake after a restart or a failed wake does; or it is past the expiry backstop),
+  ``KILL_SWITCH``, ``MAX_CONCURRENT`` (2 trades resting or open), ``SYMBOL_BUSY`` (a trade of this store, or any
+  position, on the symbol), ``SIZE_TOO_SMALL``, ``EXCHANGE_ERROR`` (alerted). An older ARMED with no end in the list
+  still rests on the engine and is placed. ``CANCELLED`` →
   cancel the entry of exactly its ARMED (that ARMED's event id and the same limit); a fill already taken stays and is
   protected. Other kinds are ignored: the exchange, not the engine, says what filled.
 - ``reconcile`` (every wake), per trade resting / open / tp1:
@@ -18,8 +22,9 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
     executor first saw the fill) → MARKET reduceOnly close (leg ``mh``), sent before the children are cancelled.
   - flat after a fill → every child cancelled, the record closed with its realized PnL: the exit fills against the
     entry's average, no fees; a quantity no exit order of the trade accounts for is valued at the last stop.
-  - an entry that is done with nothing filled → ``cancelled``. An entry still working ``expiry_h`` + 1 h after its ARMED
-    was handled is cancelled: a backstop for a CANCELLED that never came.
+  - an entry that is done with nothing filled → ``cancelled``. An entry still working ``expiry_h`` + 1 h after its
+    ARMED's bar is cancelled, and one that never landed is not sent again from then on: a backstop for a CANCELLED that
+    never came (the engine's limit lives ``expiry_h`` + two entry bars, at most 30 min on ``ENTRY_TFS``).
   - kill switch: once the trades closed this UTC day have lost 2 % of the day's start balance (the wallet balance at its
     first wake), no new entries until 00:00 UTC and the working entries are cancelled; open positions keep their
     stops; one alert.
@@ -54,7 +59,7 @@ HOUR_MS, DAY_MS = 3_600_000, 86_400_000
 RISK_FRAC = 0.005                   # of the USDT wallet balance, per trade
 MAX_CONCURRENT = 2                  # trades resting or open
 DAILY_LOSS_FRAC = 0.02              # of the UTC day's start balance
-EXPIRY_SLACK_MS = HOUR_MS           # the entry backstop fires this long after lifecycle.expiry_h
+EXPIRY_SLACK_MS = HOUR_MS           # the entry backstop: this long after lifecycle.expiry_h from the ARMED's bar
 STOP_CROSSED = "-2021"              # Binance: "Order would immediately trigger"
 ACTIVE = ("resting", "open", "tp1")
 UNSUPPORTED = ("be_at_r", "close_at_utc_h")
@@ -69,6 +74,16 @@ def _exit_side(d: int) -> str:
 def _log(acts: list[str]) -> None:
     for a in acts:
         (log.warning if a.startswith("ALERT ") else log.info)("exec: %s", a)
+
+
+def _ended(a: dict, events: list[dict]) -> bool:
+    """Whether ``events`` (one wake) also hold the engine's end of ARMED ``a``: its CANCELLED (``armed_t``, ``limit``)
+    or a FILLED of its symbol and direction at its limit on a later bar. A FILLED names no ARMED, so it ends every
+    earlier ARMED at that limit (at worst a live one is skipped)."""
+    sym, d, t, px = a["symbol"], int(a["dir"]), int(a["t"]), a["limit"]
+    return any(e.get("symbol") == sym and int(e.get("dir", 0)) == d and (
+        (e.get("kind") == "CANCELLED" and int(e["armed_t"]) == t and e["limit"] == px) or
+        (e.get("kind") == "FILLED" and int(e["t"]) > t and e["entry"] == px)) for e in events)
 
 
 class Executor:
@@ -88,18 +103,24 @@ class Executor:
         for ev in events:
             kind = ev.get("kind")
             try:
-                acts = self._armed(ev) if kind == "ARMED" else self._cancelled(ev) if kind == "CANCELLED" else []
+                acts = (self._armed(ev, events) if kind == "ARMED" else self._cancelled(ev) if kind == "CANCELLED"
+                        else [])
             except Exception as e:  # noqa: BLE001 — one event must not stop the others; alerted
                 log.exception("exec: event %s failed", ev.get("id"))
                 acts = [self._alert(f"{ev.get('symbol')} {kind} {ev.get('id')}: {type(e).__name__}: {e}")]
             _log(acts)
 
-    def _armed(self, ev: dict) -> list[str]:
-        sym, d = ev["symbol"], int(ev["dir"])
-        tid = event_id(sym, "ARMED", int(ev["t"]), d)
+    def _armed(self, ev: dict, events: list[dict]) -> list[str]:
+        sym, d, at = ev["symbol"], int(ev["dir"]), int(ev["t"])
+        tid = event_id(sym, "ARMED", at, d)
         if self.store.trade(tid) is not None:
             return [f"{sym}: ARMED {tid} already handled"]
         now, what = self.now_ms(), f"{sym} {SIDE[d]} ARMED limit {ev['limit']}"
+        stale = ("its engine FILLED / CANCELLED is in the same wake" if _ended(ev, events) else
+                 "past the expiry backstop" if now >= self._deadline(at) else None)
+        if stale:
+            self.store.skip(tid, sym, d, ev["limit"], at, now, "STALE")
+            return [f"{what} skipped (STALE: {stale})"]
         try:
             acts = self._kill_check()
             reason = self._gate(sym)
@@ -109,12 +130,12 @@ class Executor:
             if reason is None:
                 self.x.prepare(sym)
         except ExchangeError as e:
-            self.store.skip(tid, sym, d, ev["limit"], now, "EXCHANGE_ERROR")
+            self.store.skip(tid, sym, d, ev["limit"], at, now, "EXCHANGE_ERROR")
             return [self._alert(f"{what} skipped (EXCHANGE_ERROR): {e}")]
         if reason is not None:
-            self.store.skip(tid, sym, d, ev["limit"], now, reason)
+            self.store.skip(tid, sym, d, ev["limit"], at, now, reason)
             return acts + [f"{what} skipped ({reason})"]
-        o = self.store.open_trade(tid, sym, d, qty, entry, stop, tp1, tp2, ev["limit"], now)
+        o = self.store.open_trade(tid, sym, d, qty, entry, stop, tp1, tp2, ev["limit"], at, now)
         acts.append(f"{what}: entry {o['cid']} LIMIT {qty} @ {entry} (SL {stop}, TP1 {tp1}, TP2 {tp2})")
         try:
             self._send(sym, o)
@@ -140,6 +161,11 @@ class Executor:
         entry, stop = round_price(ev["limit"], rules.tick), round_price(ev["sl"], rules.tick)
         qty = size(self.x.balance_usdt(), entry, stop, rules, RISK_FRAC)
         return qty, entry, stop, round_price(tp1, rules.tick), None if math.isnan(tp2) else round_price(tp2, rules.tick)
+
+    def _deadline(self, armed_t: int) -> float:
+        """The entry backstop of the ARMED of bar ``armed_t``: from then on its entry is not sent and, still working,
+        is cancelled."""
+        return armed_t + self.recipe.lifecycle.expiry_h * HOUR_MS + EXPIRY_SLACK_MS
 
     def _cancelled(self, ev: dict) -> list[str]:
         sym = ev["symbol"]
@@ -176,15 +202,15 @@ class Executor:
     def _trade(self, t: dict) -> list[str]:
         sym, d, now, lc = t["symbol"], t["dir"], self.now_ms(), self.recipe.lifecycle
         e_row = self.store.orders(t["id"], ("e",))[0]
-        if e_row["active"]:
+        expired = now >= self._deadline(t["armed_t"])
+        if e_row["active"] and not expired:
             e = self._ensure(sym, e_row)
-        else:
+        else:                                               # not wanted, or past the backstop: looked up, never sent
             e = (self.x.order(sym, e_row["cid"]) if e_row["sent"] else None) or NO_ORDER
         working, filled, acts = e["status"] == "open", e["filled"], []
         if not working and e_row["active"]:
             self.store.set_order(e_row["cid"], active=0)
             e_row["active"] = 0
-        expired = now >= t["created_at"] + lc.expiry_h * HOUR_MS + EXPIRY_SLACK_MS
         if filled > t["filled_qty"]:
             t = self._filled(t, filled, now)
             acts.append(f"{sym} {SIDE[d]}: entry filled {filled} of {t['qty']} @ {e['avg']}")

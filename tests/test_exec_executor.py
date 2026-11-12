@@ -43,10 +43,11 @@ class Outbox:
 
 class Flaky:
     """``FakeExchange`` that logs every ``place_*`` / ``order`` call and can fail the next placement of a leg:
-    ``"lost"`` (nothing lands) or ``"landed"`` (the order lands and the answer is lost, as on a timeout)."""
+    ``"lost"`` (nothing lands) or ``"landed"`` (the order lands and the answer is lost, as on a timeout). ``rejects``
+    (leg → Binance message) rejects every placement of a leg until it is removed (nothing lands)."""
 
     def __init__(self, fx: FakeExchange):
-        self.fx, self.calls, self.failures = fx, [], {}
+        self.fx, self.calls, self.failures, self.rejects = fx, [], {}, {}
 
     def __getattr__(self, name):
         return getattr(self.fx, name)
@@ -59,7 +60,10 @@ class Flaky:
 
     def _place(self, cid, call):
         self.calls.append(("place", cid))
-        how = self.failures.pop(cid.rsplit("-", 1)[-1], None)
+        leg = cid.rsplit("-", 1)[-1]
+        if leg in self.rejects:
+            raise ExchangeError(f"place {cid}: {self.rejects[leg]}")
+        how = self.failures.pop(leg, None)
         if how == "landed":
             call()
         if how:
@@ -138,6 +142,22 @@ def cancelled(a: dict, reason="EXPIRED", **over) -> dict:
           "reason": reason, "src": a["src"], "armed_t": a["t"], **over}
     ev["id"] = f"{event_id(ev['symbol'], 'CANCELLED', ev['t'], ev['dir'])}:{ev['armed_t']}:{ev['limit']!r}"
     return ev
+
+
+def engine_filled(a: dict, t: int, **over) -> dict:
+    """The engine's FILLED of ARMED ``a`` on bar ``t``: it names no ARMED, only the direction and ``entry`` = the
+    limit."""
+    ev = {"symbol": a["symbol"], "kind": "FILLED", "t": t, "dir": a["dir"], "open_t": t, "entry": a["limit"],
+          "sl": a["sl"], "tp1": a["tp1"], "tp2": a["tp2"], "src": a["src"], **over}
+    ev["id"] = event_id(ev["symbol"], "FILLED", ev["t"], ev["dir"])
+    return ev
+
+
+def engine_closed(a: dict, open_t: int, t: int) -> dict:
+    """The engine's CLOSED (``Trade.to_dict``) of the position ARMED ``a`` opened on bar ``open_t``."""
+    return {"id": event_id(a["symbol"], "CLOSED", t, a["dir"]), "symbol": a["symbol"], "kind": "CLOSED", "t": t,
+            "dir": a["dir"], "open_t": open_t, "close_t": t, "entry": a["limit"], "sl": a["sl"], "tp1": a["tp1"],
+            "tp2": a["tp2"], "r": 1.25, "why": "TP2", "legs": [[0.5, "TP1"], [0.5, "TP2"]], "src": a["src"]}
 
 
 def tid(a: dict) -> str:
@@ -596,16 +616,96 @@ def test_a_stop_the_price_already_crossed_closes_at_market(env):
 # --- choices the plan leaves open ------------------------------------------------------------------------------------
 
 def test_an_entry_resting_past_the_expiry_is_cancelled(env):
-    a = armed()
-    env.ex.on_events([a])                                     # the engine's CANCELLED never comes
-    env.clock.t += 25 * HOUR - 1                              # expiry_h 24 + 1 h of slack
-    env.ex.reconcile()
+    a = armed(t=T0 - 10 * HOUR)                               # handed on 10 h late (a catch-up wake), still resting
+    env.ex.on_events([a])                                     # on the engine; its CANCELLED never comes
+    assert status(env, cid(a, "e")) == "open"
+    env.clock.t = a["t"] + 25 * HOUR - 1                      # expiry_h 24 + 1 h of slack after the ARMED's bar,
+    env.ex.reconcile()                                        # not after the wake that handled it
     assert status(env, cid(a, "e")) == "open"
     env.clock.t += 1
     env.ex.reconcile()
     assert status(env, cid(a, "e")) == "canceled"
     env.ex.reconcile()
     assert env.trade(a)["status"] == "cancelled"
+
+
+def test_an_entry_that_never_lands_is_not_sent_again_past_the_expiry(env):
+    a = armed()
+    env.x.rejects["e"] = "binance {\"code\":-2019,\"msg\":\"Margin is insufficient.\"}"
+    env.ex.on_events([a])
+    deadline = a["t"] + 25 * HOUR
+    while env.clock.t + 15 * MIN < deadline:                  # retried every wake while the engine's limit may rest
+        env.clock.t += 15 * MIN
+        env.ex.reconcile()
+    sent, alerted = env.x.sent(cid(a, "e")), len(env.out.sent)
+    assert sent > 90 and env.trade(a)["status"] == "resting"
+    env.clock.t = deadline
+    acts = env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == sent                    # past the deadline: looked up, not sent again
+    assert (env.trade(a)["status"], env.trade(a)["closed_at"]) == ("cancelled", deadline)
+    assert len(env.out.sent) == alerted and any(cid(a, "e") in s for s in acts)
+    del env.x.rejects["e"]                                    # the rejection clears later: still nothing is sent
+    for _ in range(8):
+        env.clock.t += 15 * MIN
+        env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == sent and cid(a, "e") not in env.fx.orders
+    assert env.fx.position(SYM) == (0.0, 0.0) and len(env.out.sent) == alerted
+    b, c = armed(SYM2, t=env.clock.t - 15 * MIN), armed(SYM3, t=env.clock.t - 15 * MIN)
+    env.ex.on_events([b, c])                                  # both slots are free again
+    assert status(env, cid(b, "e")) == status(env, cid(c, "e")) == "open"
+
+
+# --- stale ARMED: a catch-up wake hands on old events together with their engine ends ---------------------------------
+
+def test_an_armed_whose_fill_and_close_are_in_the_same_batch_is_stale(env):
+    a = armed(t=T0 - 10 * HOUR)                               # a restart: 10 h of events in one batch
+    opened = a["t"] + 2 * HOUR
+    env.ex.on_events([a, engine_filled(a, opened), engine_closed(a, opened, a["t"] + 5 * HOUR)])
+    assert env.fx.orders == {} and not [c for c in env.x.calls if c[0] == "place"]
+    assert (env.trade(a)["status"], env.trade(a)["note"]) == ("skipped", "STALE")
+    env.ex.reconcile()
+    assert env.fx.orders == {} and env.out.sent == []
+
+
+def test_an_armed_cancelled_in_the_same_batch_is_not_placed(env):
+    a = armed(t=T0 - 2 * HOUR)
+    env.fx.set_mark(SYM, 99.5)                                # below the long limit: an entry would fill on placement
+    env.ex.on_events([a, cancelled(a, "BIAS_FLIP")])
+    assert env.fx.orders == {} and env.fx.position(SYM) == (0.0, 0.0)
+    assert (env.trade(a)["status"], env.trade(a)["note"]) == ("skipped", "STALE")
+
+
+def test_a_stale_armed_handed_on_again_stays_skipped(env):
+    a = armed(t=T0 - 2 * HOUR)
+    env.ex.on_events([a, cancelled(a, "MISSED")])
+    env.restart()
+    env.ex.on_events([a])                                     # alone this time
+    assert env.fx.orders == {} and env.trade(a)["note"] == "STALE"
+
+
+@pytest.mark.parametrize("other", [
+    lambda a: cancelled(a, armed_t=a["t"] - 15 * MIN),        # another ARMED's CANCELLED, same limit
+    lambda a: cancelled(a, limit=99.5),
+    lambda a: cancelled(a, dir=-1),
+    lambda a: cancelled(a, symbol=SYM2),
+    lambda a: engine_filled(a, a["t"] + HOUR, entry=99.5),    # a fill at another limit
+    lambda a: engine_filled(a, a["t"]),                       # a fill on its own bar: an older ARMED's (a limit rests
+    lambda a: engine_filled(a, a["t"] + HOUR, dir=-1),        # from the bar after its ARMED)
+    lambda a: engine_filled(a, a["t"] + HOUR, symbol=SYM2),
+], ids=["c-armed_t", "c-limit", "c-dir", "c-symbol", "f-entry", "f-own-bar", "f-dir", "f-symbol"])
+def test_an_event_of_another_armed_in_the_batch_leaves_it_live(env, other):
+    a = armed(t=T0 - 2 * HOUR)
+    env.ex.on_events([other(a), a])
+    assert status(env, cid(a, "e")) == "open" and env.trade(a)["status"] == "resting"
+
+
+def test_an_armed_past_the_expiry_backstop_is_stale(env):
+    a = armed(t=T0 - 25 * HOUR)                               # no engine end in the batch, but no live limit either
+    env.ex.on_events([a])
+    assert env.fx.orders == {} and env.trade(a)["note"] == "STALE"
+    b = armed(SYM2, t=T0 - 25 * HOUR + 1)
+    env.ex.on_events([b])
+    assert status(env, cid(b, "e")) == "open"
 
 
 @pytest.mark.parametrize("kw", [{"be_at_r": 1.0}, {"close_at_utc_h": 20}])

@@ -5,8 +5,9 @@
   on the tick, ``tp2`` NULL for a single target; ``filled_qty``: the entry's fill as last seen; ``opened_at`` /
   ``closed_at``: ms when the executor first saw the fill / closed the record; ``pnl_usdt``: realized, set on close).
   Then ``limit_px`` (the ARMED limit as the engine gave it: a CANCELLED names its trade by ARMED id and this limit),
-  ``created_at`` (ms the ARMED was handled) and ``note`` (why a trade was skipped). ``status``: ``resting`` (entry
-  working, nothing filled) → ``open`` (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``; ``skipped``.
+  ``armed_t`` (the ARMED's ``t``, the open ms of its bar: the entry's expiry backstop runs from it), ``created_at``
+  (ms the ARMED was handled) and ``note`` (why a trade was skipped). ``status``: ``resting`` (entry working, nothing
+  filled) → ``open`` (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``; ``skipped``.
 - ``orders``: every order the executor creates, written before it is sent. ``cid`` = ``client_id(trade id, leg)`` for
   the first order of a leg and ``client_id(f"{trade id}#{n}", leg)`` for its n-th replacement, so a client id names
   one order for good (``Exchange``). ``active``: the executor wants it on the book (the orphan sweep leaves it alone);
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, di
                                    status TEXT NOT NULL, entry_cid TEXT, qty REAL, entry REAL, sl REAL, tp1 REAL,
                                    tp2 REAL, filled_qty REAL NOT NULL DEFAULT 0, opened_at INTEGER,
                                    closed_at INTEGER, pnl_usdt REAL, limit_px REAL NOT NULL,
-                                   created_at INTEGER NOT NULL, note TEXT);
+                                   armed_t INTEGER NOT NULL, created_at INTEGER NOT NULL, note TEXT);
 CREATE TABLE IF NOT EXISTS orders (cid TEXT PRIMARY KEY, trade_id TEXT NOT NULL, leg TEXT NOT NULL, side TEXT NOT NULL,
                                    qty REAL NOT NULL, price REAL, active INTEGER NOT NULL DEFAULT 1,
                                    sent INTEGER NOT NULL DEFAULT 0);
@@ -69,18 +70,20 @@ class ExecStore:
         rows = self.db.execute(f"SELECT * FROM trades WHERE status IN ({', '.join('?' * len(st))}) ORDER BY rowid", st)
         return [dict(r) for r in rows]
 
-    def skip(self, trade_id: str, symbol: str, dir: int, limit_px: float, now: int, reason: str) -> None:
+    def skip(self, trade_id: str, symbol: str, dir: int, limit_px: float, armed_t: int, now: int,
+             reason: str) -> None:
         with self.db:
-            self.db.execute("INSERT INTO trades (id, symbol, dir, status, limit_px, created_at, note) "
-                            "VALUES (?, ?, ?, 'skipped', ?, ?, ?)", (trade_id, symbol, dir, limit_px, now, reason))
+            self.db.execute("INSERT INTO trades (id, symbol, dir, status, limit_px, armed_t, created_at, note) "
+                            "VALUES (?, ?, ?, 'skipped', ?, ?, ?, ?)",
+                            (trade_id, symbol, dir, limit_px, armed_t, now, reason))
 
     def open_trade(self, trade_id: str, symbol: str, dir: int, qty: float, entry: float, sl: float, tp1: float,
-                   tp2: Optional[float], limit_px: float, now: int) -> dict:
+                   tp2: Optional[float], limit_px: float, armed_t: int, now: int) -> dict:
         """Record a ``resting`` trade and its entry order (buy for a long) in one transaction; the entry order row."""
         with self.db:
             self.db.execute("INSERT INTO trades (id, symbol, dir, status, qty, entry, sl, tp1, tp2, limit_px, "
-                            "created_at) VALUES (?, ?, ?, 'resting', ?, ?, ?, ?, ?, ?, ?)",
-                            (trade_id, symbol, dir, qty, entry, sl, tp1, tp2, limit_px, now))
+                            "armed_t, created_at) VALUES (?, ?, ?, 'resting', ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (trade_id, symbol, dir, qty, entry, sl, tp1, tp2, limit_px, armed_t, now))
             o = self._add_order(trade_id, "e", "buy" if dir == 1 else "sell", qty, entry)
             self.db.execute("UPDATE trades SET entry_cid = ? WHERE id = ?", (o["cid"], trade_id))
         return o
