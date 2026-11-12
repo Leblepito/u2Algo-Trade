@@ -1,0 +1,55 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i4-e3-guardian-1.yaml",
+  "recipes/gen/e3-i4-e3-guardian-2.yaml",
+  "recipes/gen/e3-i4-c1-patterns-1.yaml",
+  "recipes/gen/e3-i4-e1-sizing-1.yaml",
+  "recipes/gen/e3-i3-comparator-3.yaml"
+ ],
+ "parts": [
+  "max_risk_pct"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e3-i4-15m-1",
+   "change": "filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10} (existing post-pass u2algo.parts.portfolio.rel_strength, funnel WEAK_RS): a long is kept only when its symbol ranks among the 5 strongest of the 10 by 168h return before the fill hour; bottom_k 10 keeps every short (fail-closed only when the symbol has no 168h return). One field, same values on both bases, no refit.",
+   "loss_share": 0.7076923076923077,
+   "rationale": "Longs carry 46 of the 65 losers (loss_share 0.7076923076923077), avg_net_r 0.09138528529100519, against 0.3670140574708714 for the shorts. Ledger line 393 (e3-i1-e3-guardian-2, f684e314e159, same base) tested the symmetric {168, 5, 5}: search n 68, net_avg_r 0.26218672797958353, not promoted ('validation net avg R -0.2614 <= champion -0.0332'; 'bootstrap ... -0.2227 <= 0'). New evidence comes from splitting that run against the champion by direction (search_trades keyed symbol/dir/open_t). On longs the filter removed 48 champion trades (27 losers, net R -1.3222) and admitted 5 (net R -0.3382); the 40 shared longs have net R 9.3641. On shorts it removed 22 champion trades with net R +4.9147 (winners) and admitted 2 losers (net R -2.064). So the symmetric filter's short side caused its losses. The 27 removed long losers are 0.4153846153846154 of all 65 losers, including 10 of the 15 long never_worked losers. By symbol they are ADA 5, BCH 2, BNB 1, ETH 4, LINK 4, SOL 4, TRX 3, XRP 4. max_open_same_dir counts per direction, and neither post-pass re-runs the per-symbol replay. The long-only variant's search set is therefore the champion's 43 shorts plus that run's 45 longs. Preview with u2algo.research.losses.facts: n 88, losers 41, avg_net_r 0.2819030306353652, net_total_r 24.807466695912137, against the champion's 0.18185885173172464 / 23.823509576855926. Caveat: a short is still dropped (fail-closed) when its own symbol has no 168h return.",
+   "needs_part": false,
+   "domain_agent": "e3-guardian",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i3-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i4-3m-1",
+   "change": "trigger.disp_bars 2 -> 1: the 15m FVG's middle candle must be the candle right after the sweep candle (FVG complete at sweep+2), else NO_15M_FVG / DISP_TAKEN. Everything else = e1-i6-s3-regime-2.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "Targets L3 never_worked: 51 of 99 losers (0.5151515151515151), all SL, avg_net_r -1.1002846115403957. They fail fast: median bars_held 8, and 38 of them (0.3838383838383838) stop within <= 20 bars. That looks like a weak reclaim, not a target problem. The c1 levers already tried on this base and not promoted (ledger rows with base e1-i6-s3-regime-2): wick_mult 2.0 (line 136), sweep_tf 1h (line 160), wick_min 0.66 (line 238), body_max 0.33 (line 361). disp_bars on 3m pin_sweep has only been 6, 4 or 2, never 1. The last narrowing, 4 -> 2 (one-field diff, ledger line 73 e1-i4-c2-fvg-ob-1 -> line 85 e1-i5-c1-patterns-2), moved 3m search net avg R from -0.22279366056208447 (n 399) to -0.1536146406181946 (n 284), and longs from -0.17935919470778977 to -0.0733025887074931. But never_worked loss_share stayed flat (0.3550488599348534 -> 0.3615023474178404), so whether one more step cuts the never-worked group is open. Reference: after a sweep, demand immediate follow-through (mpa_youtube_analysis.md section 3, V-Type Recovery 'Immediate follow-through momentum'; sweep + reclaim = high-probability reversal). Falsified if never_worked loss_share does not drop below 0.5151515151515151 or search net avg R does not clear champion -0.0355 + 0.05. Watch the sample floors: champion search n 205, validation n 67.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e3-i3-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i4-5m-1",
+   "change": "New filter part filters.max_risk_pct (scalar, absent or null = off and left out of the hash; the mirror of filters.min_risk_pct). At arming, on the closed arming bar and after SL_INVALID / RISK_LT_MIN, the setup is skipped when |entry - sl| * 100 / entry > the value (funnel RISK_GT_MAX). Recipe change: filters.max_risk_pct null -> 1.0. Everything else = e1-i2-e1-sizing-2.",
+   "loss_share": 0.46551724137931033,
+   "rationale": "Source: `losses` on the champion. by_risk_pct 1-2: n 142, losers 108 (loss_share 0.46551724137931033), avg_r -0.09919182946161272, avg_net_r -0.1605891684826785, net_total_r -22.80366192454035, avg_cost_r 0.0613973390210658. Gross R is already negative, so this is a wide-stop problem (the e1 signature 'very wide stops'), not a cost one. 0.5-1: n 143, avg_net_r 0.09715295740389683. The 1.0 cap also drops >=2: n 33, 22 losers, avg_net_r 0.07945516639943882. In-sample preview of the cap (search_trades, slot effects ignored): kept n 143, losers 102, net avg 0.09715295740389683, bootstrap lb vs champion -0.23935136490406403. Kept avg beats dropped avg in 3 of 3 years (2024: 0.0938 vs -0.2469) and in 6 of 10 symbols. The 1-2 < 0.5-1 gap repeats in sibling 5m runs on this base: e2-i9-c2-fvg-ob-1 (ce) -0.1752 vs 0.0717; e1-i10-c2-fvg-ob-1 (choch_ob, n 734) -0.3406 vs -0.1335; e1-i5-c1-patterns-1 -0.1995 vs 0.1144; e1-i2-comparator-1 -0.0736 vs 0.0392. Weaknesses: only shorts improve (kept 0.3348 vs dropped -0.2461; longs -0.1065 vs 0.0231), and in the 16-24 fill bucket 1-2 beats 0.5-1 (-0.1577 vs -0.4168). No max-risk test exists in the ledger on this base (the champion's own min_risk_pct 0.5 is the floor side). Falsifier: search net avg R < -0.0198 + 0.05, or the 1-2 band's loss share does not fall.",
+   "needs_part": true,
+   "domain_agent": "e1-sizing",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e3-i3-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

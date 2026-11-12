@@ -1,0 +1,61 @@
+# e1-sizing challenger (H-e3-i4-5m-1), old base = 5m champion e1-i2-e1-sizing-2: skip setups whose structure stop is
+# too wide. New filter part max_risk_pct (requested this iteration; absent / null = off and left out of the hash; the
+# mirror of filters.min_risk_pct): at arming, after SL_INVALID and RISK_LT_MIN, skip when |entry - sl| * 100 / entry is
+# strictly above 1.0 (funnel key RISK_GT_MAX). entry (limit) and sl are both fixed on the closed arming bar.
+# Evidence (`u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`, search split): all n 318, avg_net_r
+# -0.019776001649690633. by_risk_pct 0.5-1: n 143, losers 102, avg_r 0.20794958515535686, avg_net_r 0.09715295740389683.
+# 1-2: n 142, losers 108 (loss_share 0.46551724137931033), avg_r -0.09919182946161272, avg_net_r -0.1605891684826785,
+# avg_cost_r 0.0613973390210658 -> gross R is already negative: a wide-stop problem, not a cost one. >=2: n 33,
+# avg_net_r 0.07945516639943882 (also dropped by the cap).
+# In-sample preview of the cap (search_trades, slot effects ignored): kept (risk <= 1.0) n 143, losers 102, avg_net_r
+# 0.09715295740389683; dropped n 175, losers 130, avg_net_r -0.11532366533347924. Kept vs dropped avg_net_r per year:
+# 2023 0.1485 vs 0.0890, 2024 0.0938 vs -0.2469, 2025 -0.0204 vs -0.1828. Per side: shorts kept 0.3348 vs dropped
+# -0.2461; longs kept -0.1065 vs dropped 0.0231 (longs get worse).
+# Weakness: the effect is not monotone in risk. Finer slices, avg_net_r: 0.5-0.75 0.2713 (n 69), 0.75-1.0 -0.0652
+# (n 74), 1.0-1.25 -0.422 (n 59, net_total_r -24.9003), 1.25-1.5 0.0874 (n 32), 1.5-2.0 -0.0138 (n 51), >=2 0.0795
+# (n 33). Caps at 1.25 / 1.5 / 2.0 keep avg_net_r -0.0545 / -0.0351 / -0.0313, below the champion: the 1.0 cap's gain
+# rests on the 1.0-1.25 slice. Do not tune the value from this table.
+# Falsifier: search net avg R < -0.0198 + 0.05, or search n < 30.
+# Not written: a challenger on the new base e3-i3-comparator-3. Its sl (anchor min_ext_zone, buffer_pct 2.0) puts every
+# stop >= 2 % of the limit (sibling 5m runs e3-i3-e2-trade-mgmt-1 n 34 and e3-i3-s2-levels-1 n 32: all in by_risk_pct
+# >=2), so a 1.0 cap would arm nothing on any TF.
+# Change (one field): filters.max_risk_pct null -> 1.0. Everything else = e1-i2-e1-sizing-2.
+name: e3-i4-e1-sizing-1
+meta:
+  hypothesis: H-e3-i4-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: e1-sizing
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the base (H-e1-i2-5m-1): skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # NEW (part request max_risk_pct): skip at arming when |entry - sl| * 100 / entry > 1.0
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

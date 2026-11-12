@@ -1,0 +1,62 @@
+# e3-i4 comparator merge, 15m (H-e3-i4-merge-15m). Reference = 15m champion e2-i8-e3-guardian-2
+# (research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json), search net avg R 0.18185885173172464 (n 131).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e3-i4-e3-guardian-2 0.3006020036868909 (n 74), e3-i4-e3-guardian-1 0.2819030306353652 (n 88),
+#   e3-i3-comparator-3 0.26482890140388116 (n 115), e3-i4-e1-sizing-1 0.2041283201861216 (n 18).
+# Below: e3-i4-c1-patterns-1 -0.007389488656169491 (n 20).
+# Base = e3-i4-e3-guardian-2 (highest): its diff fields vs the reference are taken: filters.rel_strength
+#   null -> {lookback_h 168, top_k 5, bottom_k 10}, lifecycle.runner_trail_swing null -> 5, tp.max_rr null -> 2.0.
+# Added one at a time, in search net avg R order (diff vs the reference, `u2algo diff`):
+#   e3-i4-e3-guardian-1: only diff field filters.rel_strength (taken) -> skipped.
+#   e3-i3-comparator-3: diff fields lifecycle.runner_trail_swing / tp.max_rr (taken) -> skipped.
+#   e3-i4-e1-sizing-1: diff fields entry.zone, filters.bias_1d, filters.max_risk_pct, filters.min_risk_pct,
+#     lifecycle.max_open_same_dir, sl.anchor, sl.buffer_pct, structure.kind, structure.window_h, tp.min_rr, tp.pick,
+#     tp.pool, tp.source_tf, trigger.disp_bars, trigger.kind, trigger.sweep_tf, trigger.tf, trigger.wait_bars; no taken
+#     field -> adopted (validate passes; precedent e1-i2-comparator-2 adopted a whole disjoint logic the same way).
+# Result = e3-i4-e1-sizing-1 (pin_sweep 1h + choch 4 h + pre_choch_fvg + risk band 0.5..1.0 %) + the base's three
+#   fields. Note: tp.min_rr 1.8 with tp.max_rr 2.0 leaves a TP1 window of (1.8, 2.0] R on this logic; the sizing-1
+#   run had search n 18 (gate "search n 18 < 30"), so this merge may fall under the n floors. Search evidence only:
+#   the numeric gate promoted no challenger of this batch.
+name: e3-i4-comparator-3
+meta:
+  hypothesis: H-e3-i4-merge-15m
+  base: e3-i4-e3-guardian-2
+  agent: comparator
+  merges: [e3-i4-e3-guardian-2, e3-i4-e1-sizing-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep        # from e3-i4-e1-sizing-1
+  tf: 1h                 # from e3-i4-e1-sizing-1
+  swing_len: 5
+  wait_bars: null        # from e3-i4-e1-sizing-1
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m          # from e3-i4-e1-sizing-1
+  disp_bars: 4           # from e3-i4-e1-sizing-1
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch            # from e3-i4-e1-sizing-1
+  window_h: 4            # from e3-i4-e1-sizing-1
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg    # from e3-i4-e1-sizing-1
+  price: touch
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext            # from e3-i4-e1-sizing-1
+  buffer_pct: 0.20       # from e3-i4-e1-sizing-1
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict   # from e3-i4-e1-sizing-1
+  pool: [HTF_LIQ, LIQ, EQ]   # from e3-i4-e1-sizing-1
+  source_tf: 15m         # from e3-i4-e1-sizing-1
+  min_rr: 1.8            # from e3-i4-e1-sizing-1
+  max_rr: 2.0            # from e3-i4-e3-guardian-2 (base; H-e3-i3-15m-2): TP1 strictly beyond 2.0R of the limit -> not armed
+filters:                 # bias_1d removed (from e3-i4-e1-sizing-1)
+  min_risk_pct: 0.5      # from e3-i4-e1-sizing-1: skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from e3-i4-e1-sizing-1 (H-e3-i4-5m-1): skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from e3-i4-e3-guardian-2 (base; H-e3-i4-15m-1): longs only in the 5 strongest; every short kept
+lifecycle:               # max_open_same_dir removed (from e3-i4-e1-sizing-1)
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  runner_trail_swing: 5  # from e3-i4-e3-guardian-2 (base; H-e3-i3-15m-3): after TP1 the rest trails the last confirmed 15m swing
