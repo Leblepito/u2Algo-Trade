@@ -82,7 +82,7 @@ def text(ev: dict, recipe_name: str, entry_tf: str) -> str:
     else:
         body = f"{ev['r']:+.2f} R ({ev['why']}), entry {_px(ev['entry'])}"
     side = "LONG" if ev["dir"] == 1 else "SHORT"
-    return (f"[paper {recipe_name} {entry_tf}] {ev['symbol']} {side} {kind}: {body} | bar close "
+    return (f"[u2Algo paper {recipe_name} {entry_tf}] {ev['symbol']} {side} {kind}: {body} | bar close "
             f"{_utc(ev['t'] + TF_MS[entry_tf])} UTC")
 
 

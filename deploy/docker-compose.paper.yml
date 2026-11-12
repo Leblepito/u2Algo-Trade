@@ -1,0 +1,31 @@
+# Phase 1 (paper, no keys, no orders): forward tests of two candidates on Binance USD-M public klines.
+# Isolated from the live efloud bots: own project, volumes and limits. Run from /opt/u2Algo-Trade:
+#   docker compose -f deploy/docker-compose.paper.yml --env-file .env up -d --build
+name: u2algo
+x-runner: &runner
+  image: u2algo:latest
+  env_file: ../.env
+  volumes:
+    - state:/state
+    - cache:/data
+  restart: unless-stopped
+  cpus: 0.5
+  mem_limit: 512m
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+services:
+  paper-15m:
+    <<: *runner
+    build: {context: .., dockerfile: Dockerfile}
+    working_dir: /state/15m
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/gen/e2-i8-s2-levels-1.yaml", "--tf", "15m"]
+  paper-5m:
+    <<: *runner
+    working_dir: /state/5m
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/gen/e2-i10-s3-regime-1.yaml", "--tf", "5m"]
+    depends_on: [paper-15m]
+    pull_policy: never
+volumes:
+  state: {}
+  cache: {}

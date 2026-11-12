@@ -1,0 +1,14 @@
+.git
+.venv
+.superpowers
+data
+state
+external
+research
+docs
+tests
+scripts
+**/__pycache__
+*.egg-info
+.env
+.env.*
