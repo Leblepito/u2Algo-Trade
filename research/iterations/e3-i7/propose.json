@@ -1,0 +1,52 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i7-c3-po3-1.yaml",
+  "recipes/gen/e3-i7-s1-structure-1.yaml",
+  "recipes/gen/e3-i7-s2-levels-1.yaml",
+  "recipes/gen/e3-i6-comparator-3.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e3-i7-3m-1",
+   "change": "Po3 setup family on the 3m champion: trigger.kind pin_sweep -> asian_range_sweep (tf 1h and swing_len 5 kept; body_max, wick_mult, wick_min, sweep_tf, disp_bars -> null as the kind requires). structure choch 4h, entry pre_choch_fvg (fvg_body_min 0.6), sl, tp, filters (min_risk_pct 0.5, session_utc 0-17) and lifecycle (tp1_at_r 1.0) stay as in e1-i6-s3-regime-2. Expected hash ae9bd3ae4723. Kill: search net avg R <= 0.01452749680748329 or search n < 30.",
+   "loss_share": 0.5353535353535354,
+   "rationale": "L1: 53 of 99 losers fill in 08-16 UTC (loss_share 0.5353535353535354). That bucket has n 104 and avg_net_r -0.09903817473108632, against n 90 and +0.03649401931100931 in 00-08. Po3 (efloud_reference_videos_analysis.md §4.1, plus the §8 taxonomy row 'Po3: Asia Range -> London Sweep -> NY Distribution') reads London as the manipulation phase. Under this change the reversal fires only when a London bar sweeps the completed Asian range and closes back inside (§4.2: a reclaimed sweep is a trap). The champion fades any 1h pin instead. This replaces the trigger family; it is not another hour cut. Ledger: lines 205 and 208 (e2-i1-c3-po3-1/2, base sweep_1h) ran this trigger on 3m at search net avg R -0.2674111981033232 and -0.24745328706483655. Those runs also had choch_ob, window_h 12, min_ext_zone, first_meeting_rr, bias_1d and session 8-21. New evidence 1: on this champion, zone choch_ob alone gave -0.17997505862104732 against the champion's -0.03547250319251671 (line 301, e2-i7-c2-fvg-ob-1). New evidence 2: the champion's six-field package took pin_fvg_touch from -0.228 (line 4) to -0.0355 (fvg_body_min, min_risk_pct, session_utc, tp1_at_r, the HTF_LIQ/LIQ/EQ pool, disp_bars; `diff` pin_fvg_touch vs champion). The Po3 trigger has never run with that package. Caveat: setups register only on London bars, so the champion's profitable 00-08 fills disappear; that is part of the test. Kill: search net avg R <= 0.01452749680748329 (champion + 0.05 margin, as quoted in e3-i6.md) or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "c3-po3",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i6-s3-regime-2.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i7-3m-2",
+   "change": "Trend-continuation setup family on the 3m champion, one schema-coupled family swap: trigger.kind pin_sweep -> bos_displacement (tf 1h, swing_len 5; pin keys -> null); structure.kind choch -> none (window_h -> null); entry.zone pre_choch_fvg -> break_window_ob_bb (fvg_body_min -> null). sl ext 0.2 %, tp nearest_strict 15m HTF_LIQ/LIQ/EQ min_rr 1.8, filters and lifecycle stay as in e1-i6-s3-regime-2. Expected hash 6632a5990d22. Kill: search net avg R <= 0.01452749680748329 or search n < 30.",
+   "loss_share": 0.5151515151515151,
+   "rationale": "L2: every one of the 205 trades is a CHoCH-armed reversal (src pre_choch_fvg). 51 of 99 losers never reached 0.3R (loss_share 0.5151515151515151), with net sum -56.114515188560176 R and a median of 8 bars held. The fade is wrong at entry, not managed badly afterwards. MPA §7 TC and §11 (5 stars: 'HTF Structure Break (BOS/CHoCH) + ITF OB/FVG Retest + LTF Trigger') trade with a displacement break and enter on its OB/breaker pullback, with no reversal CHoCH. Ledger line 271 (e2-i5-s1-structure-1, base wick_4h) ran this trigger and zone on 3m: n 159, search net avg R -0.08599100184736538. That is the best search figure of any non-pin family on 3m in the ledger; the others are -0.1742221864134415 (open-level), -0.2269419556102275 (htf_sweep), -0.24745328706483655 (asian) and -0.2509914528053439 (prior-day). It ran without the champion package: min_ext_zone plus buffer_atr 0.5, first_meeting_rr OB/BB/FVG on the entry chart with min_rr 1.5, bias_1d 25, and no min_risk_pct, session_utc or tp1_at_r. The pre_choch_fvg variant of this trigger (line 277, -0.028) keeps the CHoCH arm, so it is not this hypothesis. Kill: search net avg R <= 0.01452749680748329 or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "s1-structure",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e1-i6-s3-regime-2.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i7-15m-1",
+   "change": "tp.pick: first_meeting_rr -> nearest_strict on the 15m champion e2-i8-e3-guardian-2 (existing pick; TP1 = nearest opposite OB/BB/FVG beyond the arming close, the setup arms only if that level is strictly beyond min_rr 1.5, else RR_LT_MIN). min_rr, pool, source_tf and everything else unchanged. Falsified if search net avg R < champion 0.18185885173172464 + 0.05 margin or search n < 30.",
+   "loss_share": 0.5076923076923077,
+   "rationale": "Largest loser group (L3): 33 of 65 losers (0.5076923076923077; 27 SL, 6 MAX_HOLD, net R sum -30.116062430001207, median bars_held 50) moved 0.3-1.0R in favour, then reversed before TP1. Their median mfe_r / picked TP1 R:R is 0.3113772455089811, and their median picked TP1 R:R of 1.7469327961911774 is above the winners' 1.6127006285504426. first_meeting_rr skips every opposite zone nearer than 1.5R but leaves it in the path, which is S2's 'wrong magnet' signature. nearest_strict arms only setups with no opposite zone inside 1.5R. It is an arming rule on the closed arming bar with no threshold fitted on search. No htf_wick 4h recipe in recipes/gen has changed tp.pick. Break-even on this group is exhausted (ledger 357 be_at_r 0.3, search 0.11044802777084774; 468 be_at_r 0.5, 0.20700462986300436; neither promoted). tp.max_rr 2.0 (ledger 411) capped far targets and did not test the path. Risk: RR_LT_MIN (740 of SEEN 3190) rises. Falsified if search net avg R < champion 0.18185885173172464 + 0.05 margin or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e2-i8-e3-guardian-2.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

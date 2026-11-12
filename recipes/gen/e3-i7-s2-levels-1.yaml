@@ -1,0 +1,52 @@
+# s2-levels improve challenger (H-e3-i7-15m-1), base = 15m champion e2-i8-e3-guardian-2 (hash 11d3c1a03c8b).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent S2 (institutional magnets): an opposite OB/BB/FVG left
+# between entry and target pulls price back before the target ('wrong magnet').
+# Evidence (`u2algo losses research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json`, search): n 131, losers 65,
+# avg_net_r 0.18185885173172464; funnel RR_LT_MIN 740 of SEEN 3190. Recomputed from search_trades (stdin script, loser =
+# r <= 0.05, group = losers with 0.3 <= mfe_r < 1.0, R:R = |tp1 - entry| / |entry - sl|): 33 of 65 losers (loss_share
+# 0.5076923076923077; 27 SL, 6 MAX_HOLD; net R sum -30.116062430001207; median bars_held 50); median picked TP1 R:R
+# 1.7469327961911774 vs winners 1.6127006285504426; median mfe_r / R:R 0.3113772455089811.
+# Change (one field, existing pick u2algo/parts/tp.nearest_strict, funnel RR_LT_MIN): tp.pick first_meeting_rr ->
+# nearest_strict. TP1 = nearest opposite pool level beyond max(limit, close) (long) / min (short) on the closed arming
+# bar; the setup arms only if |TP1 - limit| / risk > min_rr 1.5, so no opposite zone sits inside 1.5R of the path.
+# min_rr, pool, source_tf and everything else = e2-i8-e3-guardian-2.
+# Falsified if search net avg R < 0.18185885173172464 + 0.05 margin or search n < 30.
+name: e3-i7-s2-levels-1
+meta:
+  hypothesis: H-e3-i7-15m-1
+  base: e2-i8-e3-guardian-2
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0        # H-e2-i2-15m-2: null -> 2.0 % of the anchor (stop >= 2 % from entry)
+  buffer_atr: null       # H-e2-i2-15m-2: 0.5 -> null (exactly one buffer)
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict    # H-e3-i7-15m-1: first_meeting_rr -> nearest_strict (nearest opposite level must clear min_rr, else RR_LT_MIN)
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1   # H-e2-i8-15m-3: null -> 1 (at most 1 open position per direction across the 10 symbols)
