@@ -64,6 +64,24 @@
   (box_hi, box_lo) (nan for every other kind), anchor_t = t[k] + trigger.tf, registered on the entry bar opening
   exactly at t[k] + trigger.tf (none → dropped, never SEEN); no break window. Only bars closed by the registration
   bar's open are read.
+- ``open_level_reclaim`` (H-e3-i1-seed-2, c1-patterns; efloud_trade_agents_team.md Agent C1 '1. RECLAIM/WICK REJECTION':
+  'Candle wicks beyond level -> closes back inside', Agent S2 'TIER 1 - Institutional: MO, WO, PWO'): the levels of a
+  closed ``trigger.tf`` bar k (``open_levels``), read from the trigger.tf frame only, for the tags of
+  ``trigger.levels``: WO = open of the bar opening exactly at the UTC week start containing t[k] (Monday 00:00;
+  1970-01-05 00:00 is one), PWO = open of the bar opening exactly 7 d before that, MO = open of the bar opening exactly
+  at 00:00 UTC on the 1st of t[k]'s UTC month; a level whose bar is missing from the frame (gap / data start) or has a
+  NaN open is undefined. All of them open at or before t[k]. Bar k (o, h, l, c): long candidates = defined L with l < L
+  < min(o, c) (L inside the lower wick: the candle came from above, traded through L, closed back above), short
+  candidates = defined L with max(o, c) < L < h (strict). A side passes with a candidate and, ``trigger.wick_mult`` set,
+  its deviation wick (long min(o, c) - l, short h - max(o, c)) >= wick_mult x |c - o| (null: no wick rule). Short passes
+  -> SHORT (both sides → the short, as htf_sweeps), else long passes -> LONG: a setup in the htf_sweep shape (key =
+  anchor_t = t[k], ext = l[k] / h[k], level = the passing side's candidate nearest the body: the highest long / lowest
+  short candidate), registered on the entry bar opening exactly at t[k] + trigger.tf (``_bar_at``; none → dropped, never
+  SEEN); no once-per-level state. Funnel, one key per trigger.tf bar whose close lies in [t[0], t[-1] + entry TF) (as
+  bos_displacement), in order: ``NO_OPEN_LEVEL`` (no tag of ``levels`` defined), ``NO_DEVIATION`` (no defined level
+  strictly inside (l, h); a NaN o / h / l / c too, fail-closed), ``NO_RECLAIM`` (a level inside (l, h), none strictly
+  inside a wick: the body crossed every one), ``WICK_LT_MIN`` (wick_mult set: a level inside a wick, but every such
+  side's wick < wick_mult x body); a passing bar counts nothing here (the engine counts SEEN).
 HTF events register on the entry bar that opens exactly at their visibility time (legacy dict lookup by bar open); pin
 outcomes on the first entry bar whose close is at/after the deciding candle's close.
 """
@@ -102,7 +120,12 @@ NO_BREAK = "NO_BREAK"
 VOL_LT_MULT = "VOL_LT_MULT"
 SQUEEZE_ATR_LEN = 14     # squeeze_breakout: ratio = RMA ATR(14) over its median on the 500 trigger.tf rows before
 SQUEEZE_MEDIAN_LEN = 500  # (regime_ratio; the e2-i6 atr_regime values)
+NO_OPEN_LEVEL = "NO_OPEN_LEVEL"
+NO_RECLAIM = "NO_RECLAIM"
+WICK_LT_MIN = "WICK_LT_MIN"
 _HOUR, _DAY = TF_MS["1h"], TF_MS["1d"]
+_WEEK = 7 * _DAY
+_MONDAY = 4 * _DAY        # 1970-01-05 00:00 UTC, a Monday: UTC weeks start at _MONDAY + n * _WEEK
 
 
 @dataclass(frozen=True)
@@ -375,11 +398,74 @@ def _squeeze_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, fun
     return out
 
 
+def open_levels(df: pd.DataFrame, tags: tuple) -> np.ndarray:
+    """Shape (len(tags), len(df)): per row k of ``df`` the open of the row opening exactly at the start of tag WO (the
+    UTC week of t[k]), PWO (7 d before it) or MO (t[k]'s UTC month); nan where that row is missing or its open NaN."""
+    tt = df.index.to_numpy(dtype=np.int64)
+    o = df["open"].to_numpy(dtype=float)
+    week = (tt - _MONDAY) // _WEEK * _WEEK + _MONDAY
+    month = tt.astype("datetime64[ms]").astype("datetime64[M]").astype("datetime64[ms]").astype(np.int64)
+    starts = {"WO": week, "PWO": week - _WEEK, "MO": month}
+    out = np.full((len(tags), len(tt)), np.nan)
+    for j, tag in enumerate(tags):
+        pos = np.searchsorted(tt, starts[tag])
+        hit = pos < len(tt)
+        hit[hit] = tt[pos[hit]] == starts[tag][hit]
+        out[j, hit] = o[pos[hit]]
+    return out
+
+
+def _reclaim(levels: list, o: float, h: float, l: float, c: float, wick_mult: Optional[float]) -> tuple:
+    """``open_level_reclaim`` on one bar with the defined ``levels`` (non-empty): (dir, level, "") of a passing bar,
+    else (0, nan, funnel key)."""
+    if math.isnan(o + h + l + c) or not any(l < x < h for x in levels):
+        return 0, math.nan, NO_DEVIATION
+    bot, top = min(o, c), max(o, c)
+    longs = [x for x in levels if l < x < bot]
+    shorts = [x for x in levels if top < x < h]
+    if not longs and not shorts:
+        return 0, math.nan, NO_RECLAIM
+    body = abs(c - o)
+    if shorts and (wick_mult is None or h - top >= wick_mult * body):
+        return -1, min(shorts), ""
+    if longs and (wick_mult is None or bot - l >= wick_mult * body):
+        return 1, max(longs), ""
+    return 0, math.nan, WICK_LT_MIN
+
+
+def _open_level_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict, funnel: Counter) -> list:
+    """``open_level_reclaim`` (module docstring): the trigger.tf bars whose close lies in [t[0], t[-1] + entry TF) are
+    counted (NO_OPEN_LEVEL / NO_DEVIATION / NO_RECLAIM / WICK_LT_MIN) or emit a setup on the entry bar opening at their
+    close (``_bar_at``)."""
+    if not len(t):
+        return []
+    df, ms = data[trig.tf], TF_MS[trig.tf]
+    tt = df.index.to_numpy(dtype=np.int64)
+    o, h, l, c = (df[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    lv = open_levels(df, trig.levels)
+    k0, k1 = np.searchsorted(tt + ms, [int(t[0]), int(t[-1]) + TF_MS[entry_tf]], side="left")
+    out = []
+    for k in range(int(k0), int(k1)):
+        levels = [float(x) for x in lv[:, k] if not math.isnan(x)]
+        if not levels:
+            funnel[NO_OPEN_LEVEL] += 1
+            continue
+        d, level, why = _reclaim(levels, float(o[k]), float(h[k]), float(l[k]), float(c[k]), trig.wick_mult)
+        if why:
+            funnel[why] += 1
+            continue
+        i = _bar_at(t, int(tt[k]) + ms)
+        if i is not None:
+            out.append(Setup(d, int(tt[k]), float(l[k] if d == 1 else h[k]), int(tt[k]), i, i, i, level=level))
+    return out
+
+
 def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd.DataFrame]) -> tuple[list, Counter]:
     """Setups of ``trig`` on the entry bars ``t`` (``entry_tf``), and the setup-stage funnel (pin: PINS, NO_SWEEP,
     NO_VOL_SPIKE; asian_range_sweep: NO_ASIAN_RANGE, NO_MANIPULATION, counted in days; bos_displacement: NO_BOS,
     NO_DISPLACEMENT, counted in trigger.tf bars; prior_day_deviation: NO_PRIOR_RANGE, NO_DEVIATION, counted in
-    days; squeeze_breakout: NO_SQUEEZE, NO_BREAK, VOL_LT_MULT, counted in trigger.tf bars)."""
+    days; squeeze_breakout: NO_SQUEEZE, NO_BREAK, VOL_LT_MULT, counted in trigger.tf bars; open_level_reclaim:
+    NO_OPEN_LEVEL, NO_DEVIATION, NO_RECLAIM, WICK_LT_MIN, counted in trigger.tf bars)."""
     funnel: Counter = Counter()
     if trig.kind == "htf_wick":
         return _wick_setups(trig, t, data), funnel
@@ -393,4 +479,6 @@ def build_setups(trig: Trigger, entry_tf: str, t: np.ndarray, data: dict[str, pd
         return _prior_day_setups(trig, t, data, funnel), funnel
     if trig.kind == "squeeze_breakout":
         return _squeeze_setups(trig, entry_tf, t, data, funnel), funnel
+    if trig.kind == "open_level_reclaim":
+        return _open_level_setups(trig, entry_tf, t, data, funnel), funnel
     return _pin_setups(trig, entry_tf, t, data, funnel), funnel

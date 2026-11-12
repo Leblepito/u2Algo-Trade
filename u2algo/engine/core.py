@@ -48,7 +48,16 @@ volume test uses the box up too), NO_BREAK (close[k] inside [min low, max high] 
 (volume[k] below vol_mult x the mean volume of the 20 trigger.tf rows before k, or fewer than 20 such rows, a NaN in
 them or on bar k, or a mean <= 0); a passing bar is SEEN on the entry bar opening at its close (none: dropped, never
 SEEN), its level the opposite box edge (sl anchor ``level``) and its box (``Setup.box_hi`` / ``box_lo``) carried for
-the entry zone (``u2algo.parts.trigger``), which zone ``box_edge`` reads.
+the entry zone (``u2algo.parts.trigger``), which zone ``box_edge`` reads. ``trigger.kind`` ``open_level_reclaim``
+counts ``trigger.tf`` bars whose close lies within the entry data (t[0] <= close < t[-1] + entry TF), one key each, in
+this order: NO_OPEN_LEVEL (no tag of ``trigger.levels`` defined for the bar: WO / PWO / MO = the open of the trigger.tf
+bar opening exactly at its UTC week start / 7 d before / its UTC month start, missing from the frame or NaN),
+NO_DEVIATION (no defined level strictly inside (low, high), or a NaN open / high / low / close), NO_RECLAIM (a level
+inside (low, high) but none strictly inside a wick: the body crossed every one) and WICK_LT_MIN (``trigger.wick_mult``
+set: a level inside a wick, but every such side's wick below wick_mult x |close - open|); a passing bar (short when
+both sides pass) is SEEN on the entry bar opening at its close (none: dropped, never SEEN) with ext = its low / high
+and level = the reclaimed open nearest its body (``u2algo.parts.trigger``). No once-per-level state: REPLACED /
+DUP_OR_CAP / max_pending act on its setups as on every kind's.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
 NO_ZONE / NO_OB / NO_FVG / NO_BOX / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked

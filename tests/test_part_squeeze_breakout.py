@@ -663,8 +663,8 @@ def _sweep(**trigger):
 
 
 def test_kind_is_appended_last():
-    assert TRIGGER_KINDS == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement",
-                             "prior_day_deviation", KIND)
+    assert TRIGGER_KINDS[:7] == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement",
+                                 "prior_day_deviation", KIND)
 
 
 def test_trigger_fields_and_positional_order():
