@@ -1,0 +1,68 @@
+# e3-guardian improve challenger (H-e3-i5-5m-1), NEW base = e3-i4-e1-sizing-1 (34ee57dc56eb: 5m champion +
+# filters.max_risk_pct 1.0; max_risk_pct not re-tuned, per controller direction e3-i5 (1)).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E3 "ETH/BTC <-> Alt/BTC (leadership)" / 'Performance
+# Attribution', applied to the LONG side only (the 10 coins' own 1h closes; no DXY / BTC.D, not approximated).
+# Change (one field, existing post-pass u2algo/parts/portfolio.rel_strength, funnel WEAK_RS):
+#   filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10}. Everything else = e3-i4-e1-sizing-1.
+# Rule: per fill, the 10 symbols ranked by close[L] / close[L - 168 h] - 1 (L = last 1h bar closed at or before the
+# fill; ret desc, name asc); a long is kept only when its symbol ranks in the first 5; bottom_k 10 keeps every short
+# whose symbol has a 168h return (fail closed otherwise). Post-pass: the per-symbol replay is not re-run, so the
+# search trades are exactly the base's minus the dropped longs.
+# Evidence (`python -m u2algo losses research/runs/e3-i4-e1-sizing-1__34ee57dc56eb__5m.json`): all n 144, losers 103,
+# avg_net_r 0.08881958494081904; long n 77 losers 56 loss_share 0.5436893203883495 avg_net_r -0.10652552499911815;
+# short n 67 losers 47 avg_net_r 0.3133206814389558; 16-24 UTC n 47 losers 38 avg_net_r -0.4168190325176253.
+# In-sample preview (stdin script: u2algo.data.klines 1h cache fetch=False, u2algo.parts.portfolio._ret, ranks as in
+# portfolio.rel_strength; u2algo.research.losses.facts on the kept set; gate's paired_block_diff_lower_bound / week_of):
+#   every one of the 144 search trades has all 10 symbols ranked (0 missing ret) -> no short dropped.
+#   dropped: 48 longs, losers 37, net R sum -17.573990514529854; of them in 16-24 UTC n 15, losers 12, net
+#     -9.035181378415299.
+#   kept: n 96, losers 66, avg_net_r 0.3162917786042479, net_total_r 30.364010746007796; long n 29 losers 19 avg_net_r
+#     0.32315603757233646; 16-24 UTC n 32 avg_net_r -0.3298535359347841; same_day_multi_symbol_losers groups 3 /
+#     losers 6 (base 5 / 11).
+#   paired weekly-block bootstrap lb vs the champion (search): 0.02899520608859644 (the base itself: -0.07699770117422643).
+# Weaknesses: (a) per year, kept vs dropped long net R sum: 2023 -5.078 vs -0.2948 (filter wrong-signed), 2024 12.0582
+#   vs -11.3182, 2025 2.3913 vs -5.961 -> the gain rests on 2024-2025. (b) long net R sum by 168h rank (0 = strongest):
+#   0 0.2532, 1 0.4756, 2 -0.2572, 3 5.3475, 4 3.5524, 5 -1.5058, 6 -6.6693, 7 -7.7618, 8 -4.6419, 9 3.0049 -> not
+#   monotone (rank 9 positive). (c) the same field and value failed validation on both 15m bases (e3-i4-e3-guardian-1
+#   15970d875d52, e3-i4-e3-guardian-2 25b921c8ad31). Do not tune lookback_h / top_k from these tables.
+# Falsifier: dropped long net R sum >= 0, search n < 30, or search net avg R not above the base's 0.08881958494081904.
+name: e3-i5-e3-guardian-2
+meta:
+  hypothesis: H-e3-i5-5m-1
+  base: e3-i4-e1-sizing-1
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the champion (H-e1-i2-5m-1): skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from the base (H-e3-i4-5m-1): skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # H-e3-i5-5m-1: longs only in the 5 strongest; every short kept
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

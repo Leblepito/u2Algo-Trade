@@ -1,0 +1,66 @@
+# e3-guardian improve challenger (H-e3-i5-5m-1), OLD base = 5m champion e1-i2-e1-sizing-2 (39b39faeef6a).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E3 "ETH/BTC <-> Alt/BTC (leadership)" / 'Performance
+# Attribution', applied to the LONG side only (the 10 coins' own 1h closes; no DXY / BTC.D, not approximated).
+# Change (one field, existing post-pass u2algo/parts/portfolio.rel_strength, funnel WEAK_RS):
+#   filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10}. Everything else = e1-i2-e1-sizing-2.
+# Rule: per fill, the 10 symbols ranked by close[L] / close[L - 168 h] - 1 (L = last 1h bar closed at or before the
+# fill; ret desc, name asc); a long is kept only when its symbol ranks in the first 5; bottom_k 10 keeps every short
+# whose symbol has a 168h return (fail closed otherwise). Post-pass: the per-symbol replay is not re-run, so the
+# search trades are exactly the champion's minus the dropped longs.
+# Evidence (`python -m u2algo losses research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json`): all n 318, losers 232,
+# avg_net_r -0.019776001649690633; long n 162 losers 115 avg_net_r -0.03850907674766647; short n 156 losers 117
+# avg_net_r -0.00032242366333111504.
+# Ledger: e3-i1-e3-guardian-1 (077300c1c402, this base + symmetric {168, 5, 5}) was not promoted on 5m; its short side
+# is what bottom_k 10 removes.
+# In-sample preview (stdin script: u2algo.data.klines 1h cache fetch=False, u2algo.parts.portfolio._ret, ranks as in
+# portfolio.rel_strength; u2algo.research.losses.facts on the kept set; gate's paired_block_diff_lower_bound / week_of):
+#   every one of the 318 search trades has all 10 symbols ranked (0 missing ret) -> no short dropped.
+#   dropped: 91 longs, losers 64, net R sum -6.493142006952716.
+#   kept: n 227, losers 168, avg_net_r 0.0009003237107977756, net_total_r 0.20437348235109506; long n 71 avg_net_r
+#     0.003586923575080972; same_day_multi_symbol_losers groups 25 / losers 54 (champion 30 / 70).
+#   paired weekly-block bootstrap lb vs the champion (search) -0.10346746620806029.
+#   long net R sum by 168h rank (0 = strongest): 0 -5.7954, 1 -5.9115, 2 -0.9237, 3 10.1088, 4 2.7764, 5 0.5571,
+#     6 -8.9255, 7 -11.0184, 8 -3.7305, 9 16.6242 -> non-monotone on this base.
+# Expected: FAIL on the search margin (0.0009003237107977756 < -0.0198 + 0.05) and on the bootstrap; written because
+# the assignment asks for one challenger per base (the field's effect is carried by the new base, see -2).
+# Falsifier: dropped long net R sum >= 0, search n < 30, or search net avg R not above the champion's
+# -0.019776001649690633.
+name: e3-i5-e3-guardian-1
+meta:
+  hypothesis: H-e3-i5-5m-1
+  base: e1-i2-e1-sizing-2
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the base (H-e1-i2-5m-1): skip at arming when |entry - sl| * 100 / entry < 0.5
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # H-e3-i5-5m-1: longs only in the 5 strongest; every short kept
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

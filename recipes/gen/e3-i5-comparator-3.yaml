@@ -1,0 +1,68 @@
+# e3-i5 comparator merge, 15m (H-e3-i5-merge-15m). Reference = 15m champion e2-i8-e3-guardian-2
+# (research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json), search net avg R 0.18185885173172464 (n 131).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e3-i5-c2-fvg-ob-2 0.5350868539537142 (n 58), e3-i5-s1-structure-2 0.3991037208662114 (n 78),
+#   e3-i5-e3-guardian-2 0.3502436080222205 (n 12), e3-i4-comparator-3 0.3410806746033776 (n 4),
+#   e3-i5-c2-fvg-ob-1 0.2890050478828626 (n 70), e3-i5-s1-structure-1 0.2877627315171094 (n 89).
+# Below: e3-i5-e3-guardian-1 0.1184280917693739 (n 68), e3-i4-comparator-2 -0.3128362806617806 (n 6).
+# Base = e3-i5-c2-fvg-ob-2 (highest): its diff fields vs the reference are taken: entry.leg_discount
+#   null -> {lo 0.0, hi 0.382}, lifecycle.runner_trail_swing null -> 5, tp.max_rr null -> 2.0.
+# Added one at a time, in search net avg R order (diff vs the reference, `u2algo diff`; a taken field path skips the
+#   challenger even at the same value, as in e3-i4-comparator-3):
+#   e3-i5-s1-structure-2: diff fields lifecycle.runner_trail_swing / tp.max_rr (taken), trigger.wait_bars -> skipped.
+#   e3-i5-e3-guardian-2: diff fields entry.zone, filters.bias_1d, filters.max_risk_pct, filters.min_risk_pct,
+#     filters.rel_strength, lifecycle.max_open_same_dir, sl.anchor, sl.buffer_pct, structure.kind, structure.window_h,
+#     tp.min_rr, tp.pick, tp.pool, tp.source_tf, trigger.disp_bars, trigger.kind, trigger.sweep_tf, trigger.tf,
+#     trigger.wait_bars; no taken field -> adopted (validate passes; entry.leg_discount is valid on pre_choch_fvg,
+#     LEG_ZONES, where the leg is the CHoCH impulse leg, not the 4h break leg of the base's hypothesis).
+#   e3-i4-comparator-3: diff includes lifecycle.runner_trail_swing / tp.max_rr / trigger.* (taken) -> skipped.
+#   e3-i5-c2-fvg-ob-1: only diff field entry.leg_discount (taken) -> skipped.
+#   e3-i5-s1-structure-1: only diff field trigger.wait_bars (taken by e3-i5-e3-guardian-2) -> skipped.
+# Result = e3-i5-e3-guardian-2 (pin_sweep 1h + choch 4 h + pre_choch_fvg + risk band 0.5..1.0 % + rel_strength) +
+#   the base's three fields = e3-i4-comparator-3 + entry.leg_discount {0.0, 0.382} (`u2algo diff`).
+#   Risk: e3-i4-comparator-3 had search n 4 (gate "search n 4 < 30"), so this merge will likely fall under the n
+#   floors. Search evidence only: the numeric gate promoted no challenger of this batch.
+name: e3-i5-comparator-3
+meta:
+  hypothesis: H-e3-i5-merge-15m
+  base: e3-i5-c2-fvg-ob-2
+  agent: comparator
+  merges: [e3-i5-c2-fvg-ob-2, e3-i5-e3-guardian-2]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep        # from e3-i5-e3-guardian-2
+  tf: 1h                 # from e3-i5-e3-guardian-2
+  swing_len: 5
+  wait_bars: null        # from e3-i5-e3-guardian-2
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m          # from e3-i5-e3-guardian-2
+  disp_bars: 4           # from e3-i5-e3-guardian-2
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch            # from e3-i5-e3-guardian-2
+  window_h: 4            # from e3-i5-e3-guardian-2
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg    # from e3-i5-e3-guardian-2
+  price: touch
+  leg_discount: {lo: 0.0, hi: 0.382}   # from e3-i5-c2-fvg-ob-2 (base; H-e3-i5-15m-1): limit retraces at most 0.382 of the impulse leg
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext            # from e3-i5-e3-guardian-2
+  buffer_pct: 0.20       # from e3-i5-e3-guardian-2
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict   # from e3-i5-e3-guardian-2
+  pool: [HTF_LIQ, LIQ, EQ]   # from e3-i5-e3-guardian-2
+  source_tf: 15m         # from e3-i5-e3-guardian-2
+  min_rr: 1.8            # from e3-i5-e3-guardian-2
+  max_rr: 2.0            # from e3-i5-c2-fvg-ob-2 (base; H-e3-i3-15m-2): TP1 strictly beyond 2.0R of the limit -> not armed
+filters:                 # bias_1d removed (from e3-i5-e3-guardian-2)
+  min_risk_pct: 0.5      # from e3-i5-e3-guardian-2: skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from e3-i5-e3-guardian-2: skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from e3-i5-e3-guardian-2 (H-e3-i5-5m-1): longs only in the 5 strongest; every short kept
+lifecycle:               # max_open_same_dir removed (from e3-i5-e3-guardian-2)
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  runner_trail_swing: 5  # from e3-i5-c2-fvg-ob-2 (base; H-e3-i3-15m-3): after TP1 the rest trails the last confirmed 15m swing

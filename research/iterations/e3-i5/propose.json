@@ -1,0 +1,56 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i5-c2-fvg-ob-1.yaml",
+  "recipes/gen/e3-i5-c2-fvg-ob-2.yaml",
+  "recipes/gen/e3-i5-e3-guardian-1.yaml",
+  "recipes/gen/e3-i5-e3-guardian-2.yaml",
+  "recipes/gen/e3-i5-s1-structure-1.yaml",
+  "recipes/gen/e3-i5-s1-structure-2.yaml",
+  "recipes/gen/e3-i4-comparator-2.yaml",
+  "recipes/gen/e3-i4-comparator-3.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e3-i5-15m-1",
+   "change": "entry.leg_discount null -> {lo: 0.0, hi: 0.382} (existing part; a break_window_ob_bb limit arms only if it retraces at most 0.382 of the 4h break leg, else funnel NOT_DISCOUNT). One field, one challenger per base.",
+   "loss_share": 0.6,
+   "rationale": "Targets L4, the SL-heavy deep-zone group (39 of 65 losers; 31 of the 53 SL losers). Preview on the champion's 131 search trades (all matched to their 4h setup): keeping trades with retracement <= 0.382 leaves n 63, net total 21.8098, avg 0.3462, against 0.1819 for the champion. The 68 removed trades have net total 2.013753953630124. On e3-i3-comparator-3 the same cut keeps n 51 at avg 0.5199, against 0.2648 for all 115. The split holds in both halves of the search period. Champion: H1 0.200 vs -0.160, H2 0.456 vs 0.208. Comparator-3: H1 0.261 vs 0.014, H2 0.732 vs 0.106. It also explains most of the long gap: longs with retracement >= 0.382 have n 52, avg -0.0476; longs below 0.382 have avg 0.2922. Zone logic: a zone edge deep in the 4h impulse leg only fills after most of the break is given back. Risk: the cut is not monotone. hi 0.5 gives avg 0.1473 on the champion (below the champion) and 0.2751 on comparator-3. The gain rests on dropping the [0.382, 0.5) band (n 27, net -8.1778). 0.382 is the reference Fibonacci level. Ledger: the opposite discount band {0.5, 0.79} on 15m (e3-i2-c2-fvg-ob-2, base e2-i10-comparator-1) gave search n 25, net_avg_r 0.1278687163118733. That matches the weak [0.5, 0.79) bands seen here. The shallow band is untested on any base. The preview ignores freed slots (funnel CONCENTRATED 73). Validation n may fall below 15. Falsified if search net avg R <= 0.2319 (champion + margin) or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "c2-fvg-ob",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i3-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i5-5m-1",
+   "change": "filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10} (existing part u2algo.parts.portfolio.rel_strength, funnel WEAK_RS: a long is kept only in the 5 strongest symbols by 168h return, every short is kept). One field, one challenger per base.",
+   "loss_share": 0.5436893203883495,
+   "rationale": "Category B1. On sizing-1 the longs are n 77, losers 56 (loss_share 0.5436893203883495), avg_net_r -0.10652552499911815; shorts are 0.3133206814389558. Preview from the existing 5m run of e3-i1-e3-guardian-1 (077300c1c402 = champion + rel_strength {168,5,5}). Its 135 trades are a subset of the champion's, and the post-pass does not re-run the replay, so a sizing-1 long found there is a top-5 long. Top-5 longs: n 29, losers 19, net_total 9.371525, avg_net 0.323156. Dropped longs: n 48, losers 37, net_total -17.573991, avg_net -0.366125. Keeping every short (bottom_k 10) gives a kept set of n 96, losers 66, net_total 30.364011, avg_net 0.316292 (base 0.08881958494081904). In the 16-24 bucket, 15 trades (12 losers, net -9.035181) are weak-RS longs. Ledger, 5m: e3-i1-e3-guardian-1 (both sides, k 5/5, champion base) had n 135, net 0.0005 and was not promoted. On sizing-1 its short side is the drag: bottom-5 shorts avg_net 0.102276 vs other shorts 0.518158, and bottom_k 10 removes that side. Ledger, 15m: the same field and value failed validation on both bases, its own kill condition (e3-i4-e3-guardian-1 15970d875d52 and e3-i4-e3-guardian-2), so overfit risk is real. Rotation: longs lead the next category by 0.1553398058252427, which is > 0.05. Falsifier: dropped long net R sum >= 0, search n < 30, or search net avg R not above the base's 0.08881958494081904.",
+   "needs_part": false,
+   "domain_agent": "e3-guardian",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e1-i2-e1-sizing-2.yaml",
+    "new": "recipes/gen/e3-i4-e1-sizing-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i5-15m-2",
+   "change": "trigger.wait_bars 6 -> 2 (the htf_wick rejection wick must close within 2 4h bars of the 4h close beyond the swing; a later wick emits no setup). One field, one challenger per base.",
+   "loss_share": 0.4307692307692308,
+   "rationale": "Targets L5, stale breaks (28 of 65 losers; 24 of them SL). Every matched setup's delay in 4h bars from break to wick was measured. Champion avg net R by delay: 1 n 50 0.3489, 2 n 31 0.1382, 3 n 17 -0.0661, 4 n 15 0.0264, 5 n 11 0.0289, 6 n 7 0.3581. Preview with wait_bars 2 (a subset of today's setups): kept n 81, net total 21.7266, avg 0.2682, against 0.1819. The removed 50 have net total 2.0968817702543316. On e3-i3-comparator-3 the kept avg falls monotonically as wait_bars rises: 0.4145 at 1, 0.3152 at 2, 0.2967, 0.2630, 0.2629, 0.2648 at 6. Halves on the champion: H1 0.092 vs -0.165, H2 0.431 vs 0.192. The comparator-3 H1 split is weak (0.132 vs 0.098). The damage is mostly in longs: long delay >= 3 has n 35, avg -0.165, 22 losers; short delay >= 3 has n 15, avg 0.525. Structure logic: a reaction 12 h or more after the break is no longer the break's rejection. wait_bars has never been changed on any recipe (grep over recipes/gen). Not the CHoCH flag: CHoCH and BOS setups have equal avg (L3). The preview ignores freed slots. Falsified if search net avg R <= 0.2319 or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "s1-structure",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i3-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
