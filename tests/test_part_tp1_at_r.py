@@ -463,8 +463,9 @@ def test_hook_the_resting_limit_cancel_reads_the_picked_tp1(tp1_at_r, rule):
     assert dict(res.funnel) == {} and res.events == []
     res = _stub_run(lc, [(103.0, 100.5, 101.0), (105.5, 100.5, 104.0)], [_cand()], rule)
     assert dict(res.funnel) == {"MISSED": 1} and res.trades == []
-    assert res.events == [{"kind": "CANCELLED", "t": T0 + M15, "dir": 1, "limit": 100.0, "reason": "MISSED",
-                           "src": "zone"}]
+    # armed_t left out: the stub's limit rests from before bar 0 (created -1), so it has no arming bar
+    assert [{k: v for k, v in e.items() if k != "armed_t"} for e in res.events] == [
+        {"kind": "CANCELLED", "t": T0 + M15, "dir": 1, "limit": 100.0, "reason": "MISSED", "src": "zone"}]
 
 
 @pytest.mark.parametrize("tp1_at_r", [1.0, None])

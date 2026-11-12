@@ -25,6 +25,7 @@ from u2algo.engine.positions import HOUR_MS, reached
 from u2algo.legacy.ict_sweep_eval import Cand
 from u2algo.parts.filters import OFF_SESSION, off_session
 from u2algo.recipe import Filters, Lifecycle, SessionUtc, diff_recipes, load_recipe, parse_recipe, recipe_hash
+from u2algo.runner.state import id_of
 from u2algo.timeframes import TF_MS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -425,6 +426,7 @@ def test_every_limit_touched_on_one_off_session_bar_counts():
     res = _scenario(1, _at(7), {_at(7, 30): (100.0, 98.5, 99.5)}, cands=_two_longs())
     assert _counts(res) == {OFF_SESSION: 2} and _cancels(res) == [(_at(7, 30), OFF_SESSION)] * 2
     assert _kinds(res) == ["CANCELLED"] * 2
+    assert len({id_of("TESTUSDT", e) for e in res.events}) == 2        # one runner id each (limits 100 / 99)
     off = _scenario(1, _at(7), {_at(7, 30): (100.0, 98.5, 99.5)}, cands=_two_longs(), session=None)
     assert _counts(off) == {"FILLED": 2, "SKIPPED": 1}
 

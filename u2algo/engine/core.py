@@ -74,12 +74,13 @@ open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit 
 ``sl``, ``tp1``, ``tp2``, ``src``: the picked pair), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``,
 ``tp2``, ``src``: the position's targets, as ``TP1`` / ``CLOSED`` and ``Trade.tp1`` / ``Trade.tp2``),
 ``TP1`` (partial at ``tp1``, stop now ``sl``), ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``) and
-``CANCELLED`` (a resting limit left the book on bar ``t`` without a fill: ``limit``, ``src`` as its ``ARMED``, and
-``reason``, its funnel key — ``EXPIRED``, ``MISSED``, ``BIAS_FLIP``, ``OFF_SESSION``, or ``SKIPPED``: reached while
-the position slot was taken). Every ``ARMED`` is followed by exactly one ``FILLED`` or ``CANCELLED`` of the same
-``dir`` / ``limit``, unless it still rests at the last bar. A position still open at the last bar has its ``FILLED``
-(and ``TP1``) but no ``CLOSED``. Logging only: no decision reads it. Prices are floats, ``tp2`` None for a single
-target (JSON-ready).
+``CANCELLED`` (a resting limit left the book on bar ``t`` without a fill: ``limit``, ``src`` as its ``ARMED``,
+``armed_t``, the ``t`` of that ``ARMED``, and ``reason``, its funnel key — ``EXPIRED``, ``MISSED``, ``BIAS_FLIP``,
+``OFF_SESSION``, or ``SKIPPED``: reached while the position slot was taken; several limits of one direction can leave
+on the same bar). Every ``ARMED`` is followed by exactly one ``FILLED`` or ``CANCELLED`` of the same ``dir`` /
+``limit`` (a ``CANCELLED`` names it by ``armed_t``), unless it still rests at the last bar. A position still open at
+the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision reads it. Prices are
+floats, ``tp2`` None for a single target (JSON-ready).
 """
 from __future__ import annotations
 
@@ -215,9 +216,10 @@ class _Run:
         return fired
 
     def cancelled(self, cd: Cand, i: int, reason: str) -> None:
-        """Log that a resting limit left the book on bar i without a fill (``reason``: its funnel key)."""
+        """Log that a resting limit left the book on bar i without a fill (``reason``: its funnel key; ``armed_t``:
+        the bar of its ARMED)."""
         self.events.append({"kind": "CANCELLED", "t": int(self.ch.t[i]), "dir": int(cd.dir), "limit": float(cd.limit),
-                            "reason": reason, "src": cd.src})
+                            "reason": reason, "src": cd.src, "armed_t": int(self.ch.t[cd.created])})
 
     def register(self, i: int, s: Setup) -> None:
         f = self.funnel

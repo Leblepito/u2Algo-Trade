@@ -45,7 +45,7 @@ from u2algo.engine.worker import D1_WARMUP_MS
 from u2algo.parts.portfolio import per_symbol_only
 from u2algo.recipe import Recipe, load_recipe
 from u2algo.runner.paper import DAY_MS, Loader, _px, _utc
-from u2algo.runner.state import DEFAULT_PATH, Store, event_id
+from u2algo.runner.state import DEFAULT_PATH, Store, id_of
 from u2algo.timeframes import TF_MS
 
 STATE = DEFAULT_PATH
@@ -104,7 +104,7 @@ def _backtest_positions(recipe: Recipe, cfg: RunConfig, symbol: str, start: int,
         data[iv] = df[(df.index >= lo) & (df.index + TF_MS[iv] <= end)]
         if data[iv].empty:
             raise RuntimeError(f"no closed {iv} bars in [{_utc(lo)}, {_utc(end)}) UTC")
-    events = [{"id": event_id(symbol, e["kind"], e["t"], e["dir"]), "symbol": symbol, **e}
+    events = [{"id": id_of(symbol, e), "symbol": symbol, **e}
               for e in run_symbol(recipe, cfg, data, symbol).events if e["t"] >= start]
     replay = Store(":memory:")
     try:
