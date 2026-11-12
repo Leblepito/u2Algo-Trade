@@ -48,12 +48,15 @@ volume test uses the box up too), NO_BREAK (close[k] inside [min low, max high] 
 (volume[k] below vol_mult x the mean volume of the 20 trigger.tf rows before k, or fewer than 20 such rows, a NaN in
 them or on bar k, or a mean <= 0); a passing bar is SEEN on the entry bar opening at its close (none: dropped, never
 SEEN), its level the opposite box edge (sl anchor ``level``) and its box (``Setup.box_hi`` / ``box_lo``) carried for
-the entry zone (``u2algo.parts.trigger``).
+the entry zone (``u2algo.parts.trigger``), which zone ``box_edge`` reads.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
-NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
-middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
-``u2algo.parts.entry``) → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
+NO_ZONE / NO_OB / NO_FVG / NO_BOX / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked
+but its middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
+NO_BOX = zone ``box_edge`` on a setup carrying no box (nan), never a squeeze_breakout setup: the zone is the setup's
+box, its limit the broken edge (touch) or the box mid (ce), armed on the registration bar i with close[i], so a long
+limit at box_hi arms only when close[i] > box_hi, else NO_PULLBACK and the setup is gone; ``u2algo.parts.entry``) →
+SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level
 strictly past TP1 in the trade direction, from the limit, stop and close of bar i and the pool as of bar i; armed

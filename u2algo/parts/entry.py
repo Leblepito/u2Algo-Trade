@@ -8,6 +8,10 @@ midpoint).
   CHoCH break bar, unmitigated. With ``entry.fvg_body_min`` v set, that picked FVG is then checked: its middle candle m
   (``fvg_list`` [5], known at m + 1 <= break bar <= i, so closed) needs high - low > 0 and |close - open| >=
   v * (high - low), else no zone (``FVG_BODY_LT_MIN``; no fallback to an older FVG, a passing zone is unchanged).
+- ``box_edge`` (H-e3-i1-seed-1; trigger ``squeeze_breakout``, structure ``none``): the setup's box, Zone(top =
+  ``Setup.box_hi``, bot = ``Setup.box_lo``) — ``touch`` = the broken edge (box_hi for a long, box_lo for a short),
+  ``ce`` = the box mid. Fixed when the trigger bar closed, so neither the chart nor bar i is read; no zone
+  (``NO_BOX``) only for a setup carrying no box (nan), which a squeeze_breakout setup never is.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ from u2algo.parts.trigger import Setup
 from u2algo.recipe import Entry
 
 WICK_LOOKBACK = 991      # Pine f_mpaEmit: zones whose window bar lies within the last 991 chart bars
-MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG"}
+MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG", "box_edge": "NO_BOX"}
 FVG_BODY_LT_MIN = "FVG_BODY_LT_MIN"     # pre_choch_fvg picked, but its middle candle fails entry.fvg_body_min
 
 
@@ -78,8 +82,16 @@ def _pre_choch_fvg(ch: Chart, i: int, s: Setup, brk: Brk, cfg: Entry) -> Optiona
     return Zone(f[2], f[3], price_in(cfg.price, s.dir, f[2], f[3]))
 
 
+def _box_edge(s: Setup, price: str) -> Optional[Zone]:
+    if math.isnan(s.box_hi) or math.isnan(s.box_lo):
+        return None
+    return Zone(s.box_hi, s.box_lo, price_in(price, s.dir, s.box_hi, s.box_lo))
+
+
 def find_zone(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> Optional[Zone]:
     """The entry zone at chart bar i, or None (funnel key ``miss_key``)."""
+    if cfg.zone == "box_edge":
+        return _box_edge(s, cfg.price)
     if cfg.zone == "break_window_ob_bb":
         return _break_window(ch, i, s, cfg.price)
     if cfg.zone == "choch_ob":

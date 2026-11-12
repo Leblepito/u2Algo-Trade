@@ -62,6 +62,12 @@ are then left out of the hash, so every existing recipe keeps its hash. With squ
 trigger key must be null; ``swing_len`` stays required (> 0), unused by the trigger itself (read by the ``HTF_LIQ``
 pool). Any trigger.tf (``run_symbol`` needs a multiple of the entry TF). A new enum value, appended last.
 
+The ``entry.zone`` value ``box_edge`` (``u2algo.parts.entry``: the squeeze_breakout setup's box, the limit at the broken
+edge for ``touch`` or the box mid for ``ce``) needs ``trigger.kind`` 'squeeze_breakout' and ``structure.kind`` 'none';
+squeeze_breakout with structure 'none' needs it (break_window_ob_bb is rejected: no break window is carried), with
+structure 'choch' it keeps choch_ob / pre_choch_fvg. A new enum value, appended last: existing recipe hashes are
+unchanged.
+
 The block ``filters.atr_regime`` ``{tf, len, median_len, lo, hi}`` (all five required, no other key; tf an interval,
 len and median_len integers > 0, lo a number > 0, hi a number > lo; bool rejected): a setup arms only when the ratio of
 the RMA true-range ATR(len) of the last ``tf`` bar closed by the arming entry bar's close over the median of that ATR on
@@ -88,7 +94,7 @@ from u2algo.timeframes import TF_MS
 TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", "prior_day_deviation",
                  "squeeze_breakout")
 STRUCTURE_KINDS = ("none", "choch")
-ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg")
+ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", "box_edge")
 PRICES = ("touch", "ce")
 SL_ANCHORS = ("min_ext_zone", "ext", "level")
 TP_PICKS = ("first_meeting_rr", "nearest_strict")
@@ -416,7 +422,12 @@ def _consistency(r: Recipe) -> list:
                                                  or r.structure.kind != "none"):
         e.append("entry.zone: 'break_window_ob_bb' needs trigger.kind 'htf_wick' or 'bos_displacement' and "
                  "structure.kind 'none'")
-    if r.entry.zone != "break_window_ob_bb" and r.structure.kind != "choch":
+    if r.entry.zone == "box_edge" and (r.trigger.kind != "squeeze_breakout" or r.structure.kind != "none"):
+        e.append("entry.zone: 'box_edge' needs trigger.kind 'squeeze_breakout' and structure.kind 'none'")
+    if r.entry.zone != "box_edge" and r.trigger.kind == "squeeze_breakout" and r.structure.kind == "none":
+        e.append("entry.zone: trigger.kind 'squeeze_breakout' with structure.kind 'none' needs entry.zone 'box_edge' "
+                 f"(its setups carry the box, no break window), got {r.entry.zone!r}")
+    if r.entry.zone not in ("break_window_ob_bb", "box_edge") and r.structure.kind != "choch":
         e.append(f"entry.zone: {r.entry.zone!r} needs structure.kind 'choch'")
     v = r.entry.fvg_body_min
     if v is not None and not 0 < v <= 1:
