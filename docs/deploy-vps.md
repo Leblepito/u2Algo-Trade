@@ -48,9 +48,10 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
 
 1. **Keys.** Log in at demo.binance.com → Demo Trading → API Management and create an API key. Keys from
    testnet.binancefuture.com do not work: ccxt refuses that futures sandbox (plan D, Task 3 amendment). In the demo
-   futures account, keep the position mode **one-way**. The executor trades nothing in hedge mode: each entry is
-   skipped and alerted. Use this demo account only for `exec-15m`. The orphan sweep cancels every open `u2a-` order
-   that its state does not track, and it alerts every position in its symbols that no trade of its own holds.
+   futures account, keep the position mode **one-way**. In hedge mode the service does not start (step 4), and an
+   account switched to hedge mode while it runs gets every entry skipped and alerted. Use this demo account only for
+   `exec-15m`. The orphan sweep cancels every open `u2a-` order that its state does not track, and it alerts every
+   position in its symbols that no trade of its own holds.
 2. **Add the keys to `.env`** without echoing them or putting them in the shell history. Paste the key, Enter, then
    the secret, Enter:
 
@@ -69,9 +70,12 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
    ```
 
-4. **Check.** If a key is missing, the container exits with code 2 and its log names the two variables. The restart
-   policy then retries it. The first wake is the silent paper baseline: the last 30 days become history and no orders
-   are sent for them. Orders start with the first new `ARMED`. Executor actions are log lines starting with `exec:`.
+4. **Check.** At start the service reads the wallet balance and prepares every symbol (isolated margin, leverage 5).
+   The container exits with code 2 and its log says why if a key is missing (the log names the two variables), if
+   the exchange refuses the keys (testnet.binancefuture.com keys, for one), if the account is in hedge mode, or if
+   the exchange cannot be reached. The restart policy then retries it, and `ps` shows it restarting. The first wake
+   is the silent paper baseline: the last 30 days become history and no orders are sent for them. Orders start with
+   the first new `ARMED`. Executor actions are log lines starting with `exec:`.
    Alerts go to Telegram as `[u2Algo testnet …]`, and a repeated alert is sent at most once per 15 min. The paper
    events also go to Telegram as `[u2Algo paper e2-i8-s2-levels-1 15m] …`, the same messages `paper-15m` sends.
 
@@ -87,15 +91,42 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
 
    `report --daily` reads the paper side (`state/paper.sqlite`). The `trades` table of `state/exec.sqlite` holds every
    `ARMED` the executor handled: placed (its fill, status and realized PnL in USDT) or skipped (the reason in `note`).
-5. **Update / stop.**
+5. **Update.** An update recreates the container, a pause of seconds. Nothing else is needed. A wake killed half-way
+   loses no event: the next start hands the executor whatever the killed wake recorded.
 
    ```sh
-   # update: git pull && docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
-   # stop:   docker compose -f deploy/docker-compose.testnet.yml rm -sf exec-15m     (its volume u2algo_exec is kept)
+   git pull && docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
    ```
 
-   Stopping the service leaves its testnet orders and positions on the exchange: the stops and targets stay there. A
-   restart picks them up from the `u2algo_exec` volume. To flatten, cancel and close in the demo.binance.com UI. Never
-   point a second executor at the same demo account. Never reuse the volume for another recipe. `down` on either compose
-   file also tries to remove the shared network `u2algo_default`. While the other file's services run, use
+6. **Stop.** Any stop longer than a restart needs a second command, because a stopped service leaves its orders and
+   positions on the exchange with nothing to manage them:
+
+   - Its resting entries (LIMIT GTC, not reduce-only, up to 2) stay live for good. Only the running service cancels
+     them (on the engine's `CANCELLED`, or at the expiry backstop).
+   - An entry that fills while the service is down gets **no stop** until the service is back. The loss on that
+     position is then bounded only by the isolated liquidation, about a fifth of its notional. At a 0.5 % stop
+     distance that is roughly 20 % of the balance, against the 0.5 % the trade was sized to risk.
+   - Open positions keep their reduce-only stop and targets. But no stop moves to break-even after TP1, and nothing
+     closes them at max hold.
+
+   So stop the service first, then cancel its entries:
+
+   ```sh
+   docker compose -f deploy/docker-compose.testnet.yml rm -sf exec-15m              # its volume u2algo_exec is kept
+   docker compose -f deploy/docker-compose.testnet.yml --env-file .env run --rm exec-15m \
+     python -m u2algo.runner cancel-entries
+   ```
+
+   `cancel-entries` cancels every open `u2a-…-e` order on the runner's symbols and on those in `state/exec.sqlite`.
+   It then lists each open position with its `u2a-` stops. Two kinds of line need action:
+   - `UNPROTECTED`: an entry filled after the last reconcile, so its stop does not cover the position. Protect or
+     close that position in the demo.binance.com UI.
+   - `FAILED`: the command exits 1. Run it again.
+
+   To flatten as well, close the positions in the demo.binance.com UI. A later `up -d` picks the trades up from the
+   `u2algo_exec` volume. It books an entry cancelled with nothing filled as a cancelled trade, and manages a partly
+   filled one as an open trade.
+
+   Never point a second executor at the same demo account. Never reuse the volume for another recipe. `down` on either
+   compose file also tries to remove the shared network `u2algo_default`. While the other file's services run, use
    `rm -sf <service>` instead.

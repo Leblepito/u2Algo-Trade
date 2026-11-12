@@ -1,16 +1,18 @@
 """Testnet executor (Plan D, Task 4): turns the paper runner's events into Binance USD-M orders and keeps every trade in
 step with the exchange, which is the source of truth for fills. State: ``ExecStore`` (``state/exec.sqlite``).
 
-- ``on_events`` takes every event of one wake (``paper.step``'s list, all kinds): ``ARMED`` → the risk gates, then
-  ``prepare`` (isolated, leverage 5, one-way) and a LIMIT GTC entry at the limit (on the tick) for ``size``: 0.5 % of
-  the USDT wallet balance on the entry → stop distance. A skip is recorded with its reason: ``STALE`` (the engine's
-  limit no longer rests: the same list holds its CANCELLED, or a FILLED of its symbol and direction at its limit on a
-  later bar, as a catch-up wake after a restart or a failed wake does; or it is past the expiry backstop),
-  ``KILL_SWITCH``, ``MAX_CONCURRENT`` (2 trades resting or open), ``SYMBOL_BUSY`` (a trade of this store, or any
-  position, on the symbol), ``SIZE_TOO_SMALL``, ``EXCHANGE_ERROR`` (alerted). An older ARMED with no end in the list
-  still rests on the engine and is placed. ``CANCELLED`` →
-  cancel the entry of exactly its ARMED (that ARMED's event id and the same limit); a fill already taken stays and is
-  protected. Other kinds are ignored: the exchange, not the engine, says what filled.
+- ``on_events`` takes the paper events the runner hands on, all kinds: every event a wake recorded and, after a
+  restart or a failure, the older ones not handed on yet (``u2algo.runner.__main__``). That is at least once, so an
+  event can come again: an ARMED is handled once per trade id, and a CANCELLED retires only an entry still active.
+  ``ARMED`` → the risk gates, then ``prepare`` (isolated, leverage 5, one-way) and a LIMIT GTC entry at the limit (on
+  the tick) for ``size``: 0.5 % of the USDT wallet balance on the entry → stop distance. A skip is recorded with its
+  reason: ``STALE`` (the engine's limit no longer rests: the same list holds its CANCELLED, or a FILLED of its symbol
+  and direction at its limit on a later bar, as a catch-up wake after a restart or a failed wake does; or it is past
+  the expiry backstop), ``KILL_SWITCH``, ``MAX_CONCURRENT`` (2 trades resting or open), ``SYMBOL_BUSY`` (a trade of
+  this store, or any position, on the symbol), ``SIZE_TOO_SMALL``, ``EXCHANGE_ERROR`` (alerted). An older ARMED with
+  no end in the list still rests on the engine and is placed. ``CANCELLED`` → cancel the entry of exactly its ARMED
+  (that ARMED's event id and the same limit); a fill already taken stays and is protected. Other kinds are ignored:
+  the exchange, not the engine, says what filled.
 - ``reconcile`` (every wake), per trade resting / open / tp1:
   - entry: sent again if it never landed, then read back at once (it may fill on placement). A fill → protection for
     the filled qty: STOP_MARKET reduceOnly at the stop, then TP1 / TP2 LIMIT reduceOnly (``split_tp``; one TP for a
@@ -38,6 +40,8 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
   It returns the actions taken, as text for the log. It is safe to call often (Task 5: right after ``on_events`` and
   on a sub-bar poll): with nothing to do it only looks things up.
 - Failures: an event or a trade that fails is logged, alerted and retried on the next wake; it never stops the others.
+  ``on_events`` returns the ids of the events that failed, and the runner hands them on again (an ``ExchangeError``
+  while an ARMED is checked is not a failure: that ARMED is skipped for good, ``EXCHANGE_ERROR``).
   A stop that cannot be placed is alerted (``UNPROTECTED``) on every wake until it stands. An order the executor sent
   before is looked up before it is sent again (``Exchange``: a client id names one order, and a reduce-only order that
   is done would be placed twice).
@@ -105,16 +109,21 @@ class Executor:
 
     # --- events ------------------------------------------------------------------------------------------------------
 
-    def on_events(self, events: list[dict]) -> None:
+    def on_events(self, events: list[dict]) -> list[str]:
+        """Handle ``events`` in order; the ids of those that failed (alerted; the caller hands them on again)."""
+        failed = []
         for ev in events:
             kind = ev.get("kind")
             try:
                 acts = (self._armed(ev, events) if kind == "ARMED" else self._cancelled(ev) if kind == "CANCELLED"
                         else [])
-            except Exception as e:  # noqa: BLE001 — one event must not stop the others; alerted
+            except Exception as e:  # noqa: BLE001 — one event must not stop the others; alerted, handed on again
                 log.exception("exec: event %s failed", ev.get("id"))
-                acts = [self._alert(f"{ev.get('symbol')} {kind} {ev.get('id')}: {type(e).__name__}: {e}")]
+                failed.append(ev.get("id"))
+                acts = [self._alert(f"{ev.get('symbol')} {kind} {ev.get('id')}: {type(e).__name__}: {e}; retried on "
+                                    f"the next wake")]
             _log(acts)
+        return failed
 
     def _armed(self, ev: dict, events: list[dict]) -> list[str]:
         sym, d, at = ev["symbol"], int(ev["dir"]), int(ev["t"])

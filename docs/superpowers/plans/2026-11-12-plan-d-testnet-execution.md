@@ -107,6 +107,13 @@ def connect(mode: str) -> Exchange                    # "testnet" -> CcxtUsdm(de
 >   - Task 4 pins this contract: `test_reconcile_on_a_sub_bar_poll_protects_a_mid_bar_fill_and_sends_nothing_twice` and `test_reconcile_right_after_on_events_protects_an_entry_that_filled_on_placement`.
 > - **Repeated alerts.** Some conditions are alerted on every reconcile until they clear: `UNPROTECTED`, an untracked position or stop, a failing trade. On a 30 s poll, the runner therefore hands the executor a notifier that sends a given alert text at most once per 15 min. Every alert is still logged.
 > - **Test addition** (`tests/test_runner_exec_flag.py`): with a FakeExchange and a fake clock and sleep, one wake calls `on_events` then `reconcile`. The time up to the next wake is covered by `reconcile` calls at most 30 s apart, and an alert repeated on every poll reaches the notifier once.
+>
+> **Amendment (Task 5 review, 2026-11-12).**
+>
+> - **A slow wake.** `paper.step` can run for minutes: kline retries on a busy API, and a dead Telegram at 15 s per message. So each wake also reconciles *before* its step. During the step, every kline load and every notification first reconciles if `EXEC_POLL_S` has passed since the last reconcile. The gap is then at most 30 s plus one such call.
+> - **Start check (the global constraint "refuse to start if hedge mode is on").** After `connect("testnet")` the runner reads the wallet balance once, then calls `prepare` for every `--symbols` entry. Any `ExchangeError` exits 2: keys the exchange refuses, hedge mode, or an unreachable exchange.
+> - **Events reach the executor at least once.** The per-symbol cursor `handed` lives in `paper.sqlite`, next to the rowids it counts, so it goes with them if that file is replaced. Each wake hands on every paper event after the cursor. `Executor.on_events` now returns the ids of the events that failed (`-> list[str]`, not `-> None`). A cursor stops before its symbol's first failed event. A symbol with paper history and no cursor starts at its last event, before and after each step, so a baseline is never handed on.
+> - **A stopped executor.** `python -m u2algo.runner cancel-entries` cancels the resting `u2a-…-e` entries and lists each position with its `u2a-` stops. `docs/deploy-vps.md` requires it before any stop longer than a restart.
 
 - [ ] Tests: `--exec testnet` without keys → exit 2 with a message naming the env vars (no traceback); `--exec mainnet` is not an accepted choice; with a FakeExchange injected, one wake on fixture data calls `on_events` then `reconcile`.
 - [ ] Implement, full suite green, commit `feat: runner --exec testnet, testnet compose service, Phase 2 docs`.

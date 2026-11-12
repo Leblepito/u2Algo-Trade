@@ -9,6 +9,9 @@
   ``closed``; ``sl`` is the initial stop; ``tp2`` NULL for a single target; ``r`` / ``close_t`` once closed).
 - ``marks(symbol TEXT PRIMARY KEY, t)``: the last entry bar replayed per symbol; events at or before it are never
   recorded again (the runner's watermark, ``paper.step``).
+- ``handed(symbol TEXT PRIMARY KEY, event_rowid)``: ``--exec testnet`` only: the ``events`` rowid of the symbol's last
+  event handed on to the executor (``u2algo.runner.__main__``); the events after it are handed on at the next wake.
+  It lives here, next to the rowids it counts, so it goes with them if this file is replaced.
 
 ``record`` writes one symbol's wake in a single transaction, so a crash never leaves a half-recorded wake.
 """
@@ -28,6 +31,7 @@ CREATE TABLE IF NOT EXISTS positions (id TEXT PRIMARY KEY, symbol TEXT NOT NULL,
                                       open_t INTEGER NOT NULL, entry REAL NOT NULL, sl REAL NOT NULL, tp1 REAL NOT NULL,
                                       tp2 REAL, status TEXT NOT NULL, r REAL, close_t INTEGER);
 CREATE TABLE IF NOT EXISTS marks (symbol TEXT PRIMARY KEY, t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS handed (symbol TEXT PRIMARY KEY, event_rowid INTEGER NOT NULL);
 """
 POSITION_COLUMNS = ("id", "symbol", "dir", "open_t", "entry", "sl", "tp1", "tp2", "status", "r", "close_t")
 DEFAULT_PATH = Path("state/paper.sqlite")        # the runner's state, under its working directory
@@ -102,6 +106,26 @@ class Store:
         if symbol is not None:
             sql, args = sql + " WHERE symbol = ?", (symbol,)
         return [json.loads(p) for (p,) in self.db.execute(sql + " ORDER BY rowid", args)]
+
+    def events_after(self, symbol: str, rowid: int) -> list[tuple[int, dict]]:
+        """``(rowid, event dict)`` of the symbol's events recorded after ``rowid``, in insertion order."""
+        rows = self.db.execute("SELECT rowid, payload FROM events WHERE rowid > ? AND symbol = ? ORDER BY rowid",
+                               (rowid, symbol))
+        return [(r, json.loads(p)) for r, p in rows]
+
+    def last_rowid(self, symbol: str) -> int:
+        """The rowid of the symbol's last recorded event, 0 without one."""
+        return self.db.execute("SELECT COALESCE(MAX(rowid), 0) FROM events WHERE symbol = ?", (symbol,)).fetchone()[0]
+
+    def handed(self, symbol: str) -> Optional[int]:
+        row = self.db.execute("SELECT event_rowid FROM handed WHERE symbol = ?", (symbol,)).fetchone()
+        return None if row is None else row[0]
+
+    def set_handed(self, symbol: str, rowid: int) -> None:
+        """Raise the symbol's hand-over cursor to ``rowid`` (it never moves back)."""
+        with self.db:
+            self.db.execute("INSERT INTO handed VALUES (?, ?) ON CONFLICT(symbol) DO UPDATE SET "
+                            "event_rowid = max(event_rowid, excluded.event_rowid)", (symbol, rowid))
 
     def positions(self) -> list[dict]:
         """Virtual positions as dicts (``POSITION_COLUMNS``), by open time then symbol."""
