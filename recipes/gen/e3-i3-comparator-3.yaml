@@ -1,0 +1,57 @@
+# e3-i3 comparator merge, 15m (H-e3-i3-merge-15m). Reference = 15m champion e2-i8-e3-guardian-2
+# (research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json), search net avg R 0.18185885173172464 (n 131).
+# Challengers above the reference on search net avg R (15m run JSONs, splits.search.net_avg_r):
+#   e3-i3-e2-trade-mgmt-1 0.23232939471585276 (n 128), e3-i3-e2-trade-mgmt-2 0.21337296607975376 (n 81),
+#   e3-i3-s2-levels-1 0.1896300361667722 (n 117).
+# Below: e3-i3-s2-levels-2 0.07507161570421761 (n 68).
+# Base = e3-i3-e2-trade-mgmt-1 (highest): its only diff field vs the reference, lifecycle.runner_trail_swing
+#   null -> 5, is taken.
+# Added one at a time, in search net avg R order (diff vs the reference, `u2algo diff`):
+#   e3-i3-e2-trade-mgmt-2: diff includes lifecycle.runner_trail_swing (taken) -> skipped.
+#   e3-i3-s2-levels-1: only diff field tp.max_rr null -> 2.0; no taken field -> adopted (validate passes).
+# Gate (u2algo gate vs the champion): no challenger promotes; this merge is a search-evidence combination only.
+# Result: 15m champion (wick_4h + break_window_ob_bb + 2.0 % anchor stop buffer + max_open_same_dir 1) + after TP1 the
+#   runner trails the last confirmed 15m swing (H-e3-i3-15m-3) + TP1 strictly beyond 2.0R of the limit not armed
+#   (H-e3-i3-15m-2).
+name: e3-i3-comparator-3
+meta:
+  hypothesis: H-e3-i3-merge-15m
+  base: e3-i3-e2-trade-mgmt-1
+  agent: comparator
+  merges: [e3-i3-e2-trade-mgmt-1, e3-i3-s2-levels-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+  max_rr: 2.0            # from e3-i3-s2-levels-1 (H-e3-i3-15m-2): TP1 strictly beyond 2.0R of the limit -> not armed
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1
+  runner_trail_swing: 5  # from e3-i3-e2-trade-mgmt-1 (H-e3-i3-15m-3): after TP1 the rest trails the last confirmed 15m swing

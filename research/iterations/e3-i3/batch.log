@@ -1,0 +1,13 @@
+e3-i3-s2-levels-1 79cb16e16a15 3m: search n 38 win 37% net avg R -0.0817 | validation n 13 net avg R -0.4681 | 106 s -> research/runs/e3-i3-s2-levels-1__79cb16e16a15__3m.json
+e3-i3-s2-levels-1 79cb16e16a15 5m: search n 32 win 44% net avg R -0.0242 | validation n 15 net avg R +0.1190 | 34 s -> research/runs/e3-i3-s2-levels-1__79cb16e16a15__5m.json
+e3-i3-s2-levels-1 79cb16e16a15 15m: search n 117 win 51% net avg R +0.1896 | validation n 35 net avg R +0.0180 | 16 s -> research/runs/e3-i3-s2-levels-1__79cb16e16a15__15m.json
+e3-i3-s2-levels-2 1f8e11ca4105 3m: search n 32 win 44% net avg R +0.0508 | validation n 9 net avg R -0.5518 | 98 s -> research/runs/e3-i3-s2-levels-2__1f8e11ca4105__3m.json
+e3-i3-s2-levels-2 1f8e11ca4105 5m: search n 24 win 50% net avg R +0.1387 | validation n 11 net avg R +0.1934 | 52 s -> research/runs/e3-i3-s2-levels-2__1f8e11ca4105__5m.json
+e3-i3-s2-levels-2 1f8e11ca4105 15m: search n 68 win 46% net avg R +0.0751 | validation n 27 net avg R -0.1158 | 24 s -> research/runs/e3-i3-s2-levels-2__1f8e11ca4105__15m.json
+e3-i3-e2-trade-mgmt-1 df8f5fe7ddfb 3m: search n 41 win 37% net avg R -0.0730 | validation n 14 net avg R -0.5333 | 71 s -> research/runs/e3-i3-e2-trade-mgmt-1__df8f5fe7ddfb__3m.json
+e3-i3-e2-trade-mgmt-1 df8f5fe7ddfb 5m: search n 34 win 44% net avg R +0.1200 | validation n 15 net avg R +0.0118 | 36 s -> research/runs/e3-i3-e2-trade-mgmt-1__df8f5fe7ddfb__5m.json
+e3-i3-e2-trade-mgmt-1 df8f5fe7ddfb 15m: search n 128 win 49% net avg R +0.2323 | validation n 39 net avg R -0.0433 | 15 s -> research/runs/e3-i3-e2-trade-mgmt-1__df8f5fe7ddfb__15m.json
+e3-i3-e2-trade-mgmt-2 d5f451138281 3m: search n 35 win 43% net avg R +0.0605 | validation n 9 net avg R -0.5914 | 101 s -> research/runs/e3-i3-e2-trade-mgmt-2__d5f451138281__3m.json
+e3-i3-e2-trade-mgmt-2 d5f451138281 5m: search n 25 win 44% net avg R +0.0766 | validation n 13 net avg R -0.1191 | 58 s -> research/runs/e3-i3-e2-trade-mgmt-2__d5f451138281__5m.json
+e3-i3-e2-trade-mgmt-2 d5f451138281 15m: search n 81 win 46% net avg R +0.2134 | validation n 33 net avg R -0.1477 | 21 s -> research/runs/e3-i3-e2-trade-mgmt-2__d5f451138281__15m.json
+batch: 12 run(s) written, 0 failed -> research/runs/batch-e3-i3-s2-levels-1-12.json

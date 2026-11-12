@@ -1,0 +1,53 @@
+# e3-i3 improve, H-e3-i3-15m-2 (S2 target choice: a TP1 magnet too far from the limit), new base = latest merge
+# e2-i10-comparator-1 (wick_4h, body_max 0.33, limit at the zone midpoint, 2.0 % anchor stop buffer, session {0, 17},
+# max_open_same_dir 1, tp.max_rr 3.5). Only change: tp.max_rr 3.5 -> 2.0 (existing part u2algo/parts/tp.py rr_gt_max):
+# at arming, |TP1 - limit| > 2.0 * |limit - stop| -> not armed, funnel RR_GT_MAX. Same value as challenger 1 (not
+# refit per base); 2.0 > min_rr 1.5.
+# Evidence is the 15m champion run (`.venv/Scripts/python -m u2algo losses
+# research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json`, search_trades): picked TP1 R:R > 2.0: n 16, losers 10
+# (all SL, mfe_r 0.0 - 0.9030704394942806), net R sum -0.9284619837947798; kept n 115, kept avg_net
+# 0.21523453531000614. The 3.5 cap of this base drops only 1 of the champion's 131 search trades (MAX_HOLD, net R
+# sum +3.3304244067342887), so the band 2.0 - 3.5 it still arms is the one carrying the 2.0 losers.
+# In-sample subset of another recipe only; the backtest decides. Hash 1f8e11ca4105 not in research/ledger/iterations.jsonl.
+# Falsifier: search net avg R <= 0.18185885173172464 (15m champion) or bootstrap lb vs champion <= 0.
+name: e3-i3-s2-levels-2
+meta:
+  hypothesis: H-e3-i3-15m-2
+  base: e2-i10-comparator-1
+  agent: s2-levels
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.33
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 2.0                # H-e3-i3-15m-2: 3.5 -> 2.0 (TP1 strictly beyond 2.0R of the limit -> not armed, RR_GT_MAX)
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1

@@ -1,0 +1,55 @@
+# e3-i3 e2-trade-mgmt improve challenger, 15m, base = new (latest merged recipe e2-i10-comparator-1, 55bd71f21a02).
+# Hypothesis H-e3-i3-15m-3 (controller direction e3-i3; efloud_trade_agents_team.md Agent E2 'Runner = Compound
+# Alpha', 50/25/25, 'Trail: Behind ITF swing structure'; controller: entry-TF swing): new lifecycle part
+# `lifecycle.runner_trail_swing` (part request runner_trail_swing; waits for it: unknown key until built).
+# Only change vs the base: lifecycle.runner_trail_swing null -> 5 (same field and value as e3-i3-e2-trade-mgmt-1).
+# Rule: see e3-i3-e2-trade-mgmt-1 (before TP1 unchanged; after the TP1 fill the other 50 % has no TP2 / max_hold_h exit
+# and its stop trails the last confirmed 15m 5-bar swing, tighten-only, from the next bar; stop exit taker, why TRAIL).
+# Evidence: the base logic (hash 55bd71f21a02) ran on 15m as e2-i10-c1-patterns-2
+#   (research/runs/e2-i10-c1-patterns-2__55bd71f21a02__15m.json): search n 81, net avg R 0.08834075919003896,
+#   net_total 7.155601494393156. search_trades (stdin script): TP1 fills 24, net_sum 41.15402581462068: TP2 17
+#   (30.31502784068512, median bars 80), TP1 4 (all without TP2, 7.209324796707062), BE 2 (1.6344981117834616),
+#   MAX_HOLD 1 (1.9951750654450338, median bars 144).
+# Falsified if search net avg R <= 0.18185885173172464 (15m champion) or bootstrap lb vs the champion <= 0.
+name: e3-i3-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e3-i3-15m-3
+  base: e2-i10-comparator-1
+  agent: e2-trade-mgmt
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.33
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1
+  runner_trail_swing: 5      # H-e3-i3-15m-3: null -> 5 (after TP1 the rest trails the last confirmed 15m swing)

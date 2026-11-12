@@ -1,0 +1,41 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i3-s2-levels-1.yaml",
+  "recipes/gen/e3-i3-s2-levels-2.yaml",
+  "recipes/gen/e3-i3-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e3-i3-e2-trade-mgmt-2.yaml"
+ ],
+ "parts": [
+  "runner_trail_swing"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e3-i3-15m-3",
+   "change": "New lifecycle part lifecycle.runner_trail_swing (int; null = off; 5 here). Before TP1 nothing changes (SL, max_hold_h 36, same-bar stop first). On the TP1 fill, tp1_close_pct 50 closes at TP1 and the stop moves to entry as today. The remaining 50 % then has no TP2 order and no max_hold_h exit; from the next bar on its stop trails to the last confirmed entry-TF swing low (long) / swing high (short): a 5-bar fractal whose 5 right-side bars have closed (closed bars only). The trail only tightens (never looser than the break-even stop, never widened); the exit at the stop is a taker leg with why TRAIL. It applies to every TP1 fill, including picks without a TP2. One part, one field, default null = today's behaviour; the same field is set on both bases.",
+   "loss_share": null,
+   "rationale": "Controller direction for e3-i3 (efloud_trade_agents_team.md E2 'Runner = Compound Alpha', 50/25/25, 'Trail: Behind ITF swing structure'; the controller specifies the entry-TF swing). It cuts no loser category: 0 of 65 losers have a TP1 (maker) leg ('with_tp1_leg 0 / 65 = 0.0'), so loss_share is null. It acts on the 40 TP1 fills, net_sum 65.604244803483 against the champion's net_total_r 23.823509576855926: TP2 26 (net 45.671911096965054, median bars 67.5, capped by the fixed TP2), TP1-only 7 (11.034239109182769), MAX_HOLD after TP1 5 (7.336853073400959, median bars 144 = the 36 h cap), BE 2 (1.561241523934223). Median bars_held is 132.0 for winners vs 48 for losers. No runner or trail part has ever run; tp1_at_r 1.0 on this base gave 0.14582535448363487 (ledger line 396). Risks: (1) runners held past 36 h keep the max_open_same_dir 1 slot longer (funnel CONCENTRATED 73), so more fills are refused; (2) a 15m trail can exit earlier than the 26 fixed TP2 fills. Falsified if search net avg R <= 0.18185885173172464 or bootstrap lb vs the champion <= 0.",
+   "needs_part": true,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e2-i10-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i3-15m-2",
+   "change": "tp.max_rr -> 2.0 (existing part u2algo/parts/tp, funnel RR_GT_MAX): a setup whose picked TP1 lies more than 2.0R from the limit does not arm. Limit, stop and TP1 are fixed on the closed arming bar. Old base e2-i8-e3-guardian-2: tp.max_rr null -> 2.0. New base e2-i10-comparator-1: tp.max_rr 3.5 -> 2.0. Everything else = the base.",
+   "loss_share": 0.15384615384615385,
+   "rationale": "L7: 10 of 65 losers had a picked TP1 R:R > 2.0 (loss_share 0.15384615384615385); all 10 hit SL with mfe_r 0.0-0.9. All 16 trades above 2.0 net -0.9284619837947798 (10 SL, 4 MAX_HOLD winners, 2 TP2 winners). Dropping them in-sample leaves n 115, avg_net 0.21523453531000614. This does not simulate the cap: refused setups free max_open_same_dir slots that can admit CONCENTRATED fills. Ledger line 327: the same field on e2-i2-e1-sizing-1 (the champion without the cap) passed the numeric gate (search 0.15598149996426383, n 146, auditor WARN) but was not selected. The e2-i8 report names stacking it on this champion as untested, and the champion + max_rr 2.0 hash 79cb16e16a15 is not in the ledger. The value 2.0 is the ledgered one, not re-tuned: cuts at 2.25 / 2.5 would drop net-positive trades (net_sum +3.601963607580666 / +6.693696907536625). Falsified if search net avg R <= 0.18185885173172464.",
+   "needs_part": false,
+   "domain_agent": "s2-levels",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e2-i10-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
