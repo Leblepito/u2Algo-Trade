@@ -7,8 +7,11 @@ invalid enum values and part combinations the engine cannot run, listing every p
 ``filters.kronos`` (Plan B Task 4) is the Kronos direction filter (``u2algo.parts.kronos_filter``); unset, it is left out
 of the hash, so recipe hashes from before it existed are unchanged. The same holds for the scalar
 ``filters.min_risk_pct`` (a number > 0: the minimum stop distance in % of the limit at arming,
-``u2algo.parts.filters.min_risk``) and for the scalar ``lifecycle.be_at_r`` (a number > 0: the stop moves to the entry
-from the bar after a closed post-fill bar trades that many R in favour, before TP1; ``u2algo.engine.positions.step``),
+``u2algo.parts.filters.min_risk``), for its mirror ``filters.max_risk_pct`` (a number > 0, bool rejected; with
+min_risk_pct set it must be > min_risk_pct: a setup whose stop distance in % of the limit at arming is strictly above it
+does not arm, ``RISK_GT_MAX``, ``u2algo.parts.filters.max_risk``) and for the scalar ``lifecycle.be_at_r`` (a
+number > 0: the stop moves to the entry from the bar after a closed post-fill bar trades that many R in favour, before
+TP1; ``u2algo.engine.positions.step``),
 which may be absent from the lifecycle block (= null = off), and for the scalar ``entry.fvg_body_min`` (a number in
 (0, 1], only with ``entry.zone`` 'pre_choch_fvg': the picked FVG's middle candle needs |close - open| >= that share of
 its high - low, ``u2algo.parts.entry``), which may be absent from the entry block (= null = off), and for the scalar
@@ -241,6 +244,7 @@ class Filters:
     # keyword-only, declared before session_utc: the earlier keys keep their positional order and session_utc stays last
     atr_regime: Optional[AtrRegime] = field(default=None, kw_only=True)
     rel_strength: Optional[RelStrength] = field(default=None, kw_only=True)
+    max_risk_pct: Optional[float] = field(default=None, kw_only=True)
     session_utc: Optional[SessionUtc] = None
 
 
@@ -399,19 +403,21 @@ def _section(raw: Any, path: str, cls: type, errors: list) -> Any:
 
 _FILTERS = {"bias_1d": Bias1d, "kronos": Kronos, "session_utc": SessionUtc, "atr_regime": AtrRegime,
             "rel_strength": RelStrength}
+_FILTER_SCALARS = ("min_risk_pct", "max_risk_pct")     # number filters (null = off)
 
 
 def _filters(raw: Any, errors: list) -> Optional[Filters]:
-    if not _keys(raw, "filters", {*_FILTERS, "min_risk_pct"}, set(), errors):
+    if not _keys(raw, "filters", {*_FILTERS, *_FILTER_SCALARS}, set(), errors):
         return None
     out = {k: _section(raw[k], f"filters.{k}", cls, errors) for k, cls in _FILTERS.items() if raw.get(k) is not None}
     ok = None not in out.values()
-    if raw.get("min_risk_pct") is not None:
-        try:
-            out["min_risk_pct"] = _float(raw["min_risk_pct"])
-        except _Bad as e:
-            errors.append(f"filters.min_risk_pct: {e}")
-            ok = False
+    for k in _FILTER_SCALARS:
+        if raw.get(k) is not None:
+            try:
+                out[k] = _float(raw[k])
+            except _Bad as e:
+                errors.append(f"filters.{k}: {e}")
+                ok = False
     return Filters(**out) if ok else None
 
 
@@ -435,7 +441,8 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
                     ("filters.kronos.sample_count", k.sample_count if k else None),
-                    ("filters.min_risk_pct", r.filters.min_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r),
+                    ("filters.min_risk_pct", r.filters.min_risk_pct),
+                    ("filters.max_risk_pct", r.filters.max_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r),
                     ("lifecycle.tp1_at_r", r.lifecycle.tp1_at_r),
                     ("filters.atr_regime.len", a.len if a else None),
                     ("filters.atr_regime.median_len", a.median_len if a else None),
@@ -451,6 +458,9 @@ def _consistency(r: Recipe) -> list:
     v = r.tp.max_rr
     if v is not None and v <= r.tp.min_rr:               # a cap at or below the floor would reject every pick
         e.append(f"tp.max_rr: must be > tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
+    v, lo = r.filters.max_risk_pct, r.filters.min_risk_pct
+    if v is not None and lo is not None and v <= lo:    # a cap at or below the floor would reject every setup
+        e.append(f"filters.max_risk_pct: must be > filters.min_risk_pct ({lo!r}), got {v!r}")
     if a is not None and a.hi <= a.lo:                  # an empty band would reject every setup
         e.append(f"filters.atr_regime: hi must be > lo, got lo {a.lo!r}, hi {a.hi!r}")
     if k is not None and k.lookback > KRONOS_MAX_CONTEXT:
@@ -569,8 +579,8 @@ def load_recipe(path: Path) -> Recipe:
 def recipe_hash(r: Recipe) -> str:
     """12 hex chars of sha256 over the canonical JSON of the recipe's logic (every field except ``name`` and ``meta``, so
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
-    ``filters.session_utc`` / ``filters.atr_regime`` / ``filters.rel_strength`` / ``lifecycle.be_at_r`` /
-    ``lifecycle.tp1_at_r`` /
+    ``filters.max_risk_pct`` / ``filters.session_utc`` / ``filters.atr_regime`` / ``filters.rel_strength`` /
+    ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` /
     ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``lifecycle.runner_trail_swing`` /
     ``entry.fvg_body_min`` /
     ``entry.leg_discount`` / ``tp.max_rr`` /
@@ -578,7 +588,8 @@ def recipe_hash(r: Recipe) -> str:
     ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
-    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
+    for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "max_risk_pct"),
+                   ("filters", "session_utc"),
                    ("filters", "atr_regime"), ("filters", "rel_strength"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
                    ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"),
                    ("lifecycle", "runner_trail_swing"), ("entry", "fvg_body_min"),

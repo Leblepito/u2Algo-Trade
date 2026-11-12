@@ -78,7 +78,8 @@ the wick extreme (long top level / bottom ext, short top ext / bottom level), it
 midpoint (ce), armed on the registration bar i with close[i], so a long limit arms only when close[i] > the limit, else
 NO_PULLBACK and the setup is gone; ``u2algo.parts.entry``) →
 SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
-below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
+below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → RISK_GT_MAX (``filters.max_risk_pct``: the same
+risk strictly above it; ``u2algo.parts.filters.max_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level
 strictly past TP1 in the trade direction, from the limit, stop and close of bar i and the pool as of bar i; armed
 setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / SESSION_END / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) →
@@ -136,7 +137,7 @@ from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excurs
 from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
-from u2algo.parts.filters import bias_1d, min_risk, off_session, regime_ratio, vol_regime
+from u2algo.parts.filters import bias_1d, max_risk, min_risk, off_session, regime_ratio, vol_regime
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets, fill_targets, rr_gt_max, tp2_present
 from u2algo.parts.trail import swing_levels, trail
@@ -318,6 +319,10 @@ class _Run:
         tight = min_risk(r.filters.min_risk_pct, z.px, stop)
         if tight:
             f[tight] += 1
+            return
+        wide = max_risk(r.filters.max_risk_pct, z.px, stop)
+        if wide:
+            f[wide] += 1
             return
         if (z.px >= cl) if d == 1 else (z.px <= cl):
             f["NO_PULLBACK"] += 1
