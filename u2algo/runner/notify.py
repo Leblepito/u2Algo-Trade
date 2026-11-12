@@ -3,6 +3,9 @@
 ``from_env`` picks Telegram when both ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID`` are set (non-empty once stripped
 of whitespace), otherwise ``LogOnly``. Secrets live only in the environment (``.env.example`` lists the names); error
 messages never contain the token, neither raw nor escaped as in a ``repr``.
+
+``OncePer`` wraps a notifier for the testnet executor's alerts (``--exec testnet``): some conditions are alerted on
+every reconcile until they clear, and the runner reconciles every 30 s, so one text goes out at most once per window.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
-from typing import Mapping, Optional, Union
+from typing import Callable, Mapping, Optional, Union
 
 log = logging.getLogger("u2algo.runner")
 API = "https://api.telegram.org"
@@ -55,6 +58,26 @@ class Telegram:
             raise self._fail(f"{type(e).__name__}: {e}") from None
         if not body.get("ok"):
             raise self._fail(str(body.get("description", body)))
+
+
+class OncePer:
+    """Sends each text through ``notifier`` at most once per ``window_ms`` (clock ``now_ms``); a repeat within the
+    window is dropped (the executor logs every alert itself). A text counts as sent before the send, so a failing
+    notifier raises once and is tried again only after the window: a dead Telegram (15 s timeout) must not stall a
+    30 s poll on every repeat."""
+
+    def __init__(self, notifier, now_ms: Callable[[], int], window_ms: int):
+        self.notifier, self.now_ms, self.window_ms = notifier, now_ms, window_ms
+        self._sent: dict[str, int] = {}
+
+    def send(self, text: str) -> None:
+        now = self.now_ms()
+        self._sent = {t: at for t, at in self._sent.items() if now - at < self.window_ms}
+        if text in self._sent:
+            log.debug("notify: repeat within %d s dropped: %s", self.window_ms // 1000, text)
+            return
+        self._sent[text] = now
+        self.notifier.send(text)
 
 
 def from_env(environ: Optional[Mapping[str, str]] = None) -> Union[Telegram, LogOnly]:
