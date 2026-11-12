@@ -498,7 +498,7 @@ def test_an_orphan_stop_that_protects_an_untracked_position_is_kept_and_alerted(
     env.fx.place_limit(SYM, "sell", 1.0, 110.0, tp, reduce_only=True)
     env.ex.reconcile()
     assert status(env, stop) == "open" and status(env, tp) == "canceled"
-    assert [m for m in alerts(env, "untracked") if SYM in m]
+    assert [m for m in alerts(env, "untracked") if SYM in m] and not alerts(env, "UNPROTECTED")
 
 
 # --- (k) restart idempotency -----------------------------------------------------------------------------------------
@@ -611,6 +611,123 @@ def test_a_stop_the_price_already_crossed_closes_at_market(env):
     t = env.trade(a)
     assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(-75.0)
     assert [m for m in alerts(env, "crossed") if SYM in m]
+
+
+# --- a flat read the trade's own orders do not explain (never left unprotected silently) -----------------------------
+
+def blind(env: Env, monkeypatch) -> set:
+    """``position`` reads flat (0.0, 0.0) for the symbols put in the returned set, as a read that lags a fill or comes
+    back empty does; the exchange keeps the real position."""
+    flat, real = set(), env.fx.position
+    monkeypatch.setattr(env.fx, "position", lambda s: (0.0, 0.0) if s in flat else real(s))
+    return flat
+
+
+def test_one_flat_read_the_trades_orders_do_not_explain_cancels_nothing(env, monkeypatch):
+    a = filled(env)                                           # long 50 @ 100: SL 50 @ 99, TP1 / TP2 25 each
+    flat = blind(env, monkeypatch)
+    flat.add(SYM)                                             # one read only
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()
+    flat.clear()
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    t = env.trade(a)
+    assert (t["status"], t["closed_at"], t["pnl_usdt"], t["flat_at"]) == ("open", None, None, env.clock.t)
+    assert len([m for m in alerts(env, "reads flat") if SYM in m]) == 1
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()                                        # it reads 50 again: the trade goes on, still protected
+    assert (env.trade(a)["status"], env.trade(a)["flat_at"]) == ("open", None)
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    assert [m for m in alerts(env, "reads again") if SYM in m]
+    env.fx.set_mark(SYM, 98.9)                                # its own stop closes it, booked at once as before
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "closed" and env.trade(a)["pnl_usdt"] == pytest.approx(-55.0)
+
+
+def test_a_closure_outside_the_trades_orders_is_booked_on_a_flat_read_30_s_later_and_alerted(env):
+    a = filled(env)
+    env.fx.place_market_reduce(SYM, "sell", 50.0, "manual-mh")   # closed by hand (or liquidated) at the mark 100
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "open"
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    first = len(env.out.sent)
+    assert first == 1
+    env.clock.t += 30 * SEC - 1
+    env.ex.reconcile()                                        # too soon to confirm; not alerted again
+    assert env.trade(a)["status"] == "open" and len(env.out.sent) == first
+    env.clock.t += 1
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert (t["status"], t["closed_at"]) == ("closed", env.clock.t)
+    assert t["pnl_usdt"] == pytest.approx(50 * (99.0 - 100.0)) and "closed outside" in t["note"]   # at the stop
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["canceled"] * 3
+    assert [m for m in env.out.sent[first:] if SYM in m and "closed outside" in m]
+
+
+def test_flat_reads_that_persist_while_the_position_stands_end_in_alerts_not_silence(env, monkeypatch):
+    a = filled(env)
+    flat = blind(env, monkeypatch)
+    flat.add(SYM)
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()
+    env.clock.t += 30 * SEC
+    env.ex.reconcile()                                        # confirmed: booked, its orders cancelled, alerted
+    assert env.trade(a)["status"] == "closed"
+    assert [m for m in alerts(env, "closed outside") if SYM in m]
+    flat.clear()                                              # the reads come back: the position is still there
+    for n in (1, 2):
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()                                    # the sweep: naked, alerted on every wake
+        assert len([m for m in alerts(env, "UNPROTECTED") if SYM in m]) == n
+
+
+def test_the_sweep_alerts_an_untracked_position_with_no_u2a_stop_on_every_wake(make):
+    env = make(symbols=(SYM, SYM2))
+    env.fx.place_limit(SYM2, "buy", 1.0, 100.0, "manual-e")   # a position no trade of this store holds
+    env.fx.set_mark(SYM2, 100.0)
+    filled(env)                                               # SYM: a trade's own position (not the sweep's)
+    env.ex.reconcile()
+    unprotected = alerts(env, "UNPROTECTED")
+    assert len(unprotected) == 2 and all(SYM2 in m and SYM not in m for m in unprotected)
+
+
+def test_an_entry_resent_by_reconcile_that_fills_on_placement_is_protected_at_once(env):
+    a = armed()
+    env.x.fail_next("e", "lost")
+    env.ex.on_events([a])                                     # the entry did not land
+    env.fx.set_mark(SYM, 99.5)                                # below the long limit: it fills when it is sent again
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == 2 and env.fx.position(SYM) == (50.0, 100.0)
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")   # the same reconcile
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "open"
+
+
+def test_reconcile_right_after_on_events_protects_an_entry_that_filled_on_placement(env):
+    a = armed()
+    env.fx.set_mark(SYM, 99.5)
+    env.ex.on_events([a])
+    env.ex.reconcile()                                        # Task 5: in the same wake, after on_events
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+
+
+def test_reconcile_on_a_sub_bar_poll_protects_a_mid_bar_fill_and_sends_nothing_twice(env):
+    a = armed()
+    env.fx.set_mark(SYM, 100.5)
+    env.ex.on_events([a])
+    for _ in range(10):                                       # Task 5: a 30 s poll between bar wakes, nothing to do
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()
+    assert [c for c in env.x.calls if c[0] == "place"] == [("place", cid(a, "e"))]
+    env.fx.set_mark(SYM, 100.0)                               # the limit fills mid-bar
+    env.clock.t += 30 * SEC
+    env.ex.reconcile()                                        # protected on the next poll, not on the next bar
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    placed = [c for c in env.x.calls if c[0] == "place"]
+    for _ in range(20):
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()
+    assert [c for c in env.x.calls if c[0] == "place"] == placed and env.out.sent == []
 
 
 # --- choices the plan leaves open ------------------------------------------------------------------------------------

@@ -6,8 +6,10 @@
   ``closed_at``: ms when the executor first saw the fill / closed the record; ``pnl_usdt``: realized, set on close).
   Then ``limit_px`` (the ARMED limit as the engine gave it: a CANCELLED names its trade by ARMED id and this limit),
   ``armed_t`` (the ARMED's ``t``, the open ms of its bar: the entry's expiry backstop runs from it), ``created_at``
-  (ms the ARMED was handled) and ``note`` (why a trade was skipped). ``status``: ``resting`` (entry working, nothing
-  filled) → ``open`` (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``; ``skipped``.
+  (ms the ARMED was handled), ``note`` (why a trade was skipped, or how a closure was valued) and ``flat_at`` (ms of a
+  flat position read that the trade's own exit fills do not explain, NULL once the position reads again: the closure
+  is booked only on a flat read some time later). ``status``: ``resting`` (entry working, nothing filled) → ``open``
+  (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``; ``skipped``.
 - ``orders``: every order the executor creates, written before it is sent. ``cid`` = ``client_id(trade id, leg)`` for
   the first order of a leg and ``client_id(f"{trade id}#{n}", leg)`` for its n-th replacement, so a client id names
   one order for good (``Exchange``). ``active``: the executor wants it on the book (the orphan sweep leaves it alone);
@@ -28,7 +30,8 @@ CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, di
                                    status TEXT NOT NULL, entry_cid TEXT, qty REAL, entry REAL, sl REAL, tp1 REAL,
                                    tp2 REAL, filled_qty REAL NOT NULL DEFAULT 0, opened_at INTEGER,
                                    closed_at INTEGER, pnl_usdt REAL, limit_px REAL NOT NULL,
-                                   armed_t INTEGER NOT NULL, created_at INTEGER NOT NULL, note TEXT);
+                                   armed_t INTEGER NOT NULL, created_at INTEGER NOT NULL, note TEXT,
+                                   flat_at INTEGER);
 CREATE TABLE IF NOT EXISTS orders (cid TEXT PRIMARY KEY, trade_id TEXT NOT NULL, leg TEXT NOT NULL, side TEXT NOT NULL,
                                    qty REAL NOT NULL, price REAL, active INTEGER NOT NULL DEFAULT 1,
                                    sent INTEGER NOT NULL DEFAULT 0);
@@ -36,7 +39,7 @@ CREATE TABLE IF NOT EXISTS days (utc_day TEXT PRIMARY KEY, start_balance REAL NO
                                  realized REAL NOT NULL DEFAULT 0, halted_at INTEGER);
 """
 DEFAULT_PATH = Path("state/exec.sqlite")        # under the runner's working directory
-TRADE_FIELDS = frozenset({"status", "filled_qty", "opened_at", "closed_at", "pnl_usdt", "note"})
+TRADE_FIELDS = frozenset({"status", "filled_qty", "opened_at", "closed_at", "pnl_usdt", "note", "flat_at"})
 ORDER_FIELDS = frozenset({"active", "sent"})
 DAY_FIELDS = frozenset({"realized", "halted_at"})
 

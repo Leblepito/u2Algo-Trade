@@ -12,16 +12,19 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
   cancel the entry of exactly its ARMED (that ARMED's event id and the same limit); a fill already taken stays and is
   protected. Other kinds are ignored: the exchange, not the engine, says what filled.
 - ``reconcile`` (every wake), per trade resting / open / tp1:
-  - entry: sent again if it never landed. A fill → protection for the filled qty: STOP_MARKET reduceOnly at the stop,
-    then TP1 / TP2 LIMIT reduceOnly (``split_tp``; one TP for a single target). The stop goes first and the targets
-    follow only once it stands. A larger fill replaces them under new client ids, the old stop cancelled only once the
-    new one stands.
+  - entry: sent again if it never landed, then read back at once (it may fill on placement). A fill → protection for
+    the filled qty: STOP_MARKET reduceOnly at the stop, then TP1 / TP2 LIMIT reduceOnly (``split_tp``; one TP for a
+    single target). The stop goes first and the targets follow only once it stands. A larger fill replaces them under
+    new client ids, the old stop cancelled only once the new one stands.
   - TP1 filled → the rest of the entry is cancelled and, with ``move_sl_to_be``, a STOP_MARKET reduceOnly at the entry
     replaces the stop (placed before the old one is cancelled).
   - a stop the price already crossed (Binance -2021 "would immediately trigger") and max hold (``max_hold_h`` after the
     executor first saw the fill) → MARKET reduceOnly close (leg ``mh``), sent before the children are cancelled.
   - flat after a fill → every child cancelled, the record closed with its realized PnL: the exit fills against the
-    entry's average, no fees; a quantity no exit order of the trade accounts for is valued at the last stop.
+    entry's average, no fees. A flat read the trade's own exit fills do not explain (a close by hand, a liquidation,
+    or a position read that lags a fill or comes back empty) cancels nothing and is alerted; the trade is booked only
+    if the position still reads flat ``FLAT_CONFIRM_MS`` later, with the unexplained quantity valued at the last stop,
+    and alerted again. A position that reads again in between clears it (alerted).
   - an entry that is done with nothing filled → ``cancelled``. An entry still working ``expiry_h`` + 1 h after its
     ARMED's bar is cancelled, and one that never landed is not sent again from then on: a backstop for a CANCELLED that
     never came (the engine's limit lives ``expiry_h`` + two entry bars, at most 30 min on ``ENTRY_TFS``).
@@ -30,8 +33,10 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
     stops; one alert.
   - orphan sweep: every open ``u2a-`` order of a known symbol (the store's, plus ``symbols``) that is not an active
     order of this store is cancelled, except a stop that still protects a position no trade of this store holds (a
-    lost state file): that one is kept and alerted.
-  It returns the actions taken, as text for the log.
+    lost state file): that one is kept and alerted. Such a position with no ``u2a-`` stop is alerted ``UNPROTECTED``
+    on every wake.
+  It returns the actions taken, as text for the log. It is safe to call often (Task 5: right after ``on_events`` and
+  on a sub-bar poll): with nothing to do it only looks things up.
 - Failures: an event or a trade that fails is logged, alerted and retried on the next wake; it never stops the others.
   A stop that cannot be placed is alerted (``UNPROTECTED``) on every wake until it stands. An order the executor sent
   before is looked up before it is sent again (``Exchange``: a client id names one order, and a reduce-only order that
@@ -60,6 +65,7 @@ RISK_FRAC = 0.005                   # of the USDT wallet balance, per trade
 MAX_CONCURRENT = 2                  # trades resting or open
 DAILY_LOSS_FRAC = 0.02              # of the UTC day's start balance
 EXPIRY_SLACK_MS = HOUR_MS           # the entry backstop: this long after lifecycle.expiry_h from the ARMED's bar
+FLAT_CONFIRM_MS = 30_000            # a flat read the trade's exits do not explain is booked on one this long after it
 STOP_CROSSED = "-2021"              # Binance: "Order would immediately trigger"
 ACTIVE = ("resting", "open", "tp1")
 UNSUPPORTED = ("be_at_r", "close_at_utc_h")
@@ -204,7 +210,7 @@ class Executor:
         e_row = self.store.orders(t["id"], ("e",))[0]
         expired = now >= self._deadline(t["armed_t"])
         if e_row["active"] and not expired:
-            e = self._ensure(sym, e_row)
+            e = self._ensure(sym, e_row, read_back=True)
         else:                                               # not wanted, or past the backstop: looked up, never sent
             e = (self.x.order(sym, e_row["cid"]) if e_row["sent"] else None) or NO_ORDER
         working, filled, acts = e["status"] == "open", e["filled"], []
@@ -229,6 +235,10 @@ class Executor:
                 if (self.x.order(sym, e_row["cid"]) or NO_ORDER)["filled"] > filled:
                     return acts                             # it filled more meanwhile: protected on the next wake
             return acts + self._close(t)
+        if t["flat_at"] is not None:                        # an earlier flat read was wrong (it lagged or failed)
+            self.store.set_trade(t["id"], flat_at=None)
+            acts.append(self._alert(f"{sym}: position {pos} reads again after a flat read; trade {t['id']} goes on, "
+                                    f"its protection kept"))
         if working and e_row["active"] and expired:
             acts.append(self._retire(sym, e_row, "expiry backstop"))
         if now >= t["opened_at"] + lc.max_hold_h * HOUR_MS:
@@ -327,24 +337,43 @@ class Executor:
         return acts
 
     def _close(self, t: dict) -> list[str]:
-        """Flat: cancel every child, then book the realized PnL of the exit fills (no fees)."""
-        sym, d = t["symbol"], t["dir"]
+        """Flat: cancel every child, then book the realized PnL of the exit fills (no fees). A flat read that the
+        trade's own exit fills do not explain (a close by hand or a liquidation, or a read that lags a fill or comes
+        back empty) cancels nothing and is alerted; it is booked, and alerted again, only if the position still reads
+        flat ``FLAT_CONFIRM_MS`` after that first read."""
+        sym, d, now = t["symbol"], t["dir"], self.now_ms()
         rows = self.store.orders(t["id"])
+        unexplained = self._fills(t, rows)[3]
+        if unexplained and t["flat_at"] is None:
+            self.store.set_trade(t["id"], flat_at=now)
+            return [self._alert(f"{sym} {SIDE[d]}: the position reads flat, but the trade's orders did not close "
+                                f"{unexplained} of its fill; nothing cancelled, booked only if it still reads flat "
+                                f"{FLAT_CONFIRM_MS // 1000} s from now")]
+        if unexplained and now < t["flat_at"] + FLAT_CONFIRM_MS:
+            return [f"{sym}: still reads flat; booked if it does {FLAT_CONFIRM_MS // 1000} s after the first flat read"]
         acts = [self._retire(sym, o, "trade closed") for o in rows if o["active"]]
+        filled, avg, pnl, rest = self._fills(t, rows)       # after the cancels: nothing fills any more
+        note = None
+        if rest:                                            # left by an order that is not the trade's: at the stop
+            stop = ([o["price"] for o in rows if o["leg"] in ("sl", "be")] or [t["sl"]])[-1]
+            pnl += d * rest * (stop - avg)
+            note = f"{rest} closed outside the trade's orders, valued at the stop {stop}"
+        self.store.set_trade(t["id"], status="closed", closed_at=now, pnl_usdt=pnl, filled_qty=filled, note=note)
+        done = f"{sym} {SIDE[d]}: trade closed, {filled} @ {avg}, pnl {pnl:+.2f} USDT"
+        return acts + [self._alert(f"{done} ({note}); its stop and targets are cancelled, check the account") if note
+                       else done]
+
+    def _fills(self, t: dict, rows: list[dict]) -> tuple[float, float, float, float]:
+        """The trade's fills as the exchange reports them: (entry filled, entry average, the exit fills' PnL against
+        it, the filled qty no exit order accounts for or 0.0)."""
+        sym, d = t["symbol"], t["dir"]
         state = {o["cid"]: (self.x.order(sym, o["cid"]) if o["sent"] else None) or NO_ORDER for o in rows}
         entry = state[t["entry_cid"]]
         filled, avg = entry["filled"], entry["avg"] or t["entry"]
         exits = [state[o["cid"]] for o in rows if o["leg"] != "e"]
         pnl = d * sum(s["filled"] * (s["avg"] - avg) for s in exits if s["filled"])
-        rest, note = filled - sum(s["filled"] for s in exits), None
-        if rest > filled * 1e-9:                            # left by an order that is not the trade's: at the stop
-            stop = ([o["price"] for o in rows if o["leg"] in ("sl", "be")] or [t["sl"]])[-1]
-            pnl += d * rest * (stop - avg)
-            note = f"{rest} closed outside the trade's orders, valued at the stop {stop}"
-        self.store.set_trade(t["id"], status="closed", closed_at=self.now_ms(), pnl_usdt=pnl, filled_qty=filled,
-                             note=note)
-        return acts + [f"{sym} {SIDE[d]}: trade closed, {filled} @ {avg}, pnl {pnl:+.2f} USDT" +
-                       (f" ({note})" if note else "")]
+        rest = filled - sum(s["filled"] for s in exits)
+        return filled, avg, pnl, rest if rest > filled * 1e-9 else 0.0
 
     # --- orders ------------------------------------------------------------------------------------------------------
 
@@ -360,15 +389,16 @@ class Executor:
         else:
             self.x.place_limit(sym, o["side"], o["qty"], o["price"], cid, reduce_only=leg != "e")
 
-    def _ensure(self, sym: str, o: dict) -> dict:
+    def _ensure(self, sym: str, o: dict, read_back: bool = False) -> dict:
         """Order ``o``'s state, sending it when the exchange does not have it: an order sent before is looked up first
-        and sent again only when the exchange does not know it (just sent: reported open, nothing filled)."""
+        and sent again only when the exchange does not know it. Just sent: reported open with nothing filled, or with
+        ``read_back`` as the exchange reports it right after (a limit the price already crossed fills on placement)."""
         if o["sent"]:
             st = self.x.order(sym, o["cid"])
             if st is not None:
                 return st
         self._send(sym, o)
-        return {"status": "open", "filled": 0.0, "avg": 0.0}
+        return (self.x.order(sym, o["cid"]) if read_back else None) or {"status": "open", "filled": 0.0, "avg": 0.0}
 
     def _retire(self, sym: str, o: dict, why: str) -> str:
         """Stop wanting order ``o`` and cancel it; a cancel that fails is retried by the orphan sweep."""
@@ -387,16 +417,21 @@ class Executor:
         held = {t["symbol"] for t in self.store.trades(ACTIVE)}
         for sym in sorted(set(self.symbols) | self.store.symbols()):
             try:
+                pos, kept = (0.0 if sym in held else self.x.position(sym)[0]), False   # held: the trade guards it
                 for o in self.x.open_orders(sym):
                     c = o.get("client_id") or ""
                     if not c.startswith(CID_PREFIX) or c in tracked:
                         continue
-                    if is_stop_id(c) and sym not in held and self.x.position(sym)[0] != 0:
+                    if is_stop_id(c) and pos != 0:
+                        kept = True
                         acts.append(self._alert(f"{sym}: untracked position protected by stop {c} @ {o['price']} "
                                                 f"(not in this state file); stop kept, manage the position by hand"))
                         continue
                     self.x.cancel(sym, c)
                     acts.append(f"{sym}: orphan {c} cancelled")
+                if pos != 0 and not kept:
+                    acts.append(self._alert(f"{sym} UNPROTECTED: position {pos} is held by no trade of this store and "
+                                            f"has no u2a- stop; protect or close it by hand"))
             except ExchangeError as e:
                 acts.append(f"{sym}: orphan sweep failed, retried on the next wake: {e}")
         return acts
