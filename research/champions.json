@@ -5,9 +5,9 @@
   "run": "research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json"
  },
  "5m": {
-  "recipe": "recipes/gen/e3-i5-e3-guardian-2.yaml",
-  "hash": "52e4f0d2842a",
-  "run": "research/runs/e3-i5-e3-guardian-2__52e4f0d2842a__5m.json"
+  "recipe": "recipes/gen/e3-i6-s3-regime-1.yaml",
+  "hash": "9fcd6e5f4fe2",
+  "run": "research/runs/e3-i6-s3-regime-1__9fcd6e5f4fe2__5m.json"
  },
  "15m": {
   "recipe": "recipes/gen/e2-i8-e3-guardian-2.yaml",
