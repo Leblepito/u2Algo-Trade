@@ -28,7 +28,11 @@ position at its close, why ``SESSION_END``; ``u2algo.engine.positions.step``), w
 block (= null = off), and for the scalar ``lifecycle.max_open_same_dir`` (an integer >= 1, bool rejected: at most that
 many accepted positions per direction open at once across the run's symbols, a post-pass over every symbol's replay;
 a refused fill's trade is dropped and counted under ``CONCENTRATED``; ``u2algo.parts.portfolio.cap_same_dir``), which
-may be absent from the lifecycle block (= null = off).
+may be absent from the lifecycle block (= null = off), and for the scalar ``lifecycle.runner_trail_swing`` (an integer
+>= 1, bool rejected; set, it needs tp1_close_pct < 100: after TP1 the rest of the position, the runner, has no TP2
+and no max_hold_h exit and its stop trails the last confirmed entry-TF swing of that many bars on each side, why
+``TRAIL``; ``u2algo.parts.trail``, ``u2algo.engine.positions.step``), which may be absent from the lifecycle block
+(= null = off).
 
 The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the Asian range [0, 8) h UTC swept in
 [8, 13) h UTC, close back inside) uses none of the optional trigger keys (all must be null) and needs trigger.tf <= 1h,
@@ -250,6 +254,7 @@ class Lifecycle:
     # keyword-only, declared before be_at_r: the earlier keys keep their positional order and tp1_at_r stays last
     close_at_utc_h: Optional[int] = field(default=None, kw_only=True)
     max_open_same_dir: Optional[int] = field(default=None, kw_only=True)
+    runner_trail_swing: Optional[int] = field(default=None, kw_only=True)
     be_at_r: Optional[float] = None
     tp1_at_r: Optional[float] = None
 
@@ -335,13 +340,13 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     RelStrength: {"lookback_h": _int, "top_k": _int, "bottom_k": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float),
-                "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int)},
+                "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int), "runner_trail_swing": _opt(_int)},
 }
 # keys that may be absent (= null = the default, off)
 _OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult", "levels"},
              Entry: {"fvg_body_min", "leg_discount"},
              TakeProfit: {"max_rr", "single_target"},
-             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir"}}
+             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir", "runner_trail_swing"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -425,6 +430,7 @@ def _consistency(r: Recipe) -> list:
                     ("lifecycle.expiry_h", r.lifecycle.expiry_h), ("lifecycle.max_hold_h", r.lifecycle.max_hold_h),
                     ("lifecycle.max_pending", r.lifecycle.max_pending),
                     ("lifecycle.max_open_same_dir", r.lifecycle.max_open_same_dir),
+                    ("lifecycle.runner_trail_swing", r.lifecycle.runner_trail_swing),
                     ("filters.bias_1d.len", r.filters.bias_1d.len if r.filters.bias_1d else None),
                     ("filters.kronos.lookback", k.lookback if k else None),
                     ("filters.kronos.pred_len", k.pred_len if k else None),
@@ -467,6 +473,9 @@ def _consistency(r: Recipe) -> list:
         e.append(f"lifecycle.close_at_utc_h: must be in [0, 23] (a UTC hour), got {v!r}")
     if not 0 < r.lifecycle.tp1_close_pct <= 100:
         e.append(f"lifecycle.tp1_close_pct: must be in (0, 100], got {r.lifecycle.tp1_close_pct!r}")
+    if r.lifecycle.runner_trail_swing is not None and r.lifecycle.tp1_close_pct >= 100:
+        e.append(f"lifecycle.runner_trail_swing: needs lifecycle.tp1_close_pct < 100 (a 100 % TP1 leaves no runner), "
+                 f"got {r.lifecycle.tp1_close_pct!r}")
     uses = _TRIGGER_USES[r.trigger.kind]
     for k in sorted(_TRIGGER_OPTIONAL):
         v = getattr(r.trigger, k)
@@ -562,7 +571,8 @@ def recipe_hash(r: Recipe) -> str:
     a renamed or annotated copy hashes the same; an unset ``filters.kronos`` / ``filters.min_risk_pct`` /
     ``filters.session_utc`` / ``filters.atr_regime`` / ``filters.rel_strength`` / ``lifecycle.be_at_r`` /
     ``lifecycle.tp1_at_r`` /
-    ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``entry.fvg_body_min`` /
+    ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``lifecycle.runner_trail_swing`` /
+    ``entry.fvg_body_min`` /
     ``entry.leg_discount`` / ``tp.max_rr`` /
     ``trigger.sweep_vol_mult`` / ``trigger.box_bars`` / ``trigger.squeeze_ratio`` / ``trigger.vol_mult`` /
     ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
@@ -570,7 +580,8 @@ def recipe_hash(r: Recipe) -> str:
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "session_utc"),
                    ("filters", "atr_regime"), ("filters", "rel_strength"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
-                   ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"), ("entry", "fvg_body_min"),
+                   ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"),
+                   ("lifecycle", "runner_trail_swing"), ("entry", "fvg_body_min"),
                    ("entry", "leg_discount"),
                    ("tp", "max_rr"), ("trigger", "sweep_vol_mult"), ("trigger", "box_bars"),
                    ("trigger", "squeeze_ratio"), ("trigger", "vol_mult"), ("trigger", "levels")):

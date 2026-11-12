@@ -17,7 +17,15 @@ not a veto either (no funnel key, no event kind): its exits are ``CLOSED``, why 
 ``lifecycle.tp1_at_r`` acts on the fill only (``u2algo.parts.tp.fill_targets``): the position's TP1 is the limit ±
 tp1_at_r · |limit − stop| and its TP2 the picked TP1 (the picked TP2 is dropped); arming (RR_LT_MIN / NO_TARGET) and
 the resting limit (MISSED, EXPIRED, BIAS_FLIP) keep the picked pair. Not a veto: no funnel key, no event kind of its
-own. Only data closed by bar i's close is used.
+own. ``lifecycle.runner_trail_swing`` (n) lives in ``positions.step`` (the exit rules: after TP1 no TP2 / max-hold exit,
+a stop exit why ``TRAIL``) and here: the per-bar levels of the last confirmed entry-TF swing low / high
+(``u2algo.parts.trail.swing_levels`` over the chart's high / low, bar j confirmed at the close of bar j + n) are
+computed once per replay, and after the step of a still-open position that has hit TP1 (from the TP1 bar on)
+``u2algo.parts.trail.trail`` may tighten its stop to bar i's level (swing low for a long, high for a short) for the
+stop check of bar i + 1; the ``TP1`` event's ``sl`` is the stop after that bar's trail. Not a veto: no funnel key, no
+event kind of its own (its exits are ``CLOSED``, why ``TRAIL``); a runner holds the symbol (fills meanwhile are
+SKIPPED) and, still open at the last bar, has its ``FILLED`` and ``TP1`` but no ``CLOSED``. Only data closed by bar
+i's close is used.
 
 Setup-stage funnel keys (``trigger.build_setups``, counted before the bar loop, the funnel the run starts from): pin
 PINS / NO_SWEEP / NO_VOL_SPIKE (``trigger.sweep_vol_mult``: the pin's earliest same-direction sweep candle, row j of
@@ -131,6 +139,7 @@ from u2algo.parts import entry, sl, structure, trigger
 from u2algo.parts.filters import bias_1d, min_risk, off_session, regime_ratio, vol_regime
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets, fill_targets, rr_gt_max, tp2_present
+from u2algo.parts.trail import swing_levels, trail
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe, SessionUtc
 from u2algo.timeframes import TF_MS
@@ -355,6 +364,8 @@ class _Run:
         trades: list[Trade] = []
         pos: Optional[Position] = None
         src, open_i = "", 0
+        n = lc.runner_trail_swing
+        swings = None if n is None else swing_levels(ch.h, ch.l, n)     # (swing-low, swing-high) level per bar
 
         def done(p: Position, i: int) -> None:
             bias = 0 if self.bias is None else int(self.bias[open_i])
@@ -374,6 +385,8 @@ class _Run:
                 excursion(pos, hi, lo, False)
                 tp1_was = pos.tp1_hit
                 closed = step(pos, hi, lo, cl, ti, False, lc, self.rule)
+                if swings is not None and pos.tp1_hit and not closed:
+                    trail(pos, swings[0 if pos.dir == 1 else 1][i], cl)
                 if pos.tp1_hit and not tp1_was:
                     self.events.append({"kind": "TP1", "t": ti, "dir": int(pos.dir), "open_t": pos.open_t,
                                         "tp1": float(pos.tp1), "sl": float(pos.sl_now)})

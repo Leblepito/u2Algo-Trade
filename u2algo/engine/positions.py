@@ -1,7 +1,7 @@
 """Position model: one open position per symbol, stepped on closed entry-TF bars (port of legacy ``Pos`` /
 ``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``; the optional
-``lifecycle.be_at_r`` break-even and ``lifecycle.close_at_utc_h`` clock exit have no legacy counterpart and are off
-when unset)."""
+``lifecycle.be_at_r`` break-even, ``lifecycle.close_at_utc_h`` clock exit and ``lifecycle.runner_trail_swing`` runner
+have no legacy counterpart and are off when unset)."""
 from __future__ import annotations
 
 import math
@@ -78,11 +78,15 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
     ``lc.be_at_r``: a still-open position without TP1 whose bar trades >= ``be_at_r`` R in favour (original risk, as
     ``excursion``'s mfe) is armed and its stop moves to the entry (tightening only) from the next bar's stop check on;
     the fill bar never arms (its extreme may precede the fill) and TP1 never moves an armed stop back. A stop while
-    armed is why ``BE``. True when the position closed (``pos.r`` / ``pos.why`` set). An unknown ``fill_rule`` is a
-    ValueError."""
+    armed is why ``BE``. ``lc.runner_trail_swing`` (set): before TP1 nothing changes; the TP1 fill closes
+    tp1_close_pct (w1 = tp1_close_pct / 100, also for a single target, which then no longer closes 100 % at TP1) and
+    the rest, the runner, has no TP2 and no max-hold exit (the clock exit still applies); its stop, moved by
+    ``u2algo.parts.trail.trail`` in ``core`` after this step, is a stop exit why ``TRAIL`` (a taker leg). True when the
+    position closed (``pos.r`` / ``pos.why`` set). An unknown ``fill_rule`` is a ValueError."""
     if fill_rule not in FILL_RULES:
         raise ValueError(f"unknown fill_rule {fill_rule!r}; expected one of {list(FILL_RULES)}")
-    w1 = 1.0 if math.isnan(pos.tp2) else lc.tp1_close_pct / 100.0
+    runner = lc.runner_trail_swing is not None
+    w1 = 1.0 if math.isnan(pos.tp2) and not runner else lc.tp1_close_pct / 100.0
     r1 = (pos.tp1 - pos.entry) * pos.dir / pos.risk
 
     def live(px: float) -> float:
@@ -90,23 +94,25 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
                 + ((1.0 - w1) if pos.tp1_hit else 1.0) * (px - pos.entry) * pos.dir / pos.risk)
 
     if (low <= pos.sl_now) if pos.dir == 1 else (high >= pos.sl_now):
-        pos.r, pos.why = live(pos.sl_now), ("BE" if (pos.tp1_hit and lc.move_sl_to_be) or pos.be_armed else "SL")
+        pos.r = live(pos.sl_now)
+        pos.why = ("TRAIL" if runner and pos.tp1_hit
+                   else "BE" if (pos.tp1_hit and lc.move_sl_to_be) or pos.be_armed else "SL")
         return True
     if fill_bar:
         return False
     if not pos.tp1_hit and reached(pos.dir == 1, high, low, pos.tp1, fill_rule):
-        if math.isnan(pos.tp2):
+        if math.isnan(pos.tp2) and not runner:
             pos.r, pos.why = r1, "TP1"
             return True
         pos.tp1_hit = True
         pos.sl_now = pos.entry if lc.move_sl_to_be or pos.be_armed else pos.sl
-    if pos.tp1_hit and not math.isnan(pos.tp2) and reached(pos.dir == 1, high, low, pos.tp2, fill_rule):
+    if pos.tp1_hit and not runner and not math.isnan(pos.tp2) and reached(pos.dir == 1, high, low, pos.tp2, fill_rule):
         pos.r, pos.why = w1 * r1 + (1.0 - w1) * (pos.tp2 - pos.entry) * pos.dir / pos.risk, "TP2"
         return True
     if lc.close_at_utc_h is not None and t >= session_deadline(pos.open_t, lc.close_at_utc_h):
         pos.r, pos.why = live(close), "SESSION_END"
         return True
-    if t - pos.open_t >= lc.max_hold_h * HOUR_MS:
+    if not (runner and pos.tp1_hit) and t - pos.open_t >= lc.max_hold_h * HOUR_MS:
         pos.r, pos.why = live(close), "MAX_HOLD"
         return True
     if (lc.be_at_r is not None and not pos.tp1_hit
@@ -118,7 +124,7 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
 
 def legs(pos: Position, lc: Lifecycle) -> list[tuple[float, str]]:
     """Exit legs of a closed position as (weight, "maker" | "taker"): TP fills are resting limits (maker); stops,
-    break-even, session-end and max-hold exits are taker."""
+    break-even, trail, session-end and max-hold exits are taker."""
     if not pos.tp1_hit:
         return [(1.0, "maker")] if pos.why == "TP1" else [(1.0, "taker")]
     w1 = lc.tp1_close_pct / 100.0

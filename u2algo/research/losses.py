@@ -15,7 +15,7 @@ Output keys (JSON; undefined averages / medians / shares are null):
 - ``definitions``: the definitions above as text.
 - ``all`` and every value of the ``by_*`` maps is a group:
   {n, winners, losers, loss_share, avg_r, avg_net_r, avg_cost_r, net_total_r}.
-- ``by_why``: exit reason (SL, BE, TP1, TP2, SESSION_END, MAX_HOLD; those present, sorted).
+- ``by_why``: exit reason (SL, BE, TP1, TP2, TRAIL, SESSION_END, MAX_HOLD; those present, sorted).
 - ``by_dir``: ``long`` / ``short``.
 - ``by_hour_utc``: ``00-08`` / ``08-16`` / ``16-24`` from the trade's ``hour_utc`` (UTC hour of the fill bar's open).
 - ``by_bias_1d``: ``with`` (bias_1d == dir) / ``against`` (bias_1d == −dir) / ``none`` (bias 0: undefined, or the recipe
