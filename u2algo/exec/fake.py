@@ -12,7 +12,8 @@
   Resting children are NOT cancelled when the position closes: the executor has to cancel them.
 - Filters as on Binance: qty a whole number of steps and ≥ ``min_qty``, prices on the tick, notional ≥ ``min_notional``
   unless reduce-only. A client id must be unique among open orders. Arguments go through ``check_order``, as in the ccxt
-  adapter: stops take stop-leg ids (``-sl`` / ``-be``) only, and the other orders never do.
+  adapter: stops take stop-leg ids (``-sl`` / ``-be``) only, and the other orders never do; only the entry leg (``-e``)
+  is placed without reduce-only.
 - Arithmetic is exact (``Fraction`` on the decimals the floats stand for); results are floats.
 """
 from __future__ import annotations
@@ -78,18 +79,18 @@ class FakeExchange:
 
     def place_limit(self, symbol: str, side: str, qty: float, price: float, client_id: str,
                     reduce_only: bool = False) -> str:
-        check_order(side, qty, client_id, price)
+        check_order(side, qty, client_id, price, reduce_only=reduce_only)
         o = self._new(symbol, side, "LIMIT", qty, price, client_id, reduce_only)
         self._match(symbol)
         return o.id
 
     def place_stop_market(self, symbol: str, side: str, stop_price: float, qty: float, client_id: str) -> str:
-        check_order(side, qty, client_id, stop_price, stop=True)
+        check_order(side, qty, client_id, stop_price, reduce_only=True, stop=True)
         o = self._new(symbol, side, "STOP_MARKET", qty, stop_price, client_id, True)
         return o.id
 
     def place_market_reduce(self, symbol: str, side: str, qty: float, client_id: str) -> str:
-        check_order(side, qty, client_id)
+        check_order(side, qty, client_id, reduce_only=True)
         if symbol not in self.marks:
             raise ExchangeError(f"place {client_id}: no mark price for {symbol} (set_mark first)")
         o = self._new(symbol, side, "MARKET", qty, None, client_id, True)

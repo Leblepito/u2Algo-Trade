@@ -15,6 +15,12 @@
   ``clientAlgoId``. ``order`` and ``cancel`` look a stop up there by its client id's leg (``-sl`` / ``-be``), so
   ``place_stop_market`` only takes stop-leg ids and the other ``place_*`` never do (``ValueError``). A triggered stop
   reports the fill of the market order it became (``actualOrderId``).
+- Only the entry (``-e``) goes out without ``reduceOnly``: ``place_limit`` requires ``reduce_only=False`` for the entry
+  leg and ``True`` for every other leg, and the entry leg never takes a stop or a market reduce (``ValueError``). In
+  one-way mode a plain TP / close bigger than the position would flip it; a reduce-only one cannot.
+- ``prepare`` is idempotent (every trade and every restart calls it): it loads the markets first (ccxt's
+  ``fetch_position_mode`` needs them and does not load them), and Binance's -4046 "No need to change margin type."
+  (ccxt ``MarginModeAlreadySet``, the symbol is already isolated) is not an error; any other refusal is.
 - ``cancel`` is idempotent: when Binance refuses it (unknown, filled or already cancelled), the order is looked up and
   only a still-open order is an error. ``order`` maps ccxt's ``expired`` / ``rejected`` to ``"canceled"``.
 - ``balance_usdt`` is the futures USDT *wallet* balance (``walletBalance``, no unrealized PnL). ``position`` is the
@@ -48,6 +54,7 @@ SECRET_ENV = "BINANCE_TESTNET_API_SECRET"
 LEVERAGE = 5
 CID_PREFIX = "u2a-"
 LEGS = ("e", "sl", "t1", "t2", "be", "mh")
+ENTRY_LEG = "e"                                             # the one leg that may open a position
 STOP_LEGS = frozenset({"sl", "be"})
 SIDES = frozenset({"buy", "sell"})
 _CID_RE = re.compile(r"^[.A-Z:/a-z0-9_-]{1,36}$")         # Binance newClientOrderId / clientAlgoId
@@ -101,8 +108,10 @@ def to_ccxt_symbol(symbol: str) -> str:
     return f"{m.group(1)}/USDT:USDT"
 
 
-def check_order(side: str, qty: float, cid: str, price: float | None = None, *, stop: bool = False) -> None:
-    """``ValueError`` on arguments no exchange should see; ``stop`` says whether ``cid`` must be a stop leg."""
+def check_order(side: str, qty: float, cid: str, price: float | None = None, *, reduce_only: bool,
+                stop: bool = False) -> None:
+    """``ValueError`` on arguments no exchange should see; ``stop`` says whether ``cid`` must be a stop leg, and only
+    the entry leg (``-e``) is sent without ``reduceOnly`` (every other leg must be reduce-only)."""
     if side not in SIDES:
         raise ValueError(f"side: 'buy' or 'sell', got {side!r}")
     for name, v in (("qty", qty), ("price", price)):
@@ -112,6 +121,9 @@ def check_order(side: str, qty: float, cid: str, price: float | None = None, *, 
         raise ValueError(f"client_id: 1-36 of [.A-Z:/a-z0-9_-], got {cid!r}")
     if is_stop_id(cid) != stop:
         raise ValueError(f"client_id {cid!r}: {'stops need' if stop else 'only stops take'} a -sl / -be leg")
+    if (cid.rsplit("-", 1)[-1] == ENTRY_LEG) == reduce_only:
+        raise ValueError(f"client_id {cid!r}: " + ("the entry (-e) leg cannot be reduce-only" if reduce_only else
+                                                    "only the entry (-e) leg may go without reduce-only"))
 
 
 def _brief(o: dict) -> dict:
@@ -203,11 +215,15 @@ class CcxtUsdm:
     def prepare(self, symbol: str) -> None:
         sym = to_ccxt_symbol(symbol)
         with self._guard(f"prepare {symbol}"):
+            self._x.load_markets()                  # ccxt's fetch_position_mode(symbol) needs them, never loads them
             hedged = self._x.fetch_position_mode(sym).get("hedged")
         if hedged is not False:
             raise ExchangeError(f"prepare {symbol}: the account is in hedge mode (or unknown); switch to one-way mode")
         with self._guard(f"prepare {symbol}"):
-            self._x.set_margin_mode("isolated", sym)
+            try:
+                self._x.set_margin_mode("isolated", sym)
+            except self._ccxt.MarginModeAlreadySet:  # Binance -4046 "No need to change margin type.": already isolated
+                pass
             self._x.set_leverage(LEVERAGE, sym)
 
     def _create(self, symbol: str, type_: str, side: str, qty: float, price: float | None, params: dict) -> str:
@@ -217,20 +233,20 @@ class CcxtUsdm:
 
     def place_limit(self, symbol: str, side: str, qty: float, price: float, client_id: str,
                     reduce_only: bool = False) -> str:
-        check_order(side, qty, client_id, price)
+        check_order(side, qty, client_id, price, reduce_only=reduce_only)
         params = {"clientOrderId": client_id, "timeInForce": "GTC"}
         if reduce_only:
             params["reduceOnly"] = True
         return self._create(symbol, "limit", side, qty, price, params)
 
     def place_stop_market(self, symbol: str, side: str, stop_price: float, qty: float, client_id: str) -> str:
-        check_order(side, qty, client_id, stop_price, stop=True)
+        check_order(side, qty, client_id, stop_price, reduce_only=True, stop=True)
         params = {"triggerPrice": stop_price, "reduceOnly": True, "workingType": "MARK_PRICE",
                   "clientOrderId": client_id}
         return self._create(symbol, "STOP_MARKET", side, qty, None, params)
 
     def place_market_reduce(self, symbol: str, side: str, qty: float, client_id: str) -> str:
-        check_order(side, qty, client_id)
+        check_order(side, qty, client_id, reduce_only=True)
         return self._create(symbol, "market", side, qty, None, {"reduceOnly": True, "clientOrderId": client_id})
 
     @staticmethod

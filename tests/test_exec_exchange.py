@@ -51,6 +51,10 @@ class FakeOrderNotFound(FakeCcxtError):
     pass
 
 
+class FakeMarginModeAlreadySet(FakeCcxtError):
+    pass
+
+
 class FakeUsdm:
     """Records the calls the adapter makes; ``answers[name]`` is a value, a callable or an exception to raise."""
 
@@ -125,6 +129,7 @@ def fake_ccxt(monkeypatch):
     mod.binanceusdm = FakeUsdm
     mod.BaseError = FakeCcxtError
     mod.OrderNotFound = FakeOrderNotFound
+    mod.MarginModeAlreadySet = FakeMarginModeAlreadySet
     monkeypatch.setitem(sys.modules, "ccxt", mod)
     FakeUsdm.created = []
     return mod
@@ -312,7 +317,17 @@ E = client_id("BTCUSDT:ARMED:1:1", "e")
 SL = client_id("BTCUSDT:ARMED:1:1", "sl")
 BE = client_id("BTCUSDT:ARMED:1:1", "be")
 T1 = client_id("BTCUSDT:ARMED:1:1", "t1")
+T2 = client_id("BTCUSDT:ARMED:1:1", "t2")
 MH = client_id("BTCUSDT:ARMED:1:1", "mh")
+# only the entry may open a position: in one-way mode a plain sell larger than a long flips it short
+REDUCE_ONLY_MISUSE = [
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "sell", 2.0, 110.0, T1), id="t1-not-reduce-only"),
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "sell", 2.0, 120.0, T2, reduce_only=False),
+                 id="t2-not-reduce-only"),
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "sell", 2.0, 110.0, MH), id="mh-not-reduce-only"),
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "buy", 1.0, 100.0, E, reduce_only=True), id="entry-reduce-only"),
+    pytest.param(lambda x: x.place_market_reduce("BTCUSDT", "sell", 1.0, E), id="entry-market-reduce"),
+]
 
 
 def test_place_limit(ex):
@@ -352,6 +367,13 @@ def test_stop_and_regular_orders_keep_to_their_legs(ex):
     with pytest.raises(ValueError):
         ex.place_market_reduce("BTCUSDT", "sell", 0.002, BE)
     assert _calls(ex, "create_order") == []
+
+
+@pytest.mark.parametrize("place", REDUCE_ONLY_MISUSE)
+def test_only_the_entry_leg_goes_without_reduce_only(ex, place):
+    with pytest.raises(ValueError, match="reduce"):
+        place(ex)
+    assert ex._x.calls == []
 
 
 @pytest.mark.parametrize("side, qty, price, cid", [
@@ -490,6 +512,8 @@ def test_prepare_sets_isolated_and_leverage_5(ex):
     ex.prepare("BTCUSDT")
     assert _calls(ex, "set_margin_mode") == [("isolated", "BTC/USDT:USDT")]
     assert _calls(ex, "set_leverage") == [(5, "BTC/USDT:USDT")]
+    # ccxt's fetch_position_mode(symbol) looks the market up without loading the markets
+    assert [n for n, _ in ex._x.calls][:2] == ["load_markets", "fetch_position_mode"]
 
 
 @pytest.mark.parametrize("mode", [{"hedged": True}, {"hedged": None}, {}])
@@ -570,6 +594,16 @@ def http_ex(monkeypatch):
     ex = CcxtUsdm(KEY, SECRET)
     ex._x.enableRateLimit = False
     sent = []
+    # the account as Binance keeps it: position mode, each symbol's margin type, a refusal of the margin change
+    state = {"dual": False, "margin": {}, "margin_refusal": None}
+
+    def margin_type(p):
+        if state["margin_refusal"]:
+            return _Resp(400, state["margin_refusal"])
+        if state["margin"].get(p["symbol"]) == p["marginType"]:
+            return _Resp(400, {"code": -4046, "msg": "No need to change margin type."})
+        state["margin"][p["symbol"]] = p["marginType"]
+        return {"code": 200, "msg": "success"}
 
     def request(method, url, data=None, headers=None, **kw):
         u = urlparse(url)
@@ -587,11 +621,19 @@ def http_ex(monkeypatch):
             ("DELETE", "/fapi/v1/order"): lambda p: _regular(p, "CANCELED"),
             ("GET", "/fapi/v1/openOrders"): lambda p: [],
             ("GET", "/fapi/v1/openAlgoOrders"): lambda p: [_algo({"clientAlgoId": SL})],
+            ("GET", "/fapi/v1/positionSide/dual"): lambda p: {"dualSidePosition": state["dual"]},
+            ("POST", "/fapi/v1/marginType"): margin_type,
+            ("POST", "/fapi/v1/leverage"): lambda p: {"symbol": p["symbol"], "leverage": int(p["leverage"]),
+                                                      "maxNotionalValue": "480000000"},
         }.get((method, u.path))
-        return _Resp(200, route(params)) if route else _Resp(404, {"code": -1, "msg": f"no route {method} {u.path}"})
+        if not route:
+            return _Resp(404, {"code": -1, "msg": f"no route {method} {u.path}"})
+        r = route(params)
+        return r if isinstance(r, _Resp) else _Resp(200, r)
 
     monkeypatch.setattr(ex._x.session, "request", request)
     ex.sent = sent
+    ex.state = state
     return ex
 
 
@@ -647,6 +689,47 @@ def test_real_ccxt_open_orders_include_stops(http_ex):
 
 def test_real_ccxt_rules(http_ex):
     assert http_ex.rules("BTCUSDT") == MarketRules(0.1, 0.001, 0.001, 100.0)
+
+
+def _posts(ex):
+    return [s["path"] for s in ex.sent if s["method"] == "POST"]
+
+
+def test_real_ccxt_prepare_as_the_first_call(http_ex):
+    http_ex.prepare("BTCUSDT")                   # before any rules() / order: ccxt has not loaded the markets yet
+    assert _last(http_ex, "/fapi/v1/positionSide/dual")["method"] == "GET"
+    m = _last(http_ex, "/fapi/v1/marginType")["params"]
+    assert m["symbol"] == "BTCUSDT" and m["marginType"] == "ISOLATED"
+    lev = _last(http_ex, "/fapi/v1/leverage")["params"]
+    assert lev["symbol"] == "BTCUSDT" and lev["leverage"] == "5"
+    assert _posts(http_ex) == ["/fapi/v1/marginType", "/fapi/v1/leverage"]
+
+
+def test_real_ccxt_prepare_is_idempotent(http_ex):
+    http_ex.prepare("BTCUSDT")
+    http_ex.prepare("BTCUSDT")                   # already isolated: Binance -4046 "No need to change margin type."
+    assert http_ex.state["margin"] == {"BTCUSDT": "ISOLATED"}
+    assert _posts(http_ex) == ["/fapi/v1/marginType", "/fapi/v1/leverage"] * 2
+
+
+def test_real_ccxt_prepare_after_a_restart(http_ex):
+    http_ex.state["margin"]["BTCUSDT"] = "ISOLATED"          # set by an earlier run: the first call gets -4046
+    http_ex.prepare("BTCUSDT")
+    assert _posts(http_ex) == ["/fapi/v1/marginType", "/fapi/v1/leverage"]
+
+
+def test_real_ccxt_prepare_other_margin_refusals_still_raise(http_ex):
+    http_ex.state["margin_refusal"] = {"code": -4048, "msg": "Margin type cannot be changed if there exists position."}
+    with pytest.raises(ExchangeError, match="-4048"):
+        http_ex.prepare("BTCUSDT")
+    assert _posts(http_ex) == ["/fapi/v1/marginType"]          # no leverage change on a symbol that is not isolated
+
+
+def test_real_ccxt_prepare_refuses_hedge_mode(http_ex):
+    http_ex.state["dual"] = True
+    with pytest.raises(ExchangeError, match="one-way"):
+        http_ex.prepare("BTCUSDT")
+    assert _posts(http_ex) == []
 
 
 def test_real_ccxt_does_not_log_the_key(http_ex, caplog):
@@ -736,6 +819,24 @@ def test_fake_reduce_only_never_flips(fx):
     fx.set_mark("BTCUSDT", 90.0)                                  # stop triggers with nothing left to reduce
     assert fx.order("BTCUSDT", SL) == {"status": "canceled", "filled": 0.0, "avg": 0.0}
     assert fx.position("BTCUSDT") == (0.0, 0.0)                   # not short
+
+
+def test_fake_tp_without_reduce_only_is_refused_not_flipped(fx):
+    _long(fx)                                                     # long 1.0 @ 100
+    with pytest.raises(ValueError, match="reduce"):
+        fx.place_limit("BTCUSDT", "sell", 2.0, 110.0, T1)          # a TP that forgot reduce_only=True
+    fx.set_mark("BTCUSDT", 110.0)
+    assert fx.position("BTCUSDT") == (1.0, 100.0)                 # still long, never (-1.0, 110.0)
+    assert fx.open_orders("BTCUSDT") == []
+
+
+@pytest.mark.parametrize("place", REDUCE_ONLY_MISUSE)
+def test_fake_only_the_entry_leg_goes_without_reduce_only(fx, place):
+    _long(fx)
+    fx.set_mark("BTCUSDT", 100.0)
+    with pytest.raises(ValueError, match="reduce"):
+        place(fx)
+    assert fx.position("BTCUSDT") == (1.0, 100.0) and fx.open_orders("BTCUSDT") == []
 
 
 def test_fake_reduce_only_fill_is_clipped_to_the_position(fx):
