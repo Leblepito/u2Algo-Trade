@@ -12,6 +12,12 @@ midpoint).
   ``Setup.box_hi``, bot = ``Setup.box_lo``) — ``touch`` = the broken edge (box_hi for a long, box_lo for a short),
   ``ce`` = the box mid. Fixed when the trigger bar closed, so neither the chart nor bar i is read; no zone
   (``NO_BOX``) only for a setup carrying no box (nan), which a squeeze_breakout setup never is.
+- ``level_reclaim`` (H-e3-i1-seed-2; trigger ``open_level_reclaim``, structure ``none``): the reclaimed open level to
+  the deviation-wick extreme, long Zone(top = ``Setup.level``, bot = ``Setup.ext``), short Zone(top = ``Setup.ext``,
+  bot = ``Setup.level``) — ``touch`` = the limit AT the reclaimed level, ``ce`` = the midpoint of level and wick
+  extreme. Fixed when the trigger bar closed, so neither the chart nor bar i is read; no zone (``NO_LEVEL``) only for a
+  setup whose level is nan, which an open_level_reclaim setup never is (kept so ``find_zone`` / ``miss_key`` stay
+  total).
 """
 from __future__ import annotations
 
@@ -27,7 +33,8 @@ from u2algo.parts.trigger import Setup
 from u2algo.recipe import Entry
 
 WICK_LOOKBACK = 991      # Pine f_mpaEmit: zones whose window bar lies within the last 991 chart bars
-MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG", "box_edge": "NO_BOX"}
+MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG", "box_edge": "NO_BOX",
+        "level_reclaim": "NO_LEVEL"}
 FVG_BODY_LT_MIN = "FVG_BODY_LT_MIN"     # pre_choch_fvg picked, but its middle candle fails entry.fvg_body_min
 
 
@@ -88,10 +95,19 @@ def _box_edge(s: Setup, price: str) -> Optional[Zone]:
     return Zone(s.box_hi, s.box_lo, price_in(price, s.dir, s.box_hi, s.box_lo))
 
 
+def _level_reclaim(s: Setup, price: str) -> Optional[Zone]:
+    if math.isnan(s.level):
+        return None
+    top, bot = (s.level, s.ext) if s.dir == 1 else (s.ext, s.level)
+    return Zone(top, bot, price_in(price, s.dir, top, bot))
+
+
 def find_zone(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> Optional[Zone]:
     """The entry zone at chart bar i, or None (funnel key ``miss_key``)."""
     if cfg.zone == "box_edge":
         return _box_edge(s, cfg.price)
+    if cfg.zone == "level_reclaim":
+        return _level_reclaim(s, cfg.price)
     if cfg.zone == "break_window_ob_bb":
         return _break_window(ch, i, s, cfg.price)
     if cfg.zone == "choch_ob":

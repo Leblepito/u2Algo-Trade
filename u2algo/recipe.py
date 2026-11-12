@@ -77,6 +77,13 @@ x the body) and every other optional trigger key must be null; ``swing_len`` sta
 trigger itself (read by the ``HTF_LIQ`` pool). trigger.tf must divide 1d so every UTC week / month start is a bar open:
 true for every interval of ``TF_MS``, so no check. A new enum value, appended last.
 
+The ``entry.zone`` value ``level_reclaim`` (``u2algo.parts.entry``: the open_level_reclaim setup's reclaimed level to
+its deviation-wick extreme, the limit AT the level for ``touch`` or the midpoint of level and extreme for ``ce``) needs
+``trigger.kind`` 'open_level_reclaim' (the setups carrying a reclaimed open level) and ``structure.kind`` 'none'; like
+break_window_ob_bb and box_edge it is exempt from the rule that every other zone needs structure 'choch'.
+open_level_reclaim with break_window_ob_bb stays rejected (not a break-window kind). A new enum value, appended last:
+existing recipe hashes are unchanged.
+
 The block ``filters.atr_regime`` ``{tf, len, median_len, lo, hi}`` (all five required, no other key; tf an interval,
 len and median_len integers > 0, lo a number > 0, hi a number > lo; bool rejected): a setup arms only when the ratio of
 the RMA true-range ATR(len) of the last ``tf`` bar closed by the arming entry bar's close over the median of that ATR on
@@ -103,7 +110,7 @@ from u2algo.timeframes import TF_MS
 TRIGGER_KINDS = ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", "prior_day_deviation",
                  "squeeze_breakout", "open_level_reclaim")
 STRUCTURE_KINDS = ("none", "choch")
-ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", "box_edge")
+ZONES = ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", "box_edge", "level_reclaim")
 PRICES = ("touch", "ce")
 SL_ANCHORS = ("min_ext_zone", "ext", "level")
 TP_PICKS = ("first_meeting_rr", "nearest_strict")
@@ -447,7 +454,9 @@ def _consistency(r: Recipe) -> list:
     if r.entry.zone != "box_edge" and r.trigger.kind == "squeeze_breakout" and r.structure.kind == "none":
         e.append("entry.zone: trigger.kind 'squeeze_breakout' with structure.kind 'none' needs entry.zone 'box_edge' "
                  f"(its setups carry the box, no break window), got {r.entry.zone!r}")
-    if r.entry.zone not in ("break_window_ob_bb", "box_edge") and r.structure.kind != "choch":
+    if r.entry.zone == "level_reclaim" and (r.trigger.kind != "open_level_reclaim" or r.structure.kind != "none"):
+        e.append("entry.zone: 'level_reclaim' needs trigger.kind 'open_level_reclaim' and structure.kind 'none'")
+    if r.entry.zone not in ("break_window_ob_bb", "box_edge", "level_reclaim") and r.structure.kind != "choch":
         e.append(f"entry.zone: {r.entry.zone!r} needs structure.kind 'choch'")
     v = r.entry.fvg_body_min
     if v is not None and not 0 < v <= 1:

@@ -56,15 +56,19 @@ NO_DEVIATION (no defined level strictly inside (low, high), or a NaN open / high
 inside (low, high) but none strictly inside a wick: the body crossed every one) and WICK_LT_MIN (``trigger.wick_mult``
 set: a level inside a wick, but every such side's wick below wick_mult x |close - open|); a passing bar (short when
 both sides pass) is SEEN on the entry bar opening at its close (none: dropped, never SEEN) with ext = its low / high
-and level = the reclaimed open nearest its body (``u2algo.parts.trigger``). No once-per-level state: REPLACED /
-DUP_OR_CAP / max_pending act on its setups as on every kind's.
+and level = the reclaimed open nearest its body (``u2algo.parts.trigger``), which zone ``level_reclaim`` reads. No
+once-per-level state: REPLACED / DUP_OR_CAP / max_pending act on its setups as on every kind's.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
-NO_ZONE / NO_OB / NO_FVG / NO_BOX / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked
-but its middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
-NO_BOX = zone ``box_edge`` on a setup carrying no box (nan), never a squeeze_breakout setup: the zone is the setup's
-box, its limit the broken edge (touch) or the box mid (ce), armed on the registration bar i with close[i], so a long
-limit at box_hi arms only when close[i] > box_hi, else NO_PULLBACK and the setup is gone; ``u2algo.parts.entry``) →
+NO_ZONE / NO_OB / NO_FVG / NO_BOX / NO_LEVEL / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG
+was picked but its middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG
+picked; NO_BOX = zone ``box_edge`` on a setup carrying no box (nan), never a squeeze_breakout setup: the zone is the
+setup's box, its limit the broken edge (touch) or the box mid (ce), armed on the registration bar i with close[i], so a
+long limit at box_hi arms only when close[i] > box_hi, else NO_PULLBACK and the setup is gone; NO_LEVEL = zone
+``level_reclaim`` on a setup whose level is nan, never an open_level_reclaim setup: the zone is the reclaimed level to
+the wick extreme (long top level / bottom ext, short top ext / bottom level), its limit the level (touch) or their
+midpoint (ce), armed on the registration bar i with close[i], so a long limit arms only when close[i] > the limit, else
+NO_PULLBACK and the setup is gone; ``u2algo.parts.entry``) →
 SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
 below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level

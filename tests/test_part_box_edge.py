@@ -202,8 +202,9 @@ def _setup(d=1, hi=101.0, lo=100.0, ext=None):
 # ---- the part ------------------------------------------------------------------------------------------------------
 
 def test_zone_is_appended_last_and_its_miss_key():
-    assert ZONES == ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", ZONE)
-    assert MISS == {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "NO_FVG", ZONE: NO_BOX}
+    assert ZONES[:4] == ("break_window_ob_bb", "choch_ob", "pre_choch_fvg", ZONE)   # full tuple: test_part_level_reclaim
+    assert {z: MISS[z] for z in ZONES[:4]} == {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB",
+                                                "pre_choch_fvg": "NO_FVG", ZONE: NO_BOX}
 
 
 @pytest.mark.parametrize("d, price, px", [(1, "touch", 101.0), (-1, "touch", 100.0), (1, "ce", 100.5),
