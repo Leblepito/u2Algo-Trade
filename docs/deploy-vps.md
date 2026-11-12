@@ -71,9 +71,14 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    ```
 
 4. **Check.** At start the service reads the wallet balance and prepares every symbol (isolated margin, leverage 5).
-   The container exits with code 2 and its log says why if a key is missing (the log names the two variables), if
-   the exchange refuses the keys (testnet.binancefuture.com keys, for one), if the account is in hedge mode, or if
-   the exchange cannot be reached. The restart policy then retries it, and `ps` shows it restarting. The first wake
+   The container exits with code 2 if a key is missing (the log names the two variables), if the exchange refuses the
+   keys (testnet.binancefuture.com keys, for one), if the account is in hedge mode, or if the exchange cannot be
+   reached. The reason is in its log and in a Telegram alert `[u2Algo testnet …] refused to start: …`. The restart
+   policy then retries it, and `ps` shows it restarting. Docker waits at most about a minute between restarts, so
+   while the cause lasts that alert comes back about once a minute: fix it, or stop the service (step 6). A symbol
+   whose own preparation fails (Binance -4048 when a position opened by hand holds its margin mode, or a symbol the
+   demo exchange does not list) does not stop the service. It is alerted as `… <symbol>: prepare failed at start`,
+   and each new entry on that symbol is prepared first, skipped and alerted while that still fails. The first wake
    is the silent paper baseline: the last 30 days become history and no orders are sent for them. Orders start with
    the first new `ARMED`. Executor actions are log lines starting with `exec:`.
    Alerts go to Telegram as `[u2Algo testnet …]`, and a repeated alert is sent at most once per 15 min. The paper

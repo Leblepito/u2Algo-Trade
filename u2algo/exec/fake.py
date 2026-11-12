@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
-from u2algo.exec.exchange import LEVERAGE, ExchangeError, check_order, term_diff, to_ccxt_symbol
+from u2algo.exec.exchange import LEVERAGE, ExchangeError, HedgeMode, check_order, term_diff, to_ccxt_symbol
 from u2algo.exec.sizing import MarketRules
 
 DEFAULT_RULES = MarketRules(tick=0.01, step=0.001, min_qty=0.001, min_notional=5.0)
@@ -80,7 +80,7 @@ class FakeExchange:
     def prepare(self, symbol: str) -> None:
         to_ccxt_symbol(symbol)
         if self.hedge_mode:
-            raise ExchangeError(f"prepare {symbol}: the account is in hedge mode; switch to one-way mode")
+            raise HedgeMode(f"prepare {symbol}: the account is in hedge mode; switch to one-way mode")
         self.prepared[symbol] = ("isolated", LEVERAGE)
 
     def place_limit(self, symbol: str, side: str, qty: float, price: float, client_id: str,

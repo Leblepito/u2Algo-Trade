@@ -13,9 +13,13 @@ on the Binance USD-M testnet (``u2algo.exec``; ``pip install .[exec]``). Mainnet
 (``u2algo.exec.exchange``: Phase 3, locked).
 
 - Start: ``connect("testnet")`` with the keys from ``BINANCE_TESTNET_API_KEY`` / ``BINANCE_TESTNET_API_SECRET``, then
-  one wallet-balance read (the keys work) and ``prepare`` of every symbol (isolated, leverage 5; it refuses an account
-  in hedge mode). Any of these failing exits 2 with the reason (missing keys: naming them) before any state is touched.
-  Then an ``Executor`` on ``state/exec.sqlite``.
+  one wallet-balance read (the keys work) and ``prepare`` of every symbol (isolated, leverage 5). What holds for the
+  whole account exits 2 before any state is touched: missing keys (naming them), keys the exchange refuses, an
+  exchange out of reach, an account in hedge mode (``HedgeMode``). The reason goes to the notifier too, and a recipe
+  the ``Executor`` refuses goes the same way. Any other ``prepare`` failure (Binance -4048 on one symbol, a symbol
+  demo-fapi does not list) is that symbol's: logged and alerted, and the runner starts, because the trades of the
+  other symbols need it. The per-trade ``prepare`` before each entry tries it again. Then an ``Executor`` on
+  ``state/exec.sqlite``.
 - Hand-over, at least once: per symbol, ``state/paper.sqlite`` keeps the rowid of the last event handed on to
   ``Executor.on_events`` (``handed``). Every wake hands on all the events after it, so the events of a wake that died
   after its paper commit (killed mid-wake, or a wake that raised), and an event ``on_events`` failed on, come again at
@@ -47,14 +51,14 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, NoReturn, Optional
 
 from u2algo.__main__ import SYMBOLS, _csv
 from u2algo.data import klines
 from u2algo.engine.core import ENTRY_TFS
-from u2algo.exec.exchange import (CID_PREFIX, ENTRY_LEG, Exchange, ExchangeError, MainnetLocked, MissingCredentials,
-                                  connect, is_stop_id)
-from u2algo.exec.executor import Executor
+from u2algo.exec.exchange import (CID_PREFIX, ENTRY_LEG, Exchange, ExchangeError, HedgeMode, MainnetLocked,
+                                  MissingCredentials, connect, is_stop_id)
+from u2algo.exec.executor import TAG, Executor
 from u2algo.exec.store import DEFAULT_PATH as EXEC_STATE
 from u2algo.exec.store import ExecStore
 from u2algo.parts.portfolio import per_symbol_only
@@ -209,6 +213,41 @@ def cancel_entries(argv: list[str]) -> int:
     return 1 if failed else 0
 
 
+def _send(notifier, text: str) -> None:
+    try:
+        notifier.send(text)
+    except Exception as e:  # noqa: BLE001 — an alert that cannot go out is only logged
+        log.warning("exec: alert not sent: %s: %s", type(e).__name__, e)
+
+
+def _refuse(ap: argparse.ArgumentParser, notifier, tag: str, reason: object) -> NoReturn:
+    """Exit 2 with ``reason``, sent to the notifier first: a container that restarts on it is silent otherwise."""
+    _send(notifier, f"{tag} refused to start: {reason}")
+    ap.error(f"--exec testnet: {reason}")
+
+
+def _start(ap: argparse.ArgumentParser, notifier, tag: str, symbols: list[str]) -> Exchange:
+    """Connect, read the wallet balance (the keys work) and ``prepare`` every symbol. Only what holds for the whole
+    account refuses the start: missing or refused keys, an exchange out of reach, hedge mode. Any other ``prepare``
+    failure is one symbol's: alerted, and left to the per-trade ``prepare``. The trades of the other symbols need the
+    runner: a resting entry that fills while it is down gets no stop."""
+    try:
+        x = connect("testnet")
+        x.balance_usdt()
+    except CONNECT_ERRORS as e:
+        _refuse(ap, notifier, tag, e)
+    for sym in symbols:
+        try:
+            x.prepare(sym)                              # isolated, leverage 5
+        except HedgeMode as e:
+            _refuse(ap, notifier, tag, e)
+        except (ExchangeError, ValueError) as e:
+            log.warning("exec: %s: prepare failed at start: %s", sym, e)
+            _send(notifier, f"{tag} {sym}: prepare failed at start: {e}. The runner starts anyway; a new entry on "
+                            f"{sym} is prepared first, and skipped (alerted) while this fails")
+    return x
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["report"]:
@@ -222,17 +261,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         per_symbol_only(recipe)
     except (OSError, ValueError) as e:
         ap.error(str(e))
-    exchange = None
-    if args.exec == "testnet":
-        try:
-            exchange = connect("testnet")
-            exchange.balance_usdt()                     # the keys work (wrong ones fail here, not on every poll)
-            for sym in args.symbols:
-                exchange.prepare(sym)                   # isolated, leverage 5; refuses an account in hedge mode
-        except (*CONNECT_ERRORS, ValueError) as e:
-            ap.error(f"--exec testnet: {e}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     notifier = notify.from_env()
+    exchange, tag = None, TAG.format(recipe.name)
+    if args.exec == "testnet":
+        exchange = _start(ap, notifier, tag, args.symbols)
     executor, exec_store, rec = None, None, None
     if exchange is not None:
         exec_store = ExecStore(EXEC_STATE)
@@ -241,7 +274,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                 now_ms, symbols=args.symbols)
         except ValueError as e:
             exec_store.close()
-            ap.error(f"--exec testnet: {e}")
+            _refuse(ap, notifier, tag, e)
         rec = _Reconcile(executor)
     store = Store(STATE)
     log.info("paper runner: %s %s on %s; state %s; notifier %s; exec %s", recipe.name, args.tf,

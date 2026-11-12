@@ -22,7 +22,9 @@
   one-way mode a plain TP / close bigger than the position would flip it; a reduce-only one cannot.
 - ``prepare`` is idempotent (every trade and every restart calls it): it loads the markets first (ccxt's
   ``fetch_position_mode`` needs them and does not load them), and Binance's -4046 "No need to change margin type."
-  (ccxt ``MarginModeAlreadySet``, the symbol is already isolated) is not an error; any other refusal is.
+  (ccxt ``MarginModeAlreadySet``, the symbol is already isolated) is not an error; any other refusal is. Hedge mode
+  (or a position mode it cannot read) is ``HedgeMode``, the one ``ExchangeError`` of ``prepare`` that holds for the
+  whole account: the runner refuses to start on it, and on no other ``prepare`` failure.
 - ``place_*`` is idempotent per client id (see ``Exchange``): a failed request is followed by a lookup, and the
   entry is also looked up before it is sent.
 - ``cancel`` is idempotent: when Binance refuses it (unknown, filled or already cancelled), the order is looked up and
@@ -30,9 +32,12 @@
 - ``balance_usdt`` is the futures USDT *wallet* balance (``walletBalance``, no unrealized PnL). ``position`` is the
   one-way net position from ``positionRisk``: ``(signed qty, entry price)``, two legs (hedge mode) are an error.
 - Client order ids: ``client_id(event_id, leg)`` = ``u2a-{sha1(event_id)[:16]}-{leg}``, leg one of ``LEGS``.
-- Every exchange failure surfaces as ``ExchangeError`` with the API key and secret redacted and the original exception
-  chain dropped. ccxt logs each request (with the ``X-MBX-APIKEY`` header) at DEBUG; the adapter hands it a logger
-  that stops at INFO. Malformed arguments raise ``ValueError`` before any request.
+- Every exchange failure surfaces as ``ExchangeError`` with the API key and secret redacted, a URL's query cut to
+  ``?<query>``, and the original exception chain dropped. ccxt quotes the request URL in a network error (timeout,
+  connection reset, HTTP 5XX), and a signed GET's query holds a new timestamp and signature each time: uncut, each
+  repeat of one failure would be a new text, and the runner's ``notify.OncePer`` would send it again every poll.
+  ccxt logs each request (with the ``X-MBX-APIKEY`` header) at DEBUG; the adapter hands it a logger that stops at
+  INFO. Malformed arguments raise ``ValueError`` before any request.
 """
 from __future__ import annotations
 
@@ -63,6 +68,7 @@ STOP_LEGS = frozenset({"sl", "be"})
 SIDES = frozenset({"buy", "sell"})
 _CID_RE = re.compile(r"^[.A-Z:/a-z0-9_-]{1,36}$")         # Binance newClientOrderId / clientAlgoId
 _SYMBOL_RE = re.compile(r"^([A-Z0-9]+)USDT$")
+_URL_QUERY_RE = re.compile(r"(https?://[^\s?]+)\?\S*")      # ccxt quotes the request URL in its network errors
 _STATUS = {"open": "open", "closed": "closed", "canceled": "canceled", "expired": "canceled", "rejected": "canceled"}
 _HTTP_LOG = logging.getLogger("u2algo.exec.ccxt")           # ccxt's request/response debug log carries the API key
 _HTTP_LOG.setLevel(logging.INFO)
@@ -78,6 +84,11 @@ class MissingCredentials(RuntimeError):
 
 class ExchangeError(RuntimeError):
     """The exchange refused or failed a request (message redacted)."""
+
+
+class HedgeMode(ExchangeError):
+    """``prepare``: the account is in hedge mode, or its position mode is unknown. Account-wide: the runner refuses to
+    start on it, while any other ``prepare`` failure is one symbol's."""
 
 
 @runtime_checkable
@@ -217,7 +228,7 @@ class CcxtUsdm:
     def _redact(self, text: str) -> str:
         for s in self._secrets:
             text = text.replace(s, "<redacted>")
-        return text
+        return _URL_QUERY_RE.sub(r"\1?<query>", text)      # a signed GET's query: a new timestamp, signature each time
 
     @contextmanager
     def _guard(self, what: str) -> Iterator[None]:
@@ -249,7 +260,7 @@ class CcxtUsdm:
             self._x.load_markets()                  # ccxt's fetch_position_mode(symbol) needs them, never loads them
             hedged = self._x.fetch_position_mode(sym).get("hedged")
         if hedged is not False:
-            raise ExchangeError(f"prepare {symbol}: the account is in hedge mode (or unknown); switch to one-way mode")
+            raise HedgeMode(f"prepare {symbol}: the account is in hedge mode (or unknown); switch to one-way mode")
         with self._guard(f"prepare {symbol}"):
             try:
                 self._x.set_margin_mode("isolated", sym)

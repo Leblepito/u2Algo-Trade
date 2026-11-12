@@ -1,12 +1,14 @@
 """Plan D, Task 5: ``python -m u2algo.runner --exec {off,testnet}`` (the testnet executor in the runner loop).
 
 - ``--exec testnet`` without the keys exits 2 naming the env vars; ``mainnet`` is not a choice; ``off`` is the default.
-  Keys the exchange refuses and an account in hedge mode exit 2 at start too (Task 5 review).
+  Keys the exchange refuses and an account in hedge mode exit 2 at start too (Task 5 review), each refusal sent to the
+  notifier; a ``prepare`` failure of one symbol is alerted and the runner starts (Task 5 re-review).
 - With a ``FakeExchange`` injected (``cli.connect``): one wake on fixture data reconciles, hands its new events to
   ``on_events``, then reconciles again.
 - Between wakes (Task 4 review amendment) the runner reconciles at most ``EXEC_POLL_S`` (30 s) apart, a failing poll
-  is logged and retried, and an alert repeated on every poll reaches the notifier once per 15 min. A slow wake
-  reconciles inside its kline loads and notifications (Task 5 review).
+  is logged and retried, and an alert repeated on every poll reaches the notifier once per 15 min, a dead exchange's
+  too (each of its errors quotes a newly signed URL). A slow wake reconciles inside its kline loads and notifications
+  (Task 5 review).
 - The paper events reach the executor at least once (Task 5 review): a cursor in ``paper.sqlite`` hands on again what a
   dead wake or a failed event left behind, and never a baseline's history.
 - ``cancel-entries`` clears the resting entries of a stopped executor (Task 5 review).
@@ -20,7 +22,7 @@ import pandas as pd
 import pytest
 
 from u2algo.data import klines
-from u2algo.exec.exchange import KEY_ENV, SECRET_ENV, ExchangeError, client_id
+from u2algo.exec.exchange import KEY_ENV, SECRET_ENV, CcxtUsdm, ExchangeError, client_id
 from u2algo.exec.executor import Executor
 from u2algo.exec.fake import FakeExchange
 from u2algo.exec.store import ExecStore
@@ -103,10 +105,16 @@ def calls(monkeypatch):
 
 # --- the flag ----------------------------------------------------------------------------------------------------
 
+def refusals(inbox: Inbox) -> list[str]:
+    return [t for t in inbox.texts if t.startswith("[u2Algo testnet sweep_1h] refused to start: ")]
+
+
 @pytest.mark.parametrize("env", [{}, {KEY_ENV: "k-123"}, {SECRET_ENV: "s-456"}])
 def test_exec_testnet_without_keys_exits_2_naming_the_env_vars(run_dir, monkeypatch, capsys, env):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
+    inbox = Inbox()
+    monkeypatch.setattr(cli.notify, "from_env", lambda: inbox)
     monkeypatch.setattr(klines, "load", lambda *a: pytest.fail("a wake ran without keys"))
     with pytest.raises(SystemExit) as e:
         cli.main(["--recipe", RECIPE, "--tf", TF, "--symbols", SYM, "--once", "--exec", "testnet"])
@@ -114,6 +122,8 @@ def test_exec_testnet_without_keys_exits_2_naming_the_env_vars(run_dir, monkeypa
     assert e.value.code == 2
     assert KEY_ENV in err and SECRET_ENV in err and "Traceback" not in err
     assert "s-456" not in err and "k-123" not in err
+    [alert] = refusals(inbox)                                # the reason reaches Telegram, not only the log
+    assert KEY_ENV in alert and SECRET_ENV in alert and "s-456" not in alert and "k-123" not in alert
     assert not (run_dir / "state").exists()                  # refused before any state is touched
 
 
@@ -136,10 +146,13 @@ def test_a_recipe_the_executor_cannot_follow_exits_2(run_dir, monkeypatch, capsy
     src = (ROOT / "recipes" / "sweep_1h.yaml").read_text(encoding="utf-8")
     bad = run_dir / "bad.yaml"
     bad.write_text(src.replace("  max_hold_h: 36", "  max_hold_h: 36\n  close_at_utc_h: 20"), encoding="utf-8")
+    inbox = Inbox()
+    monkeypatch.setattr(cli.notify, "from_env", lambda: inbox)
     monkeypatch.setattr(cli, "connect", lambda mode: FakeExchange())
     with pytest.raises(SystemExit) as e:
         cli.main(["--recipe", str(bad), "--tf", TF, "--symbols", SYM, "--once", "--exec", "testnet"])
     assert e.value.code == 2 and "close_at_utc_h" in capsys.readouterr().err
+    assert [t for t in inbox.texts if "refused to start" in t and "close_at_utc_h" in t]
 
 
 class RefusedKeys(FakeExchange):
@@ -149,16 +162,71 @@ class RefusedKeys(FakeExchange):
         raise ExchangeError("balance: AuthenticationError: binanceusdm {\"code\":-2015,\"msg\":\"Invalid API-key\"}")
 
 
-@pytest.mark.parametrize("fx, why", [(FakeExchange(hedge_mode=True), "hedge mode"), (RefusedKeys(), "-2015")],
-                         ids=["hedge-mode", "refused-keys"])
+class PrepareRefused(FakeExchange):
+    """``prepare`` fails on the symbols in ``refused``: Binance -4048 (a cross position opened there by hand)."""
+
+    def __init__(self, refused: set[str], **kw):
+        super().__init__(**kw)
+        self.refused = refused
+
+    def prepare(self, symbol):
+        if symbol in self.refused:
+            raise ExchangeError(f"prepare {symbol}: MarginModeAlreadySet: binanceusdm {{\"code\":-4048,"
+                                f"\"msg\":\"Margin type cannot be changed if there exists position.\"}}")
+        super().prepare(symbol)
+
+
+@pytest.mark.parametrize("fx, why", [(FakeExchange(hedge_mode=True), "hedge mode"), (RefusedKeys(), "-2015"),
+                                     (PrepareRefused({SYM}, hedge_mode=True), "hedge mode")],
+                         ids=["hedge-mode", "refused-keys", "hedge-mode-after-a-refused-symbol"])
 def test_an_account_the_executor_cannot_trade_is_refused_at_start(run_dir, monkeypatch, capsys, fx, why):
+    inbox = Inbox()
+    monkeypatch.setattr(cli.notify, "from_env", lambda: inbox)
     monkeypatch.setattr(cli, "connect", lambda mode: fx)
     monkeypatch.setattr(klines, "load", lambda *a: pytest.fail("a wake ran on an account the executor cannot trade"))
     with pytest.raises(SystemExit) as e:
         cli.main(["--recipe", RECIPE, "--tf", TF, "--symbols", f"{SYM},XRPUSDT", "--exec", "testnet"])
     err = capsys.readouterr().err
     assert e.value.code == 2 and why in err and "--exec testnet" in err and "Traceback" not in err
+    [alert] = refusals(inbox)                                # the reason reaches Telegram, not only the log
+    assert why in alert
     assert not (run_dir / "state").exists()                  # refused before any state is touched
+
+
+def test_a_refusal_with_telegram_down_still_exits_2(run_dir, monkeypatch, capsys):
+    class Down:
+        def send(self, text):
+            raise RuntimeError("telegram sendMessage failed: HTTP 502")
+    monkeypatch.setattr(cli.notify, "from_env", lambda: Down())
+    monkeypatch.setattr(cli, "connect", lambda mode: RefusedKeys())
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--recipe", RECIPE, "--tf", TF, "--symbols", SYM, "--exec", "testnet"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "-2015" in err and "Traceback" not in err
+
+
+def test_a_symbol_whose_prepare_fails_at_start_is_alerted_and_the_trades_of_the_others_go_on(run_dir, monkeypatch,
+                                                                                              calls):
+    """One symbol's ``prepare`` fails at start (-4048, or a symbol demo-fapi does not list). Only the account-wide
+    checks refuse the start: that symbol is alerted and left to the per-trade ``prepare``, and the runner starts, so
+    the trades of the others are reconciled. Here a SOLUSDT entry that filled while the runner was down gets its
+    stop."""
+    fx, inbox = PrepareRefused({"XRPUSDT"}), Inbox()
+    exec_store = ExecStore(run_dir / "state" / "exec.sqlite")
+    exec_store.open_trade(TID, SYM, A_DIR, 1.0, A_LIMIT, 87.0, 84.0, None, A_LIMIT, A_T, A_T)
+    exec_store.set_order(ENTRY, sent=1)
+    exec_store.close()
+    fx.place_limit(SYM, "sell", 1.0, A_LIMIT, ENTRY)
+    fx.fill(ENTRY, 1.0, A_LIMIT)
+    monkeypatch.setattr(cli.notify, "from_env", lambda: inbox)
+    wake(monkeypatch, W1, fx, f"{SYM},XRPUSDT")
+    assert [c[0] for c in calls if c[0] == "reconcile"] == ["reconcile", "reconcile"]
+    sl = fx.orders[client_id(TID, "sl")]
+    assert (sl.side, sl.type, sl.reduce_only, sl.status) == ("buy", "STOP_MARKET", True, "open")
+    assert fx.prepared == {SYM: ("isolated", 5)}
+    [alert] = [t for t in inbox.texts if "XRPUSDT" in t]
+    assert alert.startswith("[u2Algo testnet sweep_1h] XRPUSDT: prepare failed at start") and "-4048" in alert
+    assert refusals(inbox) == []
 
 
 def test_the_start_prepares_every_symbol_before_the_first_wake(run_dir, monkeypatch):
@@ -510,3 +578,32 @@ def test_the_alert_notifier_counts_a_failed_send_and_lets_the_error_out():
         n.send("a")
     n.send("a")                                               # not retried within the window: a dead Telegram
     assert down.n == 1                                        # must not stall every 30 s poll
+
+
+def test_an_alert_of_a_dead_exchange_is_sent_once_per_window_though_every_request_is_signed_anew(run_dir, monkeypatch,
+                                                                                                  caplog):
+    """demo-fapi times out on every request for 15 min. ccxt's error quotes the signed URL, a new timestamp and
+    signature each poll; the alert must still read the same, or ``OncePer`` sends one every 30 s."""
+    pytest.importorskip("ccxt")
+    import requests
+    clock = [MAR1]
+    x = CcxtUsdm("k-123", "s-456")                            # the real adapter on the real ccxt, its HTTP session dead
+    x._x.enableRateLimit = False
+    monkeypatch.setattr(x._x, "milliseconds", lambda: clock[0])
+
+    def timeout(method, url, **kw):
+        raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=10)")
+    monkeypatch.setattr(x._x.session, "request", timeout)
+    inbox, store = Inbox(), ExecStore(run_dir / "exec.sqlite")
+    ex = Executor(x, store, load_recipe(Path(RECIPE)), notify.OncePer(inbox, lambda: clock[0], cli.ALERT_REPEAT_MS),
+                  lambda: clock[0], symbols=[SYM])
+    polls = cli.ALERT_REPEAT_MS // (cli.EXEC_POLL_S * SEC)
+    with caplog.at_level(logging.WARNING, logger="u2algo.exec"):
+        for _ in range(polls):
+            ex.reconcile()
+            clock[0] += cli.EXEC_POLL_S * SEC
+    store.close()
+    alerts = [r.getMessage() for r in caplog.records if r.getMessage().startswith("exec: ALERT ")]
+    assert len(alerts) == polls and "RequestTimeout" in alerts[0]       # alerted (logged) on every poll ...
+    assert len(inbox.texts) == 1                                         # ... sent once
+    assert "signature" not in inbox.texts[0] and "k-123" not in inbox.texts[0]

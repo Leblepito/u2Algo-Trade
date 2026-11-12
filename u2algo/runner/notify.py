@@ -64,7 +64,8 @@ class OncePer:
     """Sends each text through ``notifier`` at most once per ``window_ms`` (clock ``now_ms``); a repeat within the
     window is dropped (the executor logs every alert itself). A text counts as sent before the send, so a failing
     notifier raises once and is tried again only after the window: a dead Telegram (15 s timeout) must not stall a
-    30 s poll on every repeat."""
+    30 s poll on every repeat. Texts match exactly, so a repeat must read the same: the exchange adapter cuts the
+    signed query (a new timestamp each request) out of the URL ccxt quotes in a network error."""
 
     def __init__(self, notifier, now_ms: Callable[[], int], window_ms: int):
         self.notifier, self.now_ms, self.window_ms = notifier, now_ms, window_ms

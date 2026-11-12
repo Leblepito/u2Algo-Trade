@@ -75,6 +75,7 @@ ACTIVE = ("resting", "open", "tp1")
 UNSUPPORTED = ("be_at_r", "close_at_utc_h")
 NO_ORDER = {"status": "canceled", "filled": 0.0, "avg": 0.0}
 SIDE = {1: "LONG", -1: "SHORT"}
+TAG = "[u2Algo testnet {}]"         # the alerts' prefix, with the recipe name (the runner's too)
 
 
 def _exit_side(d: int) -> str:
@@ -105,7 +106,7 @@ class Executor:
                              f"do not follow; refusing to trade it")
         self.x, self.store, self.recipe, self.notifier, self.now_ms = exchange, store, recipe, notifier, now_ms
         self.symbols = tuple(symbols)
-        self.tag = f"[u2Algo testnet {recipe.name}]"
+        self.tag = TAG.format(recipe.name)
 
     # --- events ------------------------------------------------------------------------------------------------------
 

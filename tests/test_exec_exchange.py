@@ -17,6 +17,7 @@ from u2algo.exec.exchange import (
     CcxtUsdm,
     Exchange,
     ExchangeError,
+    HedgeMode,
     MainnetLocked,
     MissingCredentials,
     client_id,
@@ -654,7 +655,7 @@ def test_prepare_sets_isolated_and_leverage_5(ex):
 @pytest.mark.parametrize("mode", [{"hedged": True}, {"hedged": None}, {}])
 def test_prepare_refuses_hedge_mode(ex, mode):
     ex._x.answers["fetch_position_mode"] = mode
-    with pytest.raises(ExchangeError, match="one-way"):
+    with pytest.raises(HedgeMode, match="one-way"):      # account-wide: the runner refuses to start on it
         ex.prepare("BTCUSDT")
     assert _calls(ex, "set_margin_mode") == [] and _calls(ex, "set_leverage") == []
 
@@ -948,7 +949,7 @@ def test_real_ccxt_prepare_other_margin_refusals_still_raise(http_ex):
 
 def test_real_ccxt_prepare_refuses_hedge_mode(http_ex):
     http_ex.state["dual"] = True
-    with pytest.raises(ExchangeError, match="one-way"):
+    with pytest.raises(HedgeMode, match="one-way"):      # account-wide: the runner refuses to start on it
         http_ex.prepare("BTCUSDT")
     assert _posts(http_ex) == []
 
@@ -964,6 +965,33 @@ def test_real_ccxt_error_is_redacted(http_ex):
     with pytest.raises(ExchangeError) as e:
         http_ex.position("BTCUSDT")                      # no route → HTTP 404
     assert KEY not in str(e.value) and SECRET not in str(e.value)
+
+
+@pytest.mark.parametrize("down", ["timeout", "reset", "503"])
+def test_real_ccxt_network_error_reads_the_same_on_every_request(http_ex, monkeypatch, down):
+    # ccxt puts the request URL into a network error, and a signed GET carries a fresh timestamp and signature in its
+    # query: the executor's alert of a failing poll would read new every 30 s, and notify.OncePer (exact text) would
+    # send each one. The query is stripped; the host and path stay.
+    import requests
+
+    def request(method, url, **kw):
+        if down == "timeout":
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=10)")
+        if down == "reset":
+            raise requests.exceptions.ConnectionError("Connection aborted.")
+        r = _Resp(503, {})
+        r.reason, r.text = "Service Unavailable", "<html><body>503 Service Temporarily Unavailable</body></html>"
+        return r
+    monkeypatch.setattr(http_ex._x.session, "request", request)
+    texts = []
+    for now in (1776348000000, 1776348030000):                          # two polls, 30 s apart
+        monkeypatch.setattr(http_ex._x, "milliseconds", lambda now=now: now)
+        with pytest.raises(ExchangeError) as e:
+            http_ex.position("BTCUSDT")
+        texts.append(str(e.value))
+    assert texts[0] == texts[1]
+    assert "https://demo-fapi.binance.com/fapi/v3/positionRisk?<query>" in texts[0]
+    assert "timestamp" not in texts[0] and "signature" not in texts[0]
 
 
 def test_real_ccxt_futures_sandbox_is_refused_per_request(monkeypatch):
@@ -1258,7 +1286,7 @@ def test_fake_prepare(fx):
     fx.prepare("BTCUSDT")
     assert fx.prepared == {"BTCUSDT": ("isolated", 5)}
     hedged = FakeExchange(hedge_mode=True)
-    with pytest.raises(ExchangeError, match="one-way"):
+    with pytest.raises(HedgeMode, match="one-way"):      # account-wide: the runner refuses to start on it
         hedged.prepare("BTCUSDT")
 
 
