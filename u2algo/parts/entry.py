@@ -32,18 +32,30 @@ retr = (leg_high - z.px) / (leg_high - leg_low) for a long, (z.px - leg_low) / (
   max high of the trigger.tf bars k .. m, m = the last one closed by bar i's close (open + tf <= t[i] + entry TF, the
   ``filters.atr_regime`` convention); short leg_high = h[j - swing_len] of the latest -1, leg_low = min low k .. m.
 Only closed bars are read.
+
+``entry.retest`` (H-e3-i6-3m-1 / H-e3-i6-5m-2; any zone): the armed limit is a ``RetestCand`` keeping the zone's top /
+bot, with ``touched`` / ``confirmed`` false. Near edge = top for a long, bot for a short; far edge = bot / top. On each
+closed entry bar i after arming, an unconfirmed cand does not fill; ``retest_step``: bar i reaching the near edge
+(``reached``, the fill test and fill_rule) sets touched; a close beyond the far edge (long close < bot, short close >
+top) cancels it, ``ZONE_BROKEN``; else a bar that reached the near edge and closed strictly beyond it in the trade
+direction (long close > top, short close < bot; equal is no rejection) sets confirmed, and the limit (unchanged) can
+fill from bar i + 1 within the same expiry. A touched cand still unconfirmed when the expiry / MISSED / BIAS_FLIP check
+ends it counts ``NO_REJECTION`` (``retest_end_key``); an untouched or confirmed one keeps the base key. Bar i is read
+only after its close.
 """
 from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
 from typing import NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
 
+from u2algo.engine.positions import reached
 from u2algo.legacy.ict_pin_fvg_eval import pick_fvg
-from u2algo.legacy.ict_sweep_eval import LIVE_WINDOW, Brk, Chart, _bb_alive, _mitigated_at, leg_changes
+from u2algo.legacy.ict_sweep_eval import LIVE_WINDOW, Brk, Cand, Chart, _bb_alive, _mitigated_at, leg_changes
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Entry, LegDiscount
 
@@ -52,6 +64,8 @@ MISS = {"break_window_ob_bb": "NO_ZONE", "choch_ob": "NO_OB", "pre_choch_fvg": "
         "level_reclaim": "NO_LEVEL"}
 FVG_BODY_LT_MIN = "FVG_BODY_LT_MIN"     # pre_choch_fvg picked, but its middle candle fails entry.fvg_body_min
 NOT_DISCOUNT = "NOT_DISCOUNT"           # entry.leg_discount: the limit's retracement of the impulse leg is outside it
+ZONE_BROKEN = "ZONE_BROKEN"             # entry.retest: a close beyond the zone's far edge before the rejection
+NO_REJECTION = "NO_REJECTION"           # entry.retest: touched, ended by expiry / TP1 / bias flip before a rejection
 _NO_LEG = (math.nan, math.nan)
 
 
@@ -205,6 +219,34 @@ def not_discount(cfg: Optional[LegDiscount], dir: int, px: float, leg_lo: float,
     if cfg is None:
         return None
     return None if cfg.lo <= retracement(dir, px, leg_lo, leg_hi) <= cfg.hi else NOT_DISCOUNT
+
+
+@dataclass(kw_only=True)
+class RetestCand(Cand):
+    """A resting limit of an ``entry.retest`` recipe: the zone's edges and its rejection state."""
+    top: float
+    bot: float
+    touched: bool = False
+    confirmed: bool = False
+
+
+def retest_step(cd: RetestCand, high: float, low: float, close: float, fill_rule: str) -> bool:
+    """One closed entry bar of the unconfirmed ``cd``: sets ``touched`` when the bar reaches the near edge, then True
+    (``ZONE_BROKEN``) for a close beyond the far edge, else sets ``confirmed`` when the bar reached the near edge and
+    closed strictly beyond it in the trade direction; False."""
+    near, far = (cd.top, cd.bot) if cd.dir == 1 else (cd.bot, cd.top)
+    touch = bool(reached(cd.dir == -1, high, low, near, fill_rule))
+    cd.touched = cd.touched or touch
+    if (close < far) if cd.dir == 1 else (close > far):
+        return True
+    cd.confirmed = touch and bool((close > near) if cd.dir == 1 else (close < near))
+    return False
+
+
+def retest_end_key(cd: Cand, key: str) -> str:
+    """The funnel key of a cand ended by the expiry / MISSED / BIAS_FLIP check ``key``: ``NO_REJECTION`` for a touched,
+    unconfirmed ``RetestCand``, else ``key``."""
+    return NO_REJECTION if isinstance(cd, RetestCand) and cd.touched and not cd.confirmed else key
 
 
 def miss_key(cfg: Entry, ch: Chart, i: int, s: Setup, brk: Optional[Brk]) -> str:

@@ -110,6 +110,12 @@ level_reclaim have none): a setup arms only when the retracement of its limit in
 [lo, hi], else funnel ``NOT_DISCOUNT`` (``u2algo.parts.entry.not_discount``). Absent or null it is off and left out of
 the hash. A nested block of a section is parsed like a filters block (``SCHEMA`` maps its key to the block's class).
 
+The boolean ``entry.retest`` (absent / null / false = off and left out of the hash; only true enters it; any non-bool
+rejected; valid with every ``entry.zone``, as every zone has a top and a bot): a resting limit fills only from the bar
+after a closed entry bar that reached the zone's near edge and closed strictly beyond it in the trade direction; a close
+beyond the far edge before that cancels it (``ZONE_BROKEN``), a touched setup that never rejects and ends by expiry /
+TP1 / bias flip counts ``NO_REJECTION`` (``u2algo.parts.entry.retest_step``, ``u2algo.engine.core``).
+
 The optional top-level ``meta`` is the only free-form key (any mapping, e.g. a generated recipe's
 ``{hypothesis, base, agent}``); it is kept as ``Recipe.meta`` and, like ``name``, ignored by ``recipe_hash`` and
 ``diff_recipes``, so hash and diff reflect logic only.
@@ -178,6 +184,7 @@ class Entry:
     price: str
     # keyword-only, declared before fvg_body_min: the earlier keys keep their positional order, fvg_body_min stays last
     leg_discount: Optional[LegDiscount] = field(default=None, kw_only=True)
+    retest: Optional[bool] = field(default=None, kw_only=True)
     fvg_body_min: Optional[float] = None
 
 
@@ -331,7 +338,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
               "levels": _opt(_levels)},
     Structure: {"kind": _enum(*STRUCTURE_KINDS), "window_h": _opt(_float)},
     Entry: {"zone": _enum(*ZONES), "price": _enum(*PRICES), "fvg_body_min": _opt(_float),
-            "leg_discount": LegDiscount},
+            "leg_discount": LegDiscount, "retest": _opt(_bool)},
     LegDiscount: {"lo": _float, "hi": _float},
     StopLoss: {"anchor": _enum(*SL_ANCHORS), "buffer_pct": _opt(_float), "buffer_atr": _opt(_float)},
     TakeProfit: {"pick": _enum(*TP_PICKS), "pool": _pool, "source_tf": _enum("entry", *TF_MS), "min_rr": _float,
@@ -348,7 +355,7 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
 }
 # keys that may be absent (= null = the default, off)
 _OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult", "levels"},
-             Entry: {"fvg_body_min", "leg_discount"},
+             Entry: {"fvg_body_min", "leg_discount", "retest"},
              TakeProfit: {"max_rr", "single_target"},
              Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir", "runner_trail_swing"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
@@ -585,7 +592,8 @@ def recipe_hash(r: Recipe) -> str:
     ``entry.fvg_body_min`` /
     ``entry.leg_discount`` / ``tp.max_rr`` /
     ``trigger.sweep_vol_mult`` / ``trigger.box_bars`` / ``trigger.squeeze_ratio`` / ``trigger.vol_mult`` /
-    ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` that is not true)."""
+    ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` or an ``entry.retest`` that is
+    not true)."""
     d = asdict(r)
     del d["name"], d["meta"]
     for sec, k in (("filters", "kronos"), ("filters", "min_risk_pct"), ("filters", "max_risk_pct"),
@@ -600,6 +608,8 @@ def recipe_hash(r: Recipe) -> str:
             del d[sec][k]
     if d["tp"]["single_target"] is not True:
         del d["tp"]["single_target"]
+    if d["entry"]["retest"] is not True:
+        del d["entry"]["retest"]
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
 
 

@@ -5,7 +5,15 @@ Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → M
 in the fill branch a set ``filters.session_utc`` cancels a limit reached on bar i when bar i's open hour (UTC,
 (t // 1 h) % 24, as ``Trade.hour_utc``) lies outside [start_h, end_h): funnel OFF_SESSION, not fired (no FILLED count
 or event, and not SKIPPED while a position is open); an untouched limit rests on, so expiry / MISSED / BIAS_FLIP are
-unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); (2) register the setups
+unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); with ``entry.retest`` a limit
+not yet confirmed (``u2algo.parts.entry.RetestCand``, armed with the zone's top / bot) replaces the fill step
+(``u2algo.parts.entry.retest_step``): bar i reaching the near edge (long top / short bot; ``reached``, the fill test)
+touches it, a close beyond the far edge (long close < bot, short close > top) cancels it — funnel ZONE_BROKEN, no event
+— else a touch closing strictly beyond the near edge in the trade direction confirms it (no fill and no event on bar i;
+from bar i + 1 it takes the fill branch above at the same limit and expiry); expiry / MISSED / BIAS_FLIP then run as
+before, but a touched, still unconfirmed limit ends under NO_REJECTION instead (``u2algo.parts.entry.retest_end_key``);
+so ARMED = FILLED + OFF_SESSION + EXPIRED + MISSED + BIAS_FLIP + ZONE_BROKEN + NO_REJECTION + the limits still resting
+after the last bar; (2) register the setups
 known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through the structure stage
 and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
 (the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
@@ -237,7 +245,11 @@ class _Run:
             cd.waited += 1
             if cd.created >= i:
                 continue
-            if reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
+            held = isinstance(cd, entry.RetestCand) and not cd.confirmed     # entry.retest: no fill before a rejection
+            if held and entry.retest_step(cd, hi, lo, self.ch.c[i], self.rule):
+                cd.active = False
+                f[entry.ZONE_BROKEN] += 1
+            elif not held and reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
                 cd.active = False
                 off = off_session(self.session, int(self.ch.t[i]))
                 if off:
@@ -247,13 +259,13 @@ class _Run:
                     f["FILLED"] += 1
             elif cd.waited > self.expiry:
                 cd.active = False
-                f["EXPIRED"] += 1
+                f[entry.retest_end_key(cd, "EXPIRED")] += 1
             elif reached(cd.dir == 1, hi, lo, cd.tp1, self.rule):
                 cd.active = False
-                f["MISSED"] += 1
+                f[entry.retest_end_key(cd, "MISSED")] += 1
             elif self.bias is not None and self.bias[i] != cd.dir:
                 cd.active = False
-                f["BIAS_FLIP"] += 1
+                f[entry.retest_end_key(cd, "BIAS_FLIP")] += 1
         self.cands = [cd for cd in self.cands if cd.active]
         return fired
 
@@ -357,7 +369,8 @@ class _Run:
             f[veto] += 1
             return
         f["ARMED"] += 1
-        self.cands.append(Cand(d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone))
+        cand = (d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone)
+        self.cands.append(entry.RetestCand(*cand, top=z.top, bot=z.bot) if r.entry.retest else Cand(*cand))
         self.events.append({"kind": "ARMED", "t": int(self.ch.t[i]), "dir": int(d), "limit": float(z.px),
                             "sl": float(stop), "tp1": float(tp1), "tp2": _px(tp2), "src": r.entry.zone})
 
