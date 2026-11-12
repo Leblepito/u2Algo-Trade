@@ -6,10 +6,12 @@
   ``deploy/mainnet-approved.json`` (relative to the working directory, ``/app`` in the image) is a JSON object with
   non-empty ``recipe_hash``, ``approved_by`` and ``approved_at``. Plan D has no mainnet adapter (Phase 3), so an
   unlocked ``"mainnet"`` still raises ``NotImplementedError``; it never builds an exchange client.
-- Binance's USD-M testnet is its Demo Trading environment (``demo-fapi.binance.com``, keys from demo.binance.com).
-  ccxt ≥ 4.5.7 refuses ``set_sandbox_mode`` for futures (the old testnet.binancefuture.com sandbox is deprecated), so
-  ``CcxtUsdm`` calls ``enable_demo_trading(True)`` and refuses to start (``MainnetLocked``) unless every API host it
-  would use is a Binance ``demo-`` host. ccxt is built with ``defaultType: "future"`` (singular: USD-M).
+- Binance's USD-M testnet is its Demo Trading environment (``demo-fapi.binance.com``, keys from demo.binance.com →
+  API Management). ccxt still switches to the old futures sandbox (``set_sandbox_mode``, testnet.binancefuture.com),
+  but it refuses every private request there, calling it deprecated, unless ``options.disableFuturesSandboxWarning``
+  is set. So ``CcxtUsdm`` calls ``enable_demo_trading(True)`` instead (plan D, Task 3 amendment) and refuses to start
+  (``MainnetLocked``) unless every API host it would use is a Binance ``demo-`` host. ccxt is built with
+  ``defaultType: "future"`` (singular: USD-M) and must be ≥ 4.5.85 (our client id on stops, as ``clientAlgoId``).
 - Stops (``STOP_MARKET``, ``reduceOnly``, ``workingType: MARK_PRICE``) go through Binance's Algo Order API, which
   Binance requires for conditional orders (error -4120 otherwise); ccxt routes them there and keys them by
   ``clientAlgoId``. ``order`` and ``cancel`` look a stop up there by its client id's leg (``-sl`` / ``-be``), so
@@ -21,6 +23,8 @@
 - ``prepare`` is idempotent (every trade and every restart calls it): it loads the markets first (ccxt's
   ``fetch_position_mode`` needs them and does not load them), and Binance's -4046 "No need to change margin type."
   (ccxt ``MarginModeAlreadySet``, the symbol is already isolated) is not an error; any other refusal is.
+- ``place_*`` is idempotent per client id (see ``Exchange``): a failed request is followed by a lookup, and the
+  entry is also looked up before it is sent.
 - ``cancel`` is idempotent: when Binance refuses it (unknown, filled or already cancelled), the order is looked up and
   only a still-open order is an error. ``order`` maps ccxt's ``expired`` / ``rejected`` to ``"canceled"``.
 - ``balance_usdt`` is the futures USDT *wallet* balance (``walletBalance``, no unrealized PnL). ``position`` is the
@@ -78,6 +82,27 @@ class ExchangeError(RuntimeError):
 
 @runtime_checkable
 class Exchange(Protocol):
+    """What the executor trades through: ``CcxtUsdm`` (testnet) or ``FakeExchange`` (tests).
+
+    A client id names one order for good; never reuse it for another. Binance refuses a used id only while that order
+    is open, so sending a filled entry's id again opens a second position. Hence ``place_*``:
+
+    - looks the id up when its request fails, because a timeout (or Binance -1007 / HTTP 5XX, "execution status
+      unknown") says nothing about the order. If the order is there (open, done, or with a fill) and has the same
+      side, type, qty and price, its id is returned and nothing is raised. Otherwise the error is raised: the order
+      was not found (as far as the exchange says right then), or the lookup failed too, or the id names another
+      order (Binance -4116);
+    - looks the entry up before it is sent, because the entry is the one order that can open a position. If an order
+      with that id exists, in any status, nothing is sent and its id is returned. Other terms are an
+      ``ExchangeError``. A lookup that fails sends nothing;
+    - sends a reduce-only order without a lookup first, because a duplicate cannot open a position and a lookup
+      first would make every stop depend on how the algo API reports an unknown id. Sending its id again while it is
+      open returns that order; once it is done, a new order is placed.
+
+    So, after a failed ``place_*``, the caller retries on a later wake (an order can take a moment to show up). For a
+    reduce-only leg it calls ``order(client_id)`` first and places only if that is ``None``.
+    """
+
     def balance_usdt(self) -> float: ...
     def rules(self, symbol: str) -> MarketRules: ...
     def prepare(self, symbol: str) -> None: ...
@@ -124,6 +149,12 @@ def check_order(side: str, qty: float, cid: str, price: float | None = None, *, 
     if (cid.rsplit("-", 1)[-1] == ENTRY_LEG) == reduce_only:
         raise ValueError(f"client_id {cid!r}: " + ("the entry (-e) leg cannot be reduce-only" if reduce_only else
                                                     "only the entry (-e) leg may go without reduce-only"))
+
+
+def term_diff(have: dict, want: dict) -> dict:
+    """The terms in ``want`` that the order found under a client id (``have``) does not share: ``{key: (have, want)}``,
+    empty when it is the order ``place_*`` was asked for again."""
+    return {k: (have.get(k), v) for k, v in want.items() if have.get(k) != v}
 
 
 def _brief(o: dict) -> dict:
@@ -226,10 +257,46 @@ class CcxtUsdm:
                 pass
             self._x.set_leverage(LEVERAGE, sym)
 
+    def _lookup(self, sym: str, cid: str) -> dict | None:
+        """The ccxt order ``cid`` names (a stop on the algo API), ``None`` when Binance does not know it."""
+        try:
+            return self._x.fetch_order(None, sym, self._params(cid))
+        except self._ccxt.OrderNotFound:
+            return None
+
+    def _terms(self, sym: str, type_: str, side: str, qty: float, price: float | None) -> dict:
+        """An order's terms as ccxt sends them (rounded to the market), to compare with ``_brief`` of a found one."""
+        t = {"side": side, "type": type_.upper(), "qty": float(self._x.amount_to_precision(sym, qty))}
+        if price is not None:
+            t["price"] = float(self._x.price_to_precision(sym, price))
+        return t
+
     def _create(self, symbol: str, type_: str, side: str, qty: float, price: float | None, params: dict) -> str:
+        """Idempotent per client id, as ``Exchange`` describes; ``price`` is the trigger price for a stop."""
         sym = to_ccxt_symbol(symbol)
-        with self._guard(f"place {params['clientOrderId']}"):
+        cid = params["clientOrderId"]
+        if not params.get("reduceOnly"):        # the entry: Binance would take a done entry's id again (2nd position)
+            with self._guard(f"place {cid}"):
+                prev = self._lookup(sym, cid)
+                diff = prev is not None and term_diff(_brief(prev), self._terms(sym, type_, side, qty, price))
+            if diff:
+                raise ExchangeError(f"place {cid}: the id already names another order, (have, want): {diff}")
+            if prev is not None:
+                return str(prev.get("id") or "")
+        try:
             return str(self._x.create_order(sym, type_, side, qty, price, params).get("id") or "")
+        except Exception as e:  # noqa: BLE001 — redacted below; the order may exist all the same (a timeout)
+            failure = ExchangeError(self._redact(f"place {cid}: {type(e).__name__}: {e}"))
+        try:
+            o = self._lookup(sym, cid)
+            landed = (o is not None and (_STATUS.get(o.get("status")) in ("open", "closed")
+                                         or float(o.get("filled") or 0.0) > 0)
+                      and not term_diff(_brief(o), self._terms(sym, type_, side, qty, price)))
+        except Exception:  # noqa: BLE001 — the lookup failed too: the placement error stands
+            landed = False
+        if not landed:
+            raise failure from None
+        return str(o.get("id") or "")
 
     def place_limit(self, symbol: str, side: str, qty: float, price: float, client_id: str,
                     reduce_only: bool = False) -> str:
@@ -266,9 +333,8 @@ class CcxtUsdm:
     def order(self, symbol: str, client_id: str) -> dict | None:
         sym = to_ccxt_symbol(symbol)
         with self._guard(f"order {client_id}"):
-            try:
-                o = self._x.fetch_order(None, sym, self._params(client_id))
-            except self._ccxt.OrderNotFound:
+            o = self._lookup(sym, client_id)
+            if o is None:
                 return None
             actual = (o.get("info") or {}).get("actualOrderId")
             if is_stop_id(client_id) and o.get("status") == "closed" and actual:

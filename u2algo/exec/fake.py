@@ -11,9 +11,11 @@
   clipped to what is left to reduce and the rest expires (``"canceled"``), so it never opens or flips a position.
   Resting children are NOT cancelled when the position closes: the executor has to cancel them.
 - Filters as on Binance: qty a whole number of steps and ≥ ``min_qty``, prices on the tick, notional ≥ ``min_notional``
-  unless reduce-only. A client id must be unique among open orders. Arguments go through ``check_order``, as in the ccxt
-  adapter: stops take stop-leg ids (``-sl`` / ``-be``) only, and the other orders never do; only the entry leg (``-e``)
-  is placed without reduce-only.
+  unless reduce-only. Arguments go through ``check_order``, as in the ccxt adapter: stops take stop-leg ids (``-sl`` /
+  ``-be``) only, and the other orders never do; only the entry leg (``-e``) is placed without reduce-only.
+- Client ids as in ``Exchange``: placing an entry id again, or an open order's id, places nothing and returns that
+  order's id when the terms match (other terms: an ``ExchangeError``, Binance -4116); a reduce-only order that is done
+  can be placed again under its id (a new order), as on Binance. There are no failed requests to look up here.
 - Arithmetic is exact (``Fraction`` on the decimals the floats stand for); results are floats.
 """
 from __future__ import annotations
@@ -21,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
-from u2algo.exec.exchange import LEVERAGE, ExchangeError, check_order, to_ccxt_symbol
+from u2algo.exec.exchange import LEVERAGE, ExchangeError, check_order, term_diff, to_ccxt_symbol
 from u2algo.exec.sizing import MarketRules
 
 DEFAULT_RULES = MarketRules(tick=0.01, step=0.001, min_qty=0.001, min_notional=5.0)
@@ -49,6 +51,10 @@ class FakeOrder:
     def state(self) -> dict:
         return {"status": self.status, "filled": float(self.filled),
                 "avg": float(self.cost / self.filled) if self.filled else 0.0}
+
+    def terms(self) -> dict:
+        return {"symbol": self.symbol, "side": self.side, "type": self.type, "qty": float(self.qty),
+                "price": None if self.price is None else float(self.price)}
 
 
 class FakeExchange:
@@ -141,10 +147,17 @@ class FakeExchange:
     def _new(self, symbol: str, side: str, type_: str, qty: float, price: float | None, cid: str,
              reduce_only: bool) -> FakeOrder:
         to_ccxt_symbol(symbol)
-        prev = self.orders.get(cid)
-        if prev is not None and prev.status == "open":
-            raise ExchangeError(f"place {cid}: -4116 duplicate client order id among open orders")
         q, px, r = _x(qty), None if price is None else _x(price), self._rules
+        prev = self.orders.get(cid)
+        if prev is not None and (prev.status == "open" or not reduce_only):      # the same order again (Exchange)
+            want = {"symbol": symbol, "side": side, "type": type_, "qty": float(q)}
+            if px is not None:
+                want["price"] = float(px)
+            diff = term_diff(prev.terms(), want)
+            if diff:
+                raise ExchangeError(f"place {cid}: -4116 duplicate: the id already names another order, "
+                                    f"(have, want): {diff}")
+            return prev
         if (q / _x(r.step)).denominator != 1:
             raise ExchangeError(f"place {cid}: qty {qty} is not a whole number of steps {r.step}")
         if q < _x(r.min_qty):

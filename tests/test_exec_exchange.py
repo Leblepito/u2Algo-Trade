@@ -55,6 +55,10 @@ class FakeMarginModeAlreadySet(FakeCcxtError):
     pass
 
 
+class FakeRequestTimeout(FakeCcxtError):
+    pass
+
+
 class FakeUsdm:
     """Records the calls the adapter makes; ``answers[name]`` is a value, a callable or an exception to raise."""
 
@@ -94,6 +98,12 @@ class FakeUsdm:
 
     def market(self, symbol):
         return self._answer("market", symbol)
+
+    def amount_to_precision(self, symbol, amount):          # ccxt's rounding to the market (identity here)
+        return str(amount)
+
+    def price_to_precision(self, symbol, price):
+        return str(price)
 
     def create_order(self, symbol, type, side, amount, price=None, params=None):
         return self._answer("create_order", symbol, type, side, amount, price, params)
@@ -137,7 +147,9 @@ def fake_ccxt(monkeypatch):
 
 @pytest.fixture
 def ex(fake_ccxt):
-    return CcxtUsdm(KEY, SECRET)
+    x = CcxtUsdm(KEY, SECRET)
+    x._x.answers["fetch_order"] = FakeOrderNotFound("Order does not exist.")      # no order until a test says so
+    return x
 
 
 def _calls(ex, name):
@@ -232,7 +244,9 @@ def test_connect_testnet_builds_the_usdm_adapter(fake_ccxt, monkeypatch):
     assert x.config["apiKey"] == KEY and x.config["secret"] == SECRET
     assert x.config["enableRateLimit"] is True
     assert x.demo is True                                       # Binance's USD-M testnet: demo-fapi.binance.com
-    assert x.sandbox is None                                    # ccxt refuses futures sandbox (deprecated testnet)
+    # not the old futures sandbox (testnet.binancefuture.com): ccxt refuses its private requests (deprecated), see
+    # test_real_ccxt_futures_sandbox_is_refused_per_request and the plan's Task 3 amendment
+    assert x.sandbox is None
 
 
 def test_adapter_refuses_a_non_testnet_host(fake_ccxt, monkeypatch):
@@ -384,6 +398,127 @@ def test_bad_order_args_raise_before_any_call(ex, side, qty, price, cid):
     with pytest.raises(ValueError):
         ex.place_limit("BTCUSDT", side, qty, price, cid)
     assert ex._x.calls == []
+
+
+# --- place_* is idempotent per client id (Binance refuses a used id only while its order is open) -------------------
+
+def _ccxt_order(id, side, type_, amount, price=None, trigger=None, status="open", filled=0.0):
+    info = {"orderType": type_} if trigger is not None else {"type": type_}
+    return {"id": id, "side": side, "type": type_.lower(), "amount": amount, "price": price, "triggerPrice": trigger,
+            "status": status, "filled": filled, "average": None, "info": info}
+
+
+ENTRY_ORDER = _ccxt_order("11", "buy", "LIMIT", 0.002, 60000.0)
+# each leg's place call and the order it leaves on the exchange
+PLACED = [
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E), ENTRY_ORDER, id="entry"),
+    pytest.param(lambda x: x.place_limit("BTCUSDT", "sell", 0.001, 65000.0, T1, reduce_only=True),
+                 _ccxt_order("12", "sell", "LIMIT", 0.001, 65000.0), id="tp"),
+    pytest.param(lambda x: x.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL),
+                 _ccxt_order("900", "sell", "STOP_MARKET", 0.002, trigger=59000.0), id="stop"),
+    pytest.param(lambda x: x.place_market_reduce("BTCUSDT", "sell", 0.002, MH),
+                 _ccxt_order("13", "sell", "MARKET", 0.002, status="closed", filled=0.002), id="market-reduce"),
+]
+
+
+def _lands(ex, o):
+    """``fetch_order``: no such order until ``create_order`` was called, then ``o`` (the request reached Binance)."""
+    def answer(id, sym, params):
+        if not _calls(ex, "create_order"):
+            raise FakeOrderNotFound("Order does not exist.")
+        return o
+    return answer
+
+
+@pytest.mark.parametrize("place, landed", PLACED)
+def test_a_failed_request_whose_order_landed_returns_that_order(ex, place, landed):
+    # a timeout (or Binance -1007 / HTTP 5XX: "execution status unknown") says nothing about the order: look it up
+    ex._x.answers["create_order"] = FakeRequestTimeout("binanceusdm GET https://demo-fapi.binance.com timed out")
+    ex._x.answers["fetch_order"] = _lands(ex, landed)
+    assert place(ex) == landed["id"]                                  # no error: the order is there
+    assert len(_calls(ex, "create_order")) == 1                       # and it was sent once
+
+
+@pytest.mark.parametrize("place, landed", PLACED)
+def test_a_failed_request_with_no_order_raises_redacted(ex, place, landed):
+    ex._x.answers["create_order"] = FakeCcxtError(f"-2019 Margin is insufficient. key={KEY}")
+    with pytest.raises(ExchangeError, match="-2019") as e:
+        place(ex)
+    assert KEY not in str(e.value) and e.value.__cause__ is None and e.value.__suppress_context__
+    assert len(_calls(ex, "create_order")) == 1 and _calls(ex, "fetch_order")       # looked up before giving up
+
+
+@pytest.mark.parametrize("place, landed", PLACED)
+def test_a_failed_request_and_a_failed_lookup_raise_the_placement_error(ex, place, landed):
+    def lookup(id, sym, params):
+        if _calls(ex, "create_order"):
+            raise FakeCcxtError("lookup failed")                      # the network is still down
+        raise FakeOrderNotFound("Order does not exist.")
+
+    ex._x.answers["create_order"] = FakeRequestTimeout("timed out")
+    ex._x.answers["fetch_order"] = lookup
+    with pytest.raises(ExchangeError, match="timed out"):
+        place(ex)
+
+
+@pytest.mark.parametrize("found", [
+    pytest.param({**ENTRY_ORDER, "status": "canceled"}, id="a-cancelled-order-with-no-fill"),
+    pytest.param({**ENTRY_ORDER, "status": "expired"}, id="an-expired-order-with-no-fill"),
+    pytest.param({**ENTRY_ORDER, "amount": 0.003}, id="another-qty"),
+    pytest.param({**ENTRY_ORDER, "price": 60100.0}, id="another-price"),
+    pytest.param({**ENTRY_ORDER, "side": "sell"}, id="another-side"),
+])
+def test_a_failed_request_is_not_answered_by_an_order_that_is_not_this_one(ex, found):
+    # e.g. -4116 (the id is taken by a live order with other terms): not ours, so the placement error stands
+    ex._x.answers["create_order"] = FakeCcxtError("-4116 ClientOrderId is duplicated.")
+    ex._x.answers["fetch_order"] = _lands(ex, found)
+    with pytest.raises(ExchangeError, match="-4116"):
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+
+
+def test_a_duplicate_id_of_the_same_live_order_returns_it(ex):
+    # placing a live reduce-only order again: Binance -4116, and the order found is this very one
+    tp = _ccxt_order("12", "sell", "LIMIT", 0.001, 65000.0)
+    ex._x.answers["create_order"] = FakeCcxtError("-4116 ClientOrderId is duplicated.")
+    ex._x.answers["fetch_order"] = tp
+    assert ex.place_limit("BTCUSDT", "sell", 0.001, 65000.0, T1, reduce_only=True) == "12"
+
+
+@pytest.mark.parametrize("status, filled", [("open", 0.0), ("open", 0.001), ("closed", 0.002), ("canceled", 0.0),
+                                            ("canceled", 0.001), ("expired", 0.0)])
+def test_an_entry_that_exists_is_never_sent_again(ex, status, filled):
+    # the review's restart case: the entry timed out but landed and filled; the retry must not open a 2nd position
+    # (Binance would accept the id again once the first order is no longer open)
+    ex._x.answers["fetch_order"] = {**ENTRY_ORDER, "status": status, "filled": filled}
+    ex._x.answers["create_order"] = AssertionError("must not be sent")
+    assert ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E) == "11"
+    assert _calls(ex, "fetch_order") == [(None, "BTC/USDT:USDT", {"clientOrderId": E})]
+    assert _calls(ex, "create_order") == []
+
+
+@pytest.mark.parametrize("found", [{**ENTRY_ORDER, "amount": 0.003}, {**ENTRY_ORDER, "price": 61000.0},
+                                   {**ENTRY_ORDER, "side": "sell"}])
+def test_an_entry_id_that_names_another_order_is_an_error(ex, found):
+    ex._x.answers["fetch_order"] = found
+    with pytest.raises(ExchangeError, match="another order"):
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert _calls(ex, "create_order") == []
+
+
+def test_an_entry_whose_lookup_fails_is_not_sent(ex):
+    ex._x.answers["fetch_order"] = FakeCcxtError(f"timed out {KEY}")
+    with pytest.raises(ExchangeError) as e:
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert KEY not in str(e.value)
+    assert _calls(ex, "create_order") == []                          # fail closed: no lookup, no entry
+
+
+@pytest.mark.parametrize("place, landed", PLACED[1:])
+def test_reduce_only_orders_are_sent_without_a_lookup(ex, place, landed):
+    # they cannot open a position; a lookup first would make every stop depend on the algo API's not-found answer
+    ex._x.answers["create_order"] = landed
+    assert place(ex) == landed["id"]
+    assert _calls(ex, "fetch_order") == []
 
 
 def test_order_status_mapping(ex):
@@ -594,8 +729,41 @@ def http_ex(monkeypatch):
     ex = CcxtUsdm(KEY, SECRET)
     ex._x.enableRateLimit = False
     sent = []
-    # the account as Binance keeps it: position mode, each symbol's margin type, a refusal of the margin change
-    state = {"dual": False, "margin": {}, "margin_refusal": None}
+    # the account as Binance keeps it: position mode, each symbol's margin type, a refusal of the margin change, the
+    # orders by client id, and how the next order POST fails (None: it does not)
+    state = {"dual": False, "margin": {}, "margin_refusal": None, "orders": {}, "post": None}
+
+    def place(make, p):
+        """POST an order. Binance refuses a client id only while its order is open (-4116). ``state["post"]``:
+        ``"timeout"`` / ``"-1007"`` = the order lands but the answer is lost / unknown; a dict = a rejection."""
+        cid = p.get("clientAlgoId") or p.get("newClientOrderId")
+        how = state["post"]
+        if isinstance(how, dict):
+            return _Resp(400, how)
+        prev = state["orders"].get(cid)
+        if prev and (prev.get("algoStatus") or prev.get("status")) == "NEW":
+            return _Resp(400, {"code": -4116, "msg": "ClientOrderId is duplicated."})
+        state["orders"][cid] = o = make(p)
+        if how == "timeout":
+            import requests
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=10)")
+        if how == "-1007":                       # Binance: HTTP 5XX means the execution status is UNKNOWN
+            return _Resp(503, {"code": -1007, "msg": "Timeout waiting for response from backend server. "
+                                                     "Send status unknown; execution status unknown."})
+        return o
+
+    def lookup(p):
+        o = state["orders"].get(p.get("clientAlgoId") or p.get("origClientOrderId"))
+        return o if o else _Resp(400, {"code": -2013, "msg": "Order does not exist."})
+
+    def cancel(status_key, answer):
+        def route(p):
+            o = lookup(p)
+            if isinstance(o, _Resp):
+                return _Resp(400, {"code": -2011, "msg": "Unknown order sent."})
+            o[status_key] = "CANCELED"
+            return answer(p)
+        return route
 
     def margin_type(p):
         if state["margin_refusal"]:
@@ -612,13 +780,13 @@ def http_ex(monkeypatch):
         route = {
             ("GET", "/fapi/v1/exchangeInfo"): lambda p: {"timezone": "UTC", "serverTime": 1, "symbols": [BTC_INFO],
                                                          "assets": [], "rateLimits": []},
-            ("POST", "/fapi/v1/algoOrder"): _algo,
-            ("GET", "/fapi/v1/algoOrder"): _algo,
-            ("DELETE", "/fapi/v1/algoOrder"): lambda p: {"algoId": 3358, "clientAlgoId": p.get("clientAlgoId"),
-                                                         "code": "200", "msg": "success"},
-            ("POST", "/fapi/v1/order"): _regular,
-            ("GET", "/fapi/v1/order"): _regular,
-            ("DELETE", "/fapi/v1/order"): lambda p: _regular(p, "CANCELED"),
+            ("POST", "/fapi/v1/algoOrder"): lambda p: place(_algo, p),
+            ("GET", "/fapi/v1/algoOrder"): lookup,
+            ("DELETE", "/fapi/v1/algoOrder"): cancel("algoStatus", lambda p: {
+                "algoId": 3358, "clientAlgoId": p.get("clientAlgoId"), "code": "200", "msg": "success"}),
+            ("POST", "/fapi/v1/order"): lambda p: place(_regular, p),
+            ("GET", "/fapi/v1/order"): lookup,
+            ("DELETE", "/fapi/v1/order"): cancel("status", lambda p: _regular(p, "CANCELED")),
             ("GET", "/fapi/v1/openOrders"): lambda p: [],
             ("GET", "/fapi/v1/openAlgoOrders"): lambda p: [_algo({"clientAlgoId": SL})],
             ("GET", "/fapi/v1/positionSide/dual"): lambda p: {"dualSidePosition": state["dual"]},
@@ -666,6 +834,7 @@ def test_real_ccxt_stop_goes_to_the_algo_order_api(http_ex):
 
 
 def test_real_ccxt_stop_lookup_and_cancel_use_the_algo_api(http_ex):
+    http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
     assert http_ex.order("BTCUSDT", SL) == {"status": "open", "filled": 0.0, "avg": 0.0}
     g = _last(http_ex, "/fapi/v1/algoOrder")
     assert g["method"] == "GET" and g["params"]["clientAlgoId"] == SL
@@ -675,11 +844,63 @@ def test_real_ccxt_stop_lookup_and_cancel_use_the_algo_api(http_ex):
 
 
 def test_real_ccxt_entry_lookup_and_cancel_use_the_order_api(http_ex):
+    http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
     assert http_ex.order("BTCUSDT", E)["status"] == "open"
     assert _last(http_ex, "/fapi/v1/order")["params"]["origClientOrderId"] == E
     http_ex.cancel("BTCUSDT", E)
     d = _last(http_ex, "/fapi/v1/order")
     assert d["method"] == "DELETE" and d["params"]["origClientOrderId"] == E
+    assert http_ex.order("BTCUSDT", E)["status"] == "canceled"
+
+
+def test_real_ccxt_unknown_ids_are_not_found(http_ex):
+    assert http_ex.order("BTCUSDT", E) is None                    # Binance -2013 -> ccxt OrderNotFound
+    assert http_ex.order("BTCUSDT", SL) is None
+
+
+def _order_posts(ex, path):
+    return [s for s in ex.sent if s["method"] == "POST" and s["path"] == path]
+
+
+def test_real_ccxt_entry_is_looked_up_before_it_is_sent(http_ex):
+    http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    (get, post) = [s for s in http_ex.sent if s["path"] == "/fapi/v1/order"]
+    assert (get["method"], get["params"]["origClientOrderId"]) == ("GET", E)
+    assert (post["method"], post["params"]["newClientOrderId"]) == ("POST", E)
+
+
+@pytest.mark.parametrize("how", ["timeout", "-1007"])
+def test_real_ccxt_entry_that_landed_is_sent_once_even_after_it_filled(http_ex, how):
+    # the review's case: the entry's answer is lost but the order landed (and later fills); the immediate call and a
+    # retry after a restart both find it. Binance would otherwise accept the id again: a 2nd position, 2x the risk.
+    http_ex.state["post"] = how
+    assert http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E) == "11"
+    http_ex.state["post"] = None
+    http_ex.state["orders"][E]["status"] = "FILLED"
+    assert http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E) == "11"           # the retry
+    assert len(_order_posts(http_ex, "/fapi/v1/order")) == 1
+
+
+@pytest.mark.parametrize("how", ["timeout", "-1007"])
+def test_real_ccxt_stop_that_landed_is_sent_once(http_ex, how):
+    http_ex.state["post"] = how
+    assert http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL) == "3358"
+    assert len(_order_posts(http_ex, "/fapi/v1/algoOrder")) == 1
+    assert _last(http_ex, "/fapi/v1/algoOrder")["params"]["clientAlgoId"] == SL      # looked up on the algo API
+
+
+def test_real_ccxt_rejected_order_raises(http_ex):
+    http_ex.state["post"] = {"code": -2019, "msg": "Margin is insufficient."}
+    with pytest.raises(ExchangeError, match="-2019"):
+        http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
+    assert http_ex.state["orders"] == {}
+
+
+def test_real_ccxt_live_reduce_only_order_placed_again_is_the_same_order(http_ex):
+    a = http_ex.place_limit("BTCUSDT", "sell", 0.001, 65000.0, T1, reduce_only=True)
+    assert http_ex.place_limit("BTCUSDT", "sell", 0.001, 65000.0, T1, reduce_only=True) == a          # -4116: it
+    with pytest.raises(ExchangeError, match="-4116"):
+        http_ex.place_limit("BTCUSDT", "sell", 0.002, 65000.0, T1, reduce_only=True)    # another order: refused
 
 
 def test_real_ccxt_open_orders_include_stops(http_ex):
@@ -743,6 +964,38 @@ def test_real_ccxt_error_is_redacted(http_ex):
     with pytest.raises(ExchangeError) as e:
         http_ex.position("BTCUSDT")                      # no route → HTTP 404
     assert KEY not in str(e.value) and SECRET not in str(e.value)
+
+
+def test_real_ccxt_futures_sandbox_is_refused_per_request(monkeypatch):
+    # why CcxtUsdm uses demo trading (plan Task 3 amendment): ccxt still switches to the old futures sandbox
+    # (testnet.binancefuture.com), but refuses each private request there unless an option silences the deprecation
+    ccxt = pytest.importorskip("ccxt")
+    sent = []
+
+    def request(method, url, **kw):
+        sent.append(urlparse(url).hostname)
+        return _Resp(200, {"assets": []})
+
+    x = ccxt.binanceusdm({"apiKey": KEY, "secret": SECRET, "options": {"defaultType": "future"}})
+    x.set_sandbox_mode(True)                                         # accepted ...
+    assert urlparse(x.urls["api"]["fapiPrivateV3"]).hostname == "testnet.binancefuture.com"
+    monkeypatch.setattr(x.session, "request", request)
+    with pytest.raises(ccxt.NotSupported, match="sandbox mode is not supported for futures"):
+        x.fapiPrivateV3GetAccount()                                  # ... the request is not
+    assert sent == []
+    x.options["disableFuturesSandboxWarning"] = True                 # the opt-out the amendment did not choose
+    x.fapiPrivateV3GetAccount()
+    assert sent == ["testnet.binancefuture.com"]
+
+
+def test_exec_extra_needs_ccxt_with_client_ids_on_algo_orders():
+    # ccxt < 4.5.85 does not send our client id as clientAlgoId on stops; < 4.5.7 has no enable_demo_trading
+    import tomllib
+    from pathlib import Path
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["project"]["optional-dependencies"]["exec"] == ["ccxt>=4.5.85"]
+    ccxt = pytest.importorskip("ccxt")
+    assert tuple(int(v) for v in ccxt.__version__.split(".")[:3]) >= (4, 5, 85)
 
 
 # --- FakeExchange semantics -------------------------------------------------------------------------------------------
@@ -956,6 +1209,40 @@ def test_fake_rejects_a_duplicate_open_client_id(fx):
     fx.place_limit("BTCUSDT", "buy", 1.0, 100.0, E)
     with pytest.raises(ExchangeError, match="duplicate"):
         fx.place_limit("BTCUSDT", "buy", 1.0, 99.0, E)
+
+
+def test_fake_live_order_placed_again_is_the_same_order(fx):
+    _long(fx)
+    a = fx.place_limit("BTCUSDT", "sell", 0.5, 110.0, T1, reduce_only=True)
+    assert fx.place_limit("BTCUSDT", "sell", 0.5, 110.0, T1, reduce_only=True) == a
+    assert len(fx.open_orders("BTCUSDT")) == 1
+    with pytest.raises(ExchangeError, match="duplicate"):
+        fx.place_limit("BTCUSDT", "sell", 0.4, 110.0, T1, reduce_only=True)
+
+
+@pytest.mark.parametrize("then", [
+    pytest.param(lambda fx: fx.fill(E, 1.0, 100.0), id="filled"),
+    pytest.param(lambda fx: (fx.fill(E, 0.4, 100.0), fx.cancel("BTCUSDT", E)), id="partly-filled-then-cancelled"),
+    pytest.param(lambda fx: fx.cancel("BTCUSDT", E), id="cancelled"),
+])
+def test_fake_entry_is_never_placed_twice(fx, then):
+    # the review's restart case on the fake: an entry id names one order for good, whatever became of it
+    a = fx.place_limit("BTCUSDT", "buy", 1.0, 100.0, E)
+    then(fx)
+    pos = fx.position("BTCUSDT")
+    assert fx.place_limit("BTCUSDT", "buy", 1.0, 100.0, E) == a
+    assert fx.position("BTCUSDT") == pos and fx.open_orders("BTCUSDT") == []
+    with pytest.raises(ExchangeError, match="duplicate"):
+        fx.place_limit("BTCUSDT", "buy", 2.0, 100.0, E)           # another entry under the same id
+
+
+def test_fake_done_reduce_only_order_can_be_placed_again(fx):
+    # as on Binance: only a live order blocks its id, so a retry of a reduce-only leg looks it up first (Exchange)
+    _long(fx, qty=2.0)
+    fx.place_limit("BTCUSDT", "sell", 1.0, 110.0, T1, reduce_only=True)
+    fx.fill(T1, 1.0, 110.0)
+    fx.place_limit("BTCUSDT", "sell", 1.0, 110.0, T1, reduce_only=True)
+    assert fx.order("BTCUSDT", T1) == {"status": "open", "filled": 0.0, "avg": 0.0}
 
 
 def test_fake_stop_and_regular_orders_keep_to_their_legs(fx):

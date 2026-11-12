@@ -30,8 +30,9 @@ brainstorming at the operator's request.
    messages prefixed `[u2Algo paper …]`.
 4. **Phase 2 — Binance USD-M testnet:** a new execution module (limit entry; `reduceOnly` STOP_MARKET SL; TP limits;
    isolated margin, one-way mode; risk 0.5 % of equity per trade; max 2 concurrent; daily loss −2 % kill-switch; orphan
-   order sweep; CCXT `defaultType: "future"`), TDD + review, then testnet keys from testnet.binancefuture.com (operator
-   creates them; they go only into the VPS `.env`).
+   order sweep; CCXT `defaultType: "future"`), TDD + review, then testnet keys from Binance Demo Trading (demo.binance.com
+   → API Management; host `demo-fapi.binance.com`. ccxt refuses the old testnet.binancefuture.com futures sandbox; see
+   Plan D, Task 3 amendment). The operator creates them; they go only into the VPS `.env`.
 5. **Phase 3 — mainnet (locked):** enabled only when all hold: a §2.6 positive result; ≥ 30 forward paper trades with net
    avg R > 0; ≥ 2 weeks of clean testnet operation; the operator's explicit approval. Keys: futures trade-only, no
    withdrawal, IP-restricted to 2.28.139.82, preferably a sub-account. Until then the mainnet code path refuses to start.
