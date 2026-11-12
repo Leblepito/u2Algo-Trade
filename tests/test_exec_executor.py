@@ -1,0 +1,657 @@
+"""Plan D, Task 4: the testnet executor on ``FakeExchange``.
+
+One scenario per test: the plan's (a)–(m), then the choices the plan leaves open (a stop the price already crossed,
+the entry expiry backstop, an orphan stop that still protects an untracked position, recipes the executor cannot
+follow, per-trade failure isolation).
+"""
+from __future__ import annotations
+
+import dataclasses
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from u2algo.exec.exchange import ExchangeError, client_id
+from u2algo.exec.executor import Executor
+from u2algo.exec.fake import FakeExchange
+from u2algo.exec.store import DEFAULT_PATH, ExecStore
+from u2algo.recipe import load_recipe
+from u2algo.runner.state import event_id
+
+ROOT = Path(__file__).resolve().parents[1]
+RECIPE = load_recipe(ROOT / "recipes" / "gen" / "e2-i8-s2-levels-1.yaml")   # TP1 50 %, BE after TP1, 36 h, 24 h
+SYM, SYM2, SYM3 = "BTCUSDT", "ETHUSDT", "SOLUSDT"
+SEC, MIN, HOUR, DAY = 1_000, 60_000, 3_600_000, 86_400_000
+T0 = int(datetime(2026, 11, 12, 10, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+class Clock:
+    def __init__(self, t: int):
+        self.t = t
+
+    def __call__(self) -> int:
+        return self.t
+
+
+class Outbox:
+    def __init__(self):
+        self.sent: list[str] = []
+
+    def send(self, text: str) -> None:
+        self.sent.append(text)
+
+
+class Flaky:
+    """``FakeExchange`` that logs every ``place_*`` / ``order`` call and can fail the next placement of a leg:
+    ``"lost"`` (nothing lands) or ``"landed"`` (the order lands and the answer is lost, as on a timeout)."""
+
+    def __init__(self, fx: FakeExchange):
+        self.fx, self.calls, self.failures = fx, [], {}
+
+    def __getattr__(self, name):
+        return getattr(self.fx, name)
+
+    def fail_next(self, leg: str, how: str) -> None:
+        self.failures[leg] = how
+
+    def sent(self, cid: str) -> int:
+        return self.calls.count(("place", cid))
+
+    def _place(self, cid, call):
+        self.calls.append(("place", cid))
+        how = self.failures.pop(cid.rsplit("-", 1)[-1], None)
+        if how == "landed":
+            call()
+        if how:
+            raise ExchangeError(f"place {cid}: RequestTimeout: read timed out")
+        return call()
+
+    def place_limit(self, symbol, side, qty, price, client_id, reduce_only=False):
+        return self._place(client_id, lambda: self.fx.place_limit(symbol, side, qty, price, client_id, reduce_only))
+
+    def place_stop_market(self, symbol, side, stop_price, qty, client_id):
+        return self._place(client_id, lambda: self.fx.place_stop_market(symbol, side, stop_price, qty, client_id))
+
+    def place_market_reduce(self, symbol, side, qty, client_id):
+        return self._place(client_id, lambda: self.fx.place_market_reduce(symbol, side, qty, client_id))
+
+    def order(self, symbol, client_id):
+        self.calls.append(("order", client_id))
+        return self.fx.order(symbol, client_id)
+
+
+class Env:
+    def __init__(self, path, recipe=RECIPE, balance=10_000.0, hedge_mode=False, symbols=(), notifier=None):
+        self.fx = FakeExchange(balance, hedge_mode=hedge_mode)
+        self.x = Flaky(self.fx)
+        self.path, self.recipe, self.symbols = path, recipe, symbols
+        self.out = Outbox() if notifier is None else notifier
+        self.clock = Clock(T0)
+        self.store = None
+        self.restart()
+
+    def restart(self) -> None:
+        """A new Executor on a new connection to the same state file: what a container restart sees."""
+        if self.store is not None:
+            self.store.close()
+        self.store = ExecStore(self.path)
+        self.ex = Executor(self.x, self.store, self.recipe, self.out, self.clock, symbols=self.symbols)
+
+    def trade(self, ev: dict) -> dict:
+        return self.store.trade(tid(ev))
+
+    def close(self) -> None:
+        self.store.close()
+
+
+@pytest.fixture
+def env(tmp_path):
+    e = Env(tmp_path / "exec.sqlite")
+    yield e
+    e.close()
+
+
+@pytest.fixture
+def make(tmp_path):
+    made = []
+
+    def build(**kw):
+        made.append(Env(tmp_path / f"exec{len(made)}.sqlite", **kw))
+        return made[-1]
+    yield build
+    for e in made:
+        e.close()
+
+
+def with_lifecycle(**kw):
+    return dataclasses.replace(RECIPE, lifecycle=dataclasses.replace(RECIPE.lifecycle, **kw))
+
+
+def armed(symbol=SYM, t=T0 - 15 * MIN, dir=1, limit=100.0, sl=99.0, tp1=101.5, tp2=102.0) -> dict:
+    """An ARMED as the paper runner hands it on (``paper.step``: its id, the symbol, then the engine fields)."""
+    return {"id": event_id(symbol, "ARMED", t, dir), "symbol": symbol, "kind": "ARMED", "t": t, "dir": dir,
+            "limit": limit, "sl": sl, "tp1": tp1, "tp2": tp2, "src": "break_window_ob_bb"}
+
+
+def cancelled(a: dict, reason="EXPIRED", **over) -> dict:
+    ev = {"symbol": a["symbol"], "kind": "CANCELLED", "t": a["t"] + HOUR, "dir": a["dir"], "limit": a["limit"],
+          "reason": reason, "src": a["src"], "armed_t": a["t"], **over}
+    ev["id"] = f"{event_id(ev['symbol'], 'CANCELLED', ev['t'], ev['dir'])}:{ev['armed_t']}:{ev['limit']!r}"
+    return ev
+
+
+def tid(a: dict) -> str:
+    return event_id(a["symbol"], "ARMED", a["t"], a["dir"])
+
+
+def cid(a: dict, leg: str, seq: int = 0) -> str:
+    """The client id of the ``seq``-th order of ``leg`` of the trade of ARMED ``a``."""
+    return client_id(tid(a) if seq == 0 else f"{tid(a)}#{seq}", leg)
+
+
+def terms(env: Env, c: str) -> tuple:
+    o = env.fx.orders[c]
+    return (o.side, o.type, float(o.qty), None if o.price is None else float(o.price), o.reduce_only, o.status)
+
+
+def status(env: Env, c: str) -> str:
+    return env.fx.orders[c].status
+
+
+def filled(env: Env, a: dict | None = None) -> dict:
+    """ARMED → entry placed → the mark reaches the limit (it fills) → the next wake (15 min later) reconciles."""
+    a = armed() if a is None else a
+    env.ex.on_events([a])
+    env.fx.set_mark(a["symbol"], a["limit"])
+    env.clock.t += 15 * MIN
+    env.ex.reconcile()
+    return a
+
+
+def alerts(env: Env, word: str) -> list[str]:
+    return [m for m in env.out.sent if word in m]
+
+
+# --- (a) ARMED → entry --------------------------------------------------------------------------------------------
+
+def test_armed_places_the_sized_entry(env):
+    a = armed()
+    env.ex.on_events([a])
+    assert terms(env, cid(a, "e")) == ("buy", "LIMIT", 50.0, 100.0, False, "open")   # 0.5 % of 10 000 / 1.0
+    assert env.fx.prepared[SYM] == ("isolated", 5)
+    t = env.trade(a)
+    assert (t["status"], t["qty"], t["entry"], t["sl"], t["tp1"], t["tp2"], t["entry_cid"], t["filled_qty"]) == \
+        ("resting", 50.0, 100.0, 99.0, 101.5, 102.0, cid(a, "e"), 0.0)
+
+
+def test_prices_are_rounded_to_the_tick_before_sizing(env):
+    a = armed(limit=100.004, sl=98.996, tp1=101.503, tp2=102.006)
+    env.ex.on_events([a])
+    assert terms(env, cid(a, "e"))[:4] == ("buy", "LIMIT", 50.0, 100.0)
+    t = env.trade(a)
+    assert (t["entry"], t["sl"], t["tp1"], t["tp2"]) == (100.0, 99.0, 101.5, 102.01)
+
+
+def test_too_small_a_size_is_skipped(make):
+    env = make(balance=1.0)                                   # risk 0.005 → qty 0.005, notional 0.5 < 5
+    a = armed()
+    env.ex.on_events([a])
+    assert cid(a, "e") not in env.fx.orders
+    assert (env.trade(a)["status"], env.trade(a)["note"]) == ("skipped", "SIZE_TOO_SMALL")
+
+
+def test_hedge_mode_skips_the_armed_and_alerts(make):
+    env = make(hedge_mode=True)
+    a = armed()
+    env.ex.on_events([a])
+    assert cid(a, "e") not in env.fx.orders
+    assert (env.trade(a)["status"], env.trade(a)["note"]) == ("skipped", "EXCHANGE_ERROR")
+    assert alerts(env, "hedge")
+
+
+# --- (b) fill → protection -------------------------------------------------------------------------------------------
+
+def test_fill_places_reduce_only_stop_and_targets(env):
+    a = filled(env)
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+    assert terms(env, cid(a, "t1")) == ("sell", "LIMIT", 25.0, 101.5, True, "open")
+    assert terms(env, cid(a, "t2")) == ("sell", "LIMIT", 25.0, 102.0, True, "open")
+    t = env.trade(a)
+    assert (t["status"], t["filled_qty"], t["opened_at"]) == ("open", 50.0, T0 + 15 * MIN)
+
+
+def test_a_short_is_mirrored(env):
+    a = filled(env, armed(dir=-1, limit=100.0, sl=101.0, tp1=98.5, tp2=98.0))
+    assert terms(env, cid(a, "e"))[:5] == ("sell", "LIMIT", 50.0, 100.0, False)
+    assert terms(env, cid(a, "sl")) == ("buy", "STOP_MARKET", 50.0, 101.0, True, "open")
+    assert terms(env, cid(a, "t1")) == ("buy", "LIMIT", 25.0, 98.5, True, "open")
+    assert terms(env, cid(a, "t2")) == ("buy", "LIMIT", 25.0, 98.0, True, "open")
+    assert env.fx.position(SYM) == (-50.0, 100.0)
+    env.fx.set_mark(SYM, 101.2)                               # the buy stop triggers at the mark
+    env.ex.reconcile()
+    assert env.trade(a)["pnl_usdt"] == pytest.approx(-50 * 1.2)
+
+
+def test_a_single_target_trade_has_one_tp_for_the_whole_qty(env):
+    a = filled(env, armed(tp2=None))
+    assert terms(env, cid(a, "t1"))[2:] == (50.0, 101.5, True, "open")
+    assert cid(a, "t2") not in env.fx.orders
+    env.fx.set_mark(SYM, 101.5)
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(75.0)
+    assert status(env, cid(a, "sl")) == "canceled"
+
+
+def test_targets_follow_tp1_at_r(make):
+    env = make(recipe=with_lifecycle(tp1_at_r=1.0))
+    a = filled(env)
+    assert terms(env, cid(a, "t1"))[2:4] == (25.0, 101.0)     # the entry + 1.0 R
+    assert terms(env, cid(a, "t2"))[2:4] == (25.0, 101.5)     # the picked TP1 (the picked TP2 is dropped)
+
+
+# --- (c) TP1 → break-even stop ---------------------------------------------------------------------------------------
+
+def test_tp1_fill_moves_the_stop_to_the_entry(env):
+    a = filled(env)
+    env.fx.set_mark(SYM, 101.5)                               # TP1 fills: 25 left
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "canceled"
+    assert terms(env, cid(a, "be")) == ("sell", "STOP_MARKET", 25.0, 100.0, True, "open")
+    assert status(env, cid(a, "t2")) == "open"
+    assert env.trade(a)["status"] == "tp1"
+    env.fx.set_mark(SYM, 100.0)                               # back to the entry: the BE stop closes the rest
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(25 * 1.5)
+    assert status(env, cid(a, "t2")) == "canceled"
+
+
+def test_the_old_stop_stays_until_the_be_stop_stands(env):
+    a = filled(env)
+    env.fx.set_mark(SYM, 101.5)
+    env.x.fail_next("be", "lost")
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "open" and cid(a, "be") not in env.fx.orders
+    assert [m for m in alerts(env, "UNPROTECTED") if SYM in m]
+    env.ex.reconcile()
+    assert status(env, cid(a, "be")) == "open" and status(env, cid(a, "sl")) == "canceled"
+
+
+def test_without_move_sl_to_be_the_stop_stays_after_tp1(make):
+    env = make(recipe=with_lifecycle(move_sl_to_be=False))
+    a = filled(env)
+    env.fx.set_mark(SYM, 101.5)
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "open" and cid(a, "be") not in env.fx.orders
+    assert env.trade(a)["status"] == "tp1"
+
+
+# --- (d) stop hit ----------------------------------------------------------------------------------------------------
+
+def test_stop_hit_cancels_the_targets_and_closes_with_a_loss(env):
+    a = filled(env)
+    env.fx.set_mark(SYM, 98.9)                                # the stop triggers, filled at the mark
+    acts = env.ex.reconcile()
+    t = env.trade(a)
+    assert (t["status"], t["closed_at"]) == ("closed", env.clock.t)
+    assert t["pnl_usdt"] == pytest.approx(50 * (98.9 - 100.0)) and t["pnl_usdt"] < 0
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "canceled"
+    assert env.fx.open_orders(SYM) == []
+    assert any(SYM in s and "closed" in s for s in acts)
+
+
+# --- (e) CANCELLED ---------------------------------------------------------------------------------------------------
+
+def test_cancelled_before_the_fill_cancels_the_entry(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.ex.on_events([cancelled(a)])
+    assert status(env, cid(a, "e")) == "canceled"
+    env.ex.reconcile()
+    t = env.trade(a)
+    assert (t["status"], t["closed_at"]) == ("cancelled", env.clock.t)
+
+
+@pytest.mark.parametrize("other", [{"armed_t": T0 - 30 * MIN}, {"limit": 99.5}], ids=["armed_t", "limit"])
+def test_a_cancelled_of_another_armed_leaves_the_entry_resting(env, other):
+    a = armed()
+    env.ex.on_events([a])
+    env.ex.on_events([cancelled(a, **other)])
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "open"
+    assert env.trade(a)["status"] == "resting"
+
+
+# --- (f) partial fills -----------------------------------------------------------------------------------------------
+
+def test_partial_fill_then_cancelled_protects_only_the_filled_qty(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.on_events([cancelled(a)])
+    env.ex.reconcile()
+    e = env.fx.orders[cid(a, "e")]
+    assert (e.status, float(e.filled)) == ("canceled", 20.0)
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 20.0, 99.0, True, "open")
+    assert terms(env, cid(a, "t1"))[2:] == (10.0, 101.5, True, "open")
+    assert terms(env, cid(a, "t2"))[2:] == (10.0, 102.0, True, "open")
+    assert (env.trade(a)["status"], env.trade(a)["filled_qty"]) == ("open", 20.0)
+
+
+def test_a_growing_fill_resizes_the_protection_under_new_ids(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()                                        # protects 20 while the rest still rests
+    assert terms(env, cid(a, "sl"))[2] == 20.0
+    env.fx.fill(cid(a, "e"), 30.0, 100.0)                     # the rest fills: 50
+    env.x.fail_next("sl", "lost")
+    env.ex.reconcile()                                        # the bigger stop fails: the old one keeps its 20
+    assert status(env, cid(a, "sl")) == "open" and cid(a, "sl", 1) not in env.fx.orders
+    env.ex.reconcile()
+    assert terms(env, cid(a, "sl", 1)) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+    assert terms(env, cid(a, "t1", 1))[2:] == (25.0, 101.5, True, "open")
+    assert terms(env, cid(a, "t2", 1))[2:] == (25.0, 102.0, True, "open")
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["canceled"] * 3
+    assert env.trade(a)["filled_qty"] == 50.0
+
+
+# --- (g) / (h) concurrency -------------------------------------------------------------------------------------------
+
+def test_a_third_concurrent_trade_is_skipped(env):
+    a, b, c = armed(SYM), armed(SYM2), armed(SYM3)
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)                               # one filled position ...
+    env.ex.reconcile()
+    env.ex.on_events([b, c])                                  # ... and one resting entry: the third is skipped
+    assert status(env, cid(b, "e")) == "open" and cid(c, "e") not in env.fx.orders
+    assert (env.trade(c)["status"], env.trade(c)["note"]) == ("skipped", "MAX_CONCURRENT")
+
+
+def test_two_resting_entries_fill_the_slots(env):
+    a, b, c = armed(SYM), armed(SYM2), armed(SYM3)
+    env.ex.on_events([a, b, c])
+    assert cid(c, "e") not in env.fx.orders and env.trade(c)["note"] == "MAX_CONCURRENT"
+
+
+def test_a_busy_symbol_is_skipped(env):
+    a = armed()
+    b = armed(t=a["t"] + 15 * MIN, dir=-1, limit=101.0, sl=102.0, tp1=99.5, tp2=99.0)
+    env.ex.on_events([a, b])
+    assert cid(b, "e") not in env.fx.orders
+    assert (env.trade(b)["status"], env.trade(b)["note"]) == ("skipped", "SYMBOL_BUSY")
+
+
+def test_an_untracked_position_makes_the_symbol_busy(env):
+    env.fx.place_limit(SYM, "buy", 1.0, 100.0, "manual-e")    # opened by hand
+    env.fx.set_mark(SYM, 100.0)
+    a = armed()
+    env.ex.on_events([a])
+    assert cid(a, "e") not in env.fx.orders and env.trade(a)["note"] == "SYMBOL_BUSY"
+
+
+# --- (i) daily loss kill-switch --------------------------------------------------------------------------------------
+
+def test_daily_loss_kill_switch(env):
+    a, b = armed(SYM), armed(SYM2)
+    env.ex.on_events([a, b])
+    env.fx.set_mark(SYM, 100.0)
+    env.fx.set_mark(SYM2, 100.0)
+    env.ex.reconcile()                                        # both filled and protected
+    env.fx.set_mark(SYM, 95.0)                                # a gaps through its stop: -250 = -2.5 % of 10 000
+    env.clock.t += HOUR
+    env.ex.reconcile()
+    assert env.trade(a)["pnl_usdt"] == pytest.approx(-250.0)
+    assert len(alerts(env, "KILL SWITCH")) == 1
+    assert [status(env, cid(b, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3   # b keeps its protection
+    c = armed(SYM3, t=a["t"] + HOUR)
+    env.ex.on_events([c])
+    assert cid(c, "e") not in env.fx.orders
+    assert (env.trade(c)["status"], env.trade(c)["note"]) == ("skipped", "KILL_SWITCH")
+    env.clock.t += HOUR
+    env.ex.reconcile()
+    assert len(alerts(env, "KILL SWITCH")) == 1               # one alert per day
+    env.clock.t = T0 // DAY * DAY + DAY + 15 * SEC            # the next UTC day resumes
+    env.ex.reconcile()
+    d = armed(SYM3, t=env.clock.t - 15 * MIN - 15 * SEC)
+    env.ex.on_events([d])
+    assert status(env, cid(d, "e")) == "open"
+    assert env.store.day("2026-11-12")["realized"] == pytest.approx(-250.0)
+    assert env.store.day("2026-11-13")["start_balance"] == pytest.approx(9_750.0)
+
+
+@pytest.mark.parametrize("before_midnight", range(1, 9))
+def test_an_armed_handled_across_midnight_is_placed(env, before_midnight):
+    class Ticking:                                            # 1 ms per call: midnight falls between two of them
+        t = (T0 // DAY + 1) * DAY - before_midnight
+
+        def __call__(self):
+            self.t += 1
+            return self.t
+    env.ex.now_ms = Ticking()
+    a = armed()
+    env.ex.on_events([a])
+    assert status(env, cid(a, "e")) == "open" and env.out.sent == []
+
+
+def test_the_kill_switch_cancels_resting_entries(env):
+    a, b = armed(SYM), armed(SYM2)
+    env.ex.on_events([a, b])
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()
+    env.fx.set_mark(SYM, 95.0)
+    env.ex.reconcile()                                        # -250: kill switch; b only rests
+    assert status(env, cid(b, "e")) == "canceled"
+    env.ex.reconcile()
+    assert env.trade(b)["status"] == "cancelled"
+
+
+# --- (j) orphan sweep ------------------------------------------------------------------------------------------------
+
+def test_orphan_orders_are_cancelled_and_others_kept(make):
+    env = make(symbols=(SYM, SYM2))
+    a = filled(env)                                           # tracked orders on SYM
+    orphan = "u2a-0123456789abcdef-e"
+    env.fx.place_limit(SYM2, "buy", 1.0, 50.0, orphan)        # left by a lost state file, say
+    env.fx.place_limit(SYM2, "buy", 1.0, 50.0, "manual-e")    # not ours
+    acts = env.ex.reconcile()
+    assert status(env, orphan) == "canceled" and status(env, "manual-e") == "open"
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["open"] * 3
+    assert any(orphan in s for s in acts)
+
+
+def test_orphans_on_a_symbol_the_store_knows_are_swept_without_a_symbol_list(env):
+    a = filled(env)
+    orphan = "u2a-fedcba9876543210-e"
+    env.fx.place_limit(SYM, "buy", 1.0, 50.0, orphan)
+    env.ex.reconcile()
+    assert status(env, orphan) == "canceled" and status(env, cid(a, "sl")) == "open"
+
+
+def test_an_orphan_stop_that_protects_an_untracked_position_is_kept_and_alerted(make):
+    env = make(symbols=(SYM,))
+    env.fx.place_limit(SYM, "buy", 1.0, 100.0, "u2a-0123456789abcdef-e")
+    env.fx.set_mark(SYM, 100.0)                               # a position the store does not know (state lost)
+    stop, tp = "u2a-0123456789abcdef-sl", "u2a-0123456789abcdef-t1"
+    env.fx.place_stop_market(SYM, "sell", 90.0, 1.0, stop)
+    env.fx.place_limit(SYM, "sell", 1.0, 110.0, tp, reduce_only=True)
+    env.ex.reconcile()
+    assert status(env, stop) == "open" and status(env, tp) == "canceled"
+    assert [m for m in alerts(env, "untracked") if SYM in m]
+
+
+# --- (k) restart idempotency -----------------------------------------------------------------------------------------
+
+def test_a_restart_places_nothing_twice(env):
+    a = filled(env)
+    placed = [c for c in env.x.calls if c[0] == "place"]
+    before = {c: (o.status, o.qty) for c, o in env.fx.orders.items()}
+    env.restart()
+    env.ex.on_events([a])                                     # the same ARMED handed on again
+    env.ex.reconcile()
+    assert [c for c in env.x.calls if c[0] == "place"] == placed
+    assert {c: (o.status, o.qty) for c, o in env.fx.orders.items()} == before
+
+
+def test_an_entry_that_landed_despite_an_error_is_not_sent_again_after_its_fill(env):
+    a = armed()
+    env.x.fail_next("e", "landed")
+    env.ex.on_events([a])                                     # the answer is lost; the order rests ...
+    env.fx.set_mark(SYM, 100.0)                               # ... and fills
+    env.restart()
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == 1
+    assert env.fx.position(SYM) == (50.0, 100.0)
+    assert status(env, cid(a, "sl")) == "open"
+
+
+def test_an_entry_that_did_not_land_is_placed_on_the_next_wake(env):
+    a = armed()
+    env.x.fail_next("e", "lost")
+    env.ex.on_events([a])
+    assert cid(a, "e") not in env.fx.orders and env.trade(a)["status"] == "resting"
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "open" and env.x.sent(cid(a, "e")) == 2
+
+
+@pytest.mark.parametrize("then", ["rests", "triggered"])
+def test_a_stop_that_landed_despite_an_error_is_looked_up_not_sent_again(env, then):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+    env.x.fail_next("sl", "landed")
+    env.ex.reconcile()
+    assert alerts(env, "UNPROTECTED")
+    if then == "triggered":
+        env.fx.set_mark(SYM, 98.0)                            # the stop that landed fires before the next wake
+    env.restart()
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "sl")) == 1
+    if then == "rests":
+        assert status(env, cid(a, "sl")) == "open"
+        assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "open"
+    else:
+        assert env.trade(a)["status"] == "closed" and env.trade(a)["pnl_usdt"] == pytest.approx(-100.0)
+
+
+def test_a_target_that_landed_despite_an_error_is_not_sent_again(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+    env.x.fail_next("t1", "landed")
+    env.ex.reconcile()
+    env.restart()
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "t1")) == 1 and status(env, cid(a, "t1")) == "open"
+    assert ("order", cid(a, "t1")) in env.x.calls
+
+
+# --- (l) max hold ----------------------------------------------------------------------------------------------------
+
+def test_max_hold_closes_at_market(env):
+    a = filled(env)                                           # opened at T0 + 15 min
+    env.fx.set_mark(SYM, 100.5)
+    env.clock.t += 36 * HOUR - 1
+    env.ex.reconcile()
+    assert env.fx.position(SYM) == (50.0, 100.0) and cid(a, "mh") not in env.fx.orders
+    env.clock.t += 1
+    env.ex.reconcile()
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(25.0)
+    assert [status(env, cid(a, leg)) for leg in ("sl", "t1", "t2")] == ["canceled"] * 3
+
+
+# --- (m) stop placement errors ---------------------------------------------------------------------------------------
+
+def test_a_failed_stop_is_alerted_and_retried_on_the_next_wake(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+    env.x.fail_next("sl", "lost")
+    env.ex.reconcile()
+    assert cid(a, "sl") not in env.fx.orders
+    assert cid(a, "t1") not in env.fx.orders and cid(a, "t2") not in env.fx.orders   # the targets wait for the stop
+    assert [m for m in alerts(env, "UNPROTECTED") if SYM in m]
+    env.ex.reconcile()
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+    first, second = [i for i, c in enumerate(env.x.calls) if c == ("place", cid(a, "sl"))]
+    assert ("order", cid(a, "sl")) in env.x.calls[first + 1:second]      # looked up before the retry
+    assert status(env, cid(a, "t1")) == status(env, cid(a, "t2")) == "open"
+
+
+def test_a_stop_the_price_already_crossed_closes_at_market(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+    env.fx.set_mark(SYM, 98.5)                                # through the stop before the executor saw the fill
+    env.ex.reconcile()
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+    t = env.trade(a)
+    assert t["status"] == "closed" and t["pnl_usdt"] == pytest.approx(-75.0)
+    assert [m for m in alerts(env, "crossed") if SYM in m]
+
+
+# --- choices the plan leaves open ------------------------------------------------------------------------------------
+
+def test_an_entry_resting_past_the_expiry_is_cancelled(env):
+    a = armed()
+    env.ex.on_events([a])                                     # the engine's CANCELLED never comes
+    env.clock.t += 25 * HOUR - 1                              # expiry_h 24 + 1 h of slack
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "open"
+    env.clock.t += 1
+    env.ex.reconcile()
+    assert status(env, cid(a, "e")) == "canceled"
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("kw", [{"be_at_r": 1.0}, {"close_at_utc_h": 20}])
+def test_lifecycle_exits_the_executor_cannot_follow_are_refused(tmp_path, kw):
+    store = ExecStore(tmp_path / "exec.sqlite")
+    with pytest.raises(ValueError, match=next(iter(kw))):
+        Executor(FakeExchange(), store, with_lifecycle(**kw), Outbox(), Clock(T0))
+    store.close()
+
+
+def test_one_failing_trade_does_not_stop_the_others(env, monkeypatch):
+    a, b = armed(SYM), armed(SYM2)
+    env.ex.on_events([a, b])
+    env.fx.set_mark(SYM, 100.0)
+    env.fx.set_mark(SYM2, 100.0)
+    real = env.fx.position
+
+    def position(symbol):
+        if symbol == SYM:
+            raise ExchangeError("position BTCUSDT: NetworkError")
+        return real(symbol)
+    monkeypatch.setattr(env.fx, "position", position)
+    env.ex.reconcile()
+    assert status(env, cid(b, "sl")) == "open" and cid(a, "sl") not in env.fx.orders
+    assert [m for m in env.out.sent if SYM in m and "NetworkError" in m]
+
+
+def test_a_failing_notifier_does_not_stop_the_executor(make):
+    class Down:
+        def send(self, text):
+            raise RuntimeError("telegram down")
+    env = make(notifier=Down())
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+    env.x.fail_next("sl", "lost")
+    env.ex.reconcile()                                        # the alert fails; the next wake still retries
+    env.ex.reconcile()
+    assert status(env, cid(a, "sl")) == "open"
+
+
+def test_store_has_the_planned_tables_and_default_path(tmp_path):
+    store = ExecStore(tmp_path / "exec.sqlite")
+    cols = {tbl: [r[1] for r in store.db.execute(f"PRAGMA table_info({tbl})")] for tbl in ("trades", "days")}
+    store.close()
+    assert cols["trades"][:14] == ["id", "symbol", "dir", "status", "entry_cid", "qty", "entry", "sl", "tp1", "tp2",
+                                   "filled_qty", "opened_at", "closed_at", "pnl_usdt"]
+    assert cols["days"][:3] == ["utc_day", "start_balance", "realized"]
+    assert DEFAULT_PATH == Path("state/exec.sqlite")

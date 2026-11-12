@@ -1,0 +1,413 @@
+"""Testnet executor (Plan D, Task 4): turns the paper runner's events into Binance USD-M orders and keeps every trade in
+step with the exchange, which is the source of truth for fills. State: ``ExecStore`` (``state/exec.sqlite``).
+
+- ``on_events``: ``ARMED`` → the risk gates, then ``prepare`` (isolated, leverage 5, one-way) and a LIMIT GTC entry at
+  the limit (on the tick) for ``size``: 0.5 % of the USDT wallet balance on the entry → stop distance. A skip is
+  recorded with its reason: ``KILL_SWITCH``, ``MAX_CONCURRENT`` (2 trades resting or open), ``SYMBOL_BUSY`` (a trade of
+  this store, or any position, on the symbol), ``SIZE_TOO_SMALL``, ``EXCHANGE_ERROR`` (alerted). ``CANCELLED`` →
+  cancel the entry of exactly its ARMED (that ARMED's event id and the same limit); a fill already taken stays and is
+  protected. Other kinds are ignored: the exchange, not the engine, says what filled.
+- ``reconcile`` (every wake), per trade resting / open / tp1:
+  - entry: sent again if it never landed. A fill → protection for the filled qty: STOP_MARKET reduceOnly at the stop,
+    then TP1 / TP2 LIMIT reduceOnly (``split_tp``; one TP for a single target). The stop goes first and the targets
+    follow only once it stands. A larger fill replaces them under new client ids, the old stop cancelled only once the
+    new one stands.
+  - TP1 filled → the rest of the entry is cancelled and, with ``move_sl_to_be``, a STOP_MARKET reduceOnly at the entry
+    replaces the stop (placed before the old one is cancelled).
+  - a stop the price already crossed (Binance -2021 "would immediately trigger") and max hold (``max_hold_h`` after the
+    executor first saw the fill) → MARKET reduceOnly close (leg ``mh``), sent before the children are cancelled.
+  - flat after a fill → every child cancelled, the record closed with its realized PnL: the exit fills against the
+    entry's average, no fees; a quantity no exit order of the trade accounts for is valued at the last stop.
+  - an entry that is done with nothing filled → ``cancelled``. An entry still working ``expiry_h`` + 1 h after its ARMED
+    was handled is cancelled: a backstop for a CANCELLED that never came.
+  - kill switch: once the trades closed this UTC day have lost 2 % of the day's start balance (the wallet balance at its
+    first wake), no new entries until 00:00 UTC and the working entries are cancelled; open positions keep their
+    stops; one alert.
+  - orphan sweep: every open ``u2a-`` order of a known symbol (the store's, plus ``symbols``) that is not an active
+    order of this store is cancelled, except a stop that still protects a position no trade of this store holds (a
+    lost state file): that one is kept and alerted.
+  It returns the actions taken, as text for the log.
+- Failures: an event or a trade that fails is logged, alerted and retried on the next wake; it never stops the others.
+  A stop that cannot be placed is alerted (``UNPROTECTED``) on every wake until it stands. An order the executor sent
+  before is looked up before it is sent again (``Exchange``: a client id names one order, and a reduce-only order that
+  is done would be placed twice).
+- Alerts go to ``notifier.send`` (``[u2Algo testnet <recipe>] ...``); a failing notifier is only logged. The returned
+  actions include the alerts, so the caller logs them and need not send them again.
+- A recipe with lifecycle exits these orders do not follow (``be_at_r``, ``close_at_utc_h``) is refused.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from datetime import datetime, timezone
+from typing import Callable, Iterable, Optional
+
+from u2algo.exec.exchange import CID_PREFIX, Exchange, ExchangeError, is_stop_id
+from u2algo.exec.sizing import round_price, size, split_tp
+from u2algo.exec.store import ExecStore
+from u2algo.parts.tp import fill_targets
+from u2algo.recipe import Recipe
+from u2algo.runner.state import event_id
+
+log = logging.getLogger("u2algo.exec")
+HOUR_MS, DAY_MS = 3_600_000, 86_400_000
+RISK_FRAC = 0.005                   # of the USDT wallet balance, per trade
+MAX_CONCURRENT = 2                  # trades resting or open
+DAILY_LOSS_FRAC = 0.02              # of the UTC day's start balance
+EXPIRY_SLACK_MS = HOUR_MS           # the entry backstop fires this long after lifecycle.expiry_h
+STOP_CROSSED = "-2021"              # Binance: "Order would immediately trigger"
+ACTIVE = ("resting", "open", "tp1")
+UNSUPPORTED = ("be_at_r", "close_at_utc_h")
+NO_ORDER = {"status": "canceled", "filled": 0.0, "avg": 0.0}
+SIDE = {1: "LONG", -1: "SHORT"}
+
+
+def _exit_side(d: int) -> str:
+    return "sell" if d == 1 else "buy"
+
+
+def _log(acts: list[str]) -> None:
+    for a in acts:
+        (log.warning if a.startswith("ALERT ") else log.info)("exec: %s", a)
+
+
+class Executor:
+    def __init__(self, exchange: Exchange, store: ExecStore, recipe: Recipe, notifier, now_ms: Callable[[], int], *,
+                 symbols: Iterable[str] = ()):
+        bad = [k for k in UNSUPPORTED if getattr(recipe.lifecycle, k) is not None]
+        if bad:
+            raise ValueError(f"recipe {recipe.name!r} sets lifecycle {', '.join(bad)}: an exit the executor's orders "
+                             f"do not follow; refusing to trade it")
+        self.x, self.store, self.recipe, self.notifier, self.now_ms = exchange, store, recipe, notifier, now_ms
+        self.symbols = tuple(symbols)
+        self.tag = f"[u2Algo testnet {recipe.name}]"
+
+    # --- events ------------------------------------------------------------------------------------------------------
+
+    def on_events(self, events: list[dict]) -> None:
+        for ev in events:
+            kind = ev.get("kind")
+            try:
+                acts = self._armed(ev) if kind == "ARMED" else self._cancelled(ev) if kind == "CANCELLED" else []
+            except Exception as e:  # noqa: BLE001 — one event must not stop the others; alerted
+                log.exception("exec: event %s failed", ev.get("id"))
+                acts = [self._alert(f"{ev.get('symbol')} {kind} {ev.get('id')}: {type(e).__name__}: {e}")]
+            _log(acts)
+
+    def _armed(self, ev: dict) -> list[str]:
+        sym, d = ev["symbol"], int(ev["dir"])
+        tid = event_id(sym, "ARMED", int(ev["t"]), d)
+        if self.store.trade(tid) is not None:
+            return [f"{sym}: ARMED {tid} already handled"]
+        now, what = self.now_ms(), f"{sym} {SIDE[d]} ARMED limit {ev['limit']}"
+        try:
+            acts = self._kill_check()
+            reason = self._gate(sym)
+            if reason is None:
+                qty, entry, stop, tp1, tp2 = self._plan(sym, d, ev)
+                reason = None if qty > 0 else "SIZE_TOO_SMALL"
+            if reason is None:
+                self.x.prepare(sym)
+        except ExchangeError as e:
+            self.store.skip(tid, sym, d, ev["limit"], now, "EXCHANGE_ERROR")
+            return [self._alert(f"{what} skipped (EXCHANGE_ERROR): {e}")]
+        if reason is not None:
+            self.store.skip(tid, sym, d, ev["limit"], now, reason)
+            return acts + [f"{what} skipped ({reason})"]
+        o = self.store.open_trade(tid, sym, d, qty, entry, stop, tp1, tp2, ev["limit"], now)
+        acts.append(f"{what}: entry {o['cid']} LIMIT {qty} @ {entry} (SL {stop}, TP1 {tp1}, TP2 {tp2})")
+        try:
+            self._send(sym, o)
+        except ExchangeError as e:
+            acts.append(f"{sym}: entry {o['cid']} not confirmed; looked up and retried on the next wake: {e}")
+        return acts
+
+    def _gate(self, sym: str) -> Optional[str]:
+        if self._day()["halted_at"] is not None:
+            return "KILL_SWITCH"
+        active = self.store.trades(ACTIVE)
+        if len(active) >= MAX_CONCURRENT:
+            return "MAX_CONCURRENT"
+        if any(t["symbol"] == sym for t in active) or self.x.position(sym)[0] != 0:
+            return "SYMBOL_BUSY"
+        return None
+
+    def _plan(self, sym: str, d: int, ev: dict) -> tuple:
+        """(qty, entry, stop, tp1, tp2) on the tick, qty 0.0 = too small; TP1 / TP2 as the engine sets them on fill."""
+        rules = self.x.rules(sym)
+        tp1, tp2 = fill_targets(self.recipe.lifecycle.tp1_at_r, d, ev["limit"], ev["sl"], ev["tp1"],
+                                math.nan if ev["tp2"] is None else ev["tp2"])
+        entry, stop = round_price(ev["limit"], rules.tick), round_price(ev["sl"], rules.tick)
+        qty = size(self.x.balance_usdt(), entry, stop, rules, RISK_FRAC)
+        return qty, entry, stop, round_price(tp1, rules.tick), None if math.isnan(tp2) else round_price(tp2, rules.tick)
+
+    def _cancelled(self, ev: dict) -> list[str]:
+        sym = ev["symbol"]
+        t = self.store.trade(event_id(sym, "ARMED", int(ev["armed_t"]), int(ev["dir"])))
+        if t is None or t["limit_px"] != ev["limit"]:
+            return []                                       # its ARMED is not a trade of this store
+        return [self._retire(sym, o, f"CANCELLED {ev['reason']}")
+                for o in self.store.orders(t["id"], ("e",), active_only=True)]
+
+    # --- reconcile ---------------------------------------------------------------------------------------------------
+
+    def reconcile(self) -> list[str]:
+        acts: list[str] = []
+        try:
+            self._day()                                     # the start balance, before this wake closes anything
+        except ExchangeError as e:
+            acts.append(f"day start balance unavailable, retried on the next wake: {e}")
+        for t in self.store.trades(ACTIVE):
+            try:
+                acts += self._trade(t)
+            except Exception as e:  # noqa: BLE001 — one trade must not stop the others; alerted, retried next wake
+                log.exception("exec: trade %s failed", t["id"])
+                acts.append(self._alert(f"{t['symbol']} trade {t['id']}: {type(e).__name__}: {e}; retried on the "
+                                        f"next wake"))
+        for step in (self._kill_check, self._sweep):
+            try:
+                acts += step()
+            except Exception as e:  # noqa: BLE001 — logged and alerted, retried next wake
+                log.exception("exec: %s failed", step.__name__)
+                acts.append(self._alert(f"{step.__name__.strip('_')} failed: {type(e).__name__}: {e}"))
+        _log(acts)
+        return acts
+
+    def _trade(self, t: dict) -> list[str]:
+        sym, d, now, lc = t["symbol"], t["dir"], self.now_ms(), self.recipe.lifecycle
+        e_row = self.store.orders(t["id"], ("e",))[0]
+        if e_row["active"]:
+            e = self._ensure(sym, e_row)
+        else:
+            e = (self.x.order(sym, e_row["cid"]) if e_row["sent"] else None) or NO_ORDER
+        working, filled, acts = e["status"] == "open", e["filled"], []
+        if not working and e_row["active"]:
+            self.store.set_order(e_row["cid"], active=0)
+            e_row["active"] = 0
+        expired = now >= t["created_at"] + lc.expiry_h * HOUR_MS + EXPIRY_SLACK_MS
+        if filled > t["filled_qty"]:
+            t = self._filled(t, filled, now)
+            acts.append(f"{sym} {SIDE[d]}: entry filled {filled} of {t['qty']} @ {e['avg']}")
+        if filled == 0:
+            if not working:
+                self.store.set_trade(t["id"], status="cancelled", closed_at=now)
+                return acts + [f"{sym} {SIDE[d]}: entry {e_row['cid']} done unfilled, trade cancelled"]
+            return acts + ([self._retire(sym, e_row, "expiry backstop")] if expired and e_row["active"] else [])
+        pos = self.x.position(sym)[0]
+        if pos * d < 0:
+            return acts + [self._alert(f"{sym}: position {pos} is against trade {t['id']} ({SIDE[d]}); not touched, "
+                                       f"check it by hand")]
+        if pos == 0:
+            if working and e_row["active"]:
+                acts.append(self._retire(sym, e_row, "flat"))
+                if (self.x.order(sym, e_row["cid"]) or NO_ORDER)["filled"] > filled:
+                    return acts                             # it filled more meanwhile: protected on the next wake
+            return acts + self._close(t)
+        if working and e_row["active"] and expired:
+            acts.append(self._retire(sym, e_row, "expiry backstop"))
+        if now >= t["opened_at"] + lc.max_hold_h * HOUR_MS:
+            return acts + self._market_close(t, "max hold")
+        return acts + self._protect(t, pos, filled, e_row if working and e_row["active"] else None)
+
+    def _filled(self, t: dict, filled: float, now: int) -> dict:
+        fields = {"filled_qty": filled}
+        if t["opened_at"] is None:
+            fields["opened_at"] = now
+        if t["status"] == "resting":
+            fields["status"] = "open"
+        self.store.set_trade(t["id"], **fields)
+        return {**t, **fields}
+
+    def _protect(self, t: dict, pos: float, filled: float, working_entry: Optional[dict]) -> list[str]:
+        """The stop for the whole position first; the targets only once it stands; TP1 filled → BE."""
+        sym, acts = t["symbol"], []
+        tps = self.store.orders(t["id"], ("t1", "t2"), active_only=True)
+        states = {o["cid"]: self.x.order(sym, o["cid"]) if o["sent"] else None for o in tps}
+        if t["status"] != "tp1" and any(o["leg"] == "t1" and (states[o["cid"]] or NO_ORDER)["status"] == "closed"
+                                        for o in tps):
+            self.store.set_trade(t["id"], status="tp1")
+            t = {**t, "status": "tp1"}
+            acts.append(f"{sym} {SIDE[t['dir']]}: TP1 {t['tp1']} filled")
+            if working_entry is not None:
+                acts.append(self._retire(sym, working_entry, "TP1 filled"))
+        be = t["status"] == "tp1" and self.recipe.lifecycle.move_sl_to_be
+        stop_acts, stands = self._stop(t, abs(pos), "be" if be else "sl", t["entry"] if be else t["sl"])
+        acts += stop_acts
+        if stands and t["status"] != "tp1":
+            acts += self._targets(t, filled, tps, states)
+        return acts
+
+    def _stop(self, t: dict, qty: float, leg: str, px: float) -> tuple[list[str], bool]:
+        """Make an open stop of ``leg`` at ``px`` for at least ``qty`` stand, then cancel the older stops; (actions,
+        whether it stands)."""
+        sym = t["symbol"]
+        stops = self.store.orders(t["id"], ("sl", "be"), active_only=True)
+        cur = stops[-1] if stops else None
+        if cur is not None and cur["leg"] == leg and cur["qty"] >= qty:
+            try:
+                if self._ensure(sym, cur)["status"] == "open":
+                    return [self._retire(sym, o, "replaced") for o in stops[:-1]], True
+            except ExchangeError as e:
+                return self._stop_failed(t, cur, e), False
+        new = self.store.add_order(t["id"], leg, _exit_side(t["dir"]), qty, px)   # none yet, replaced, or done
+        try:
+            self._send(sym, new)
+        except ExchangeError as e:
+            return self._stop_failed(t, new, e), False
+        acts = [f"{sym}: stop {new['cid']} STOP_MARKET reduceOnly {qty} @ {px}"]
+        return acts + [self._retire(sym, o, "replaced") for o in stops], True
+
+    def _stop_failed(self, t: dict, o: dict, err: ExchangeError) -> list[str]:
+        sym = t["symbol"]
+        if STOP_CROSSED in str(err):
+            acts = [self._alert(f"{sym}: stop {o['price']} already crossed ({err}); closing at market")]
+            self.store.set_order(o["cid"], active=0)
+            return acts + self._market_close(t, "stop crossed")
+        return [self._alert(f"{sym} UNPROTECTED: stop {o['cid']} ({o['qty']} @ {o['price']}) not placed: {err}; "
+                            f"retried on the next wake")]
+
+    def _targets(self, t: dict, filled: float, tps: list[dict], states: dict) -> list[str]:
+        """TP1 / TP2 for the filled qty; rebuilt under new ids while the fill grows and no target has filled."""
+        sym, acts = t["symbol"], []
+        if filled > sum(o["qty"] for o in tps) and not any((s or NO_ORDER)["filled"] for s in states.values()):
+            acts += [self._retire(sym, o, "resized") for o in tps]
+            q1, q2 = split_tp(filled, self.recipe.lifecycle.tp1_close_pct, self.x.rules(sym), t["tp2"] is None)
+            side = _exit_side(t["dir"])
+            tps = [self.store.add_order(t["id"], "t1", side, q1, t["tp1"])]
+            if q2 > 0:
+                tps.append(self.store.add_order(t["id"], "t2", side, q2, t["tp2"]))
+            states = {}
+        for o in tps:
+            if states.get(o["cid"]) is not None:
+                continue                                    # on the exchange (looked up this wake)
+            try:
+                self._send(sym, o)
+                acts.append(f"{sym}: target {o['cid']} LIMIT reduceOnly {o['qty']} @ {o['price']}")
+            except ExchangeError as e:
+                acts.append(f"{sym}: target {o['cid']} not confirmed; looked up and retried on the next wake: {e}")
+        return acts
+
+    def _market_close(self, t: dict, why: str) -> list[str]:
+        """MARKET reduceOnly close of the whole position (leg ``mh``), then the record when flat."""
+        sym, acts = t["symbol"], []
+        pos = self.x.position(sym)[0]
+        rows = self.store.orders(t["id"], ("mh",), active_only=True)
+        if pos != 0 and (not rows or self._ensure(sym, rows[-1])["status"] != "open"):
+            o = self.store.add_order(t["id"], "mh", _exit_side(t["dir"]), abs(pos), None)
+            self._send(sym, o)
+            acts.append(f"{sym} {SIDE[t['dir']]}: {why}: {o['cid']} MARKET reduceOnly {abs(pos)}")
+        if self.x.position(sym)[0] == 0:
+            acts += self._close(t)
+        return acts
+
+    def _close(self, t: dict) -> list[str]:
+        """Flat: cancel every child, then book the realized PnL of the exit fills (no fees)."""
+        sym, d = t["symbol"], t["dir"]
+        rows = self.store.orders(t["id"])
+        acts = [self._retire(sym, o, "trade closed") for o in rows if o["active"]]
+        state = {o["cid"]: (self.x.order(sym, o["cid"]) if o["sent"] else None) or NO_ORDER for o in rows}
+        entry = state[t["entry_cid"]]
+        filled, avg = entry["filled"], entry["avg"] or t["entry"]
+        exits = [state[o["cid"]] for o in rows if o["leg"] != "e"]
+        pnl = d * sum(s["filled"] * (s["avg"] - avg) for s in exits if s["filled"])
+        rest, note = filled - sum(s["filled"] for s in exits), None
+        if rest > filled * 1e-9:                            # left by an order that is not the trade's: at the stop
+            stop = ([o["price"] for o in rows if o["leg"] in ("sl", "be")] or [t["sl"]])[-1]
+            pnl += d * rest * (stop - avg)
+            note = f"{rest} closed outside the trade's orders, valued at the stop {stop}"
+        self.store.set_trade(t["id"], status="closed", closed_at=self.now_ms(), pnl_usdt=pnl, filled_qty=filled,
+                             note=note)
+        return acts + [f"{sym} {SIDE[d]}: trade closed, {filled} @ {avg}, pnl {pnl:+.2f} USDT" +
+                       (f" ({note})" if note else "")]
+
+    # --- orders ------------------------------------------------------------------------------------------------------
+
+    def _send(self, sym: str, o: dict) -> None:
+        """Send order ``o``, marked sent first: a request that fails may still land."""
+        self.store.set_order(o["cid"], sent=1)
+        o["sent"] = 1
+        leg, cid = o["leg"], o["cid"]
+        if leg in ("sl", "be"):
+            self.x.place_stop_market(sym, o["side"], o["price"], o["qty"], cid)
+        elif leg == "mh":
+            self.x.place_market_reduce(sym, o["side"], o["qty"], cid)
+        else:
+            self.x.place_limit(sym, o["side"], o["qty"], o["price"], cid, reduce_only=leg != "e")
+
+    def _ensure(self, sym: str, o: dict) -> dict:
+        """Order ``o``'s state, sending it when the exchange does not have it: an order sent before is looked up first
+        and sent again only when the exchange does not know it (just sent: reported open, nothing filled)."""
+        if o["sent"]:
+            st = self.x.order(sym, o["cid"])
+            if st is not None:
+                return st
+        self._send(sym, o)
+        return {"status": "open", "filled": 0.0, "avg": 0.0}
+
+    def _retire(self, sym: str, o: dict, why: str) -> str:
+        """Stop wanting order ``o`` and cancel it; a cancel that fails is retried by the orphan sweep."""
+        self.store.set_order(o["cid"], active=0)
+        o["active"] = 0
+        if not o["sent"]:
+            return f"{sym}: {o['cid']} dropped before it was sent ({why})"
+        try:
+            self.x.cancel(sym, o["cid"])
+        except ExchangeError as e:
+            return f"{sym}: {o['cid']} cancel failed ({why}); the orphan sweep retries it: {e}"
+        return f"{sym}: {o['cid']} cancelled ({why})"
+
+    def _sweep(self) -> list[str]:
+        acts, tracked = [], self.store.active_cids()
+        held = {t["symbol"] for t in self.store.trades(ACTIVE)}
+        for sym in sorted(set(self.symbols) | self.store.symbols()):
+            try:
+                for o in self.x.open_orders(sym):
+                    c = o.get("client_id") or ""
+                    if not c.startswith(CID_PREFIX) or c in tracked:
+                        continue
+                    if is_stop_id(c) and sym not in held and self.x.position(sym)[0] != 0:
+                        acts.append(self._alert(f"{sym}: untracked position protected by stop {c} @ {o['price']} "
+                                                f"(not in this state file); stop kept, manage the position by hand"))
+                        continue
+                    self.x.cancel(sym, c)
+                    acts.append(f"{sym}: orphan {c} cancelled")
+            except ExchangeError as e:
+                acts.append(f"{sym}: orphan sweep failed, retried on the next wake: {e}")
+        return acts
+
+    # --- the UTC day and the kill switch -----------------------------------------------------------------------------
+
+    def _today(self) -> tuple[str, int]:
+        start = self.now_ms() // DAY_MS * DAY_MS
+        return datetime.fromtimestamp(start / 1000, tz=timezone.utc).strftime("%Y-%m-%d"), start
+
+    def _day(self) -> dict:
+        """Today's row, started with the wallet balance at the day's first wake (``ExchangeError`` without it)."""
+        key = self._today()[0]
+        return self.store.day(key) or self.store.start_day(key, self.x.balance_usdt())
+
+    def _kill_check(self) -> list[str]:
+        """Sum today's realized PnL; at -2 % of the start balance halt new entries for the day (once, alerted) and
+        cancel the working entries."""
+        (key, start), day = self._today(), self._day()
+        realized = self.store.realized(start, start + DAY_MS)
+        self.store.set_day(key, realized=realized)
+        if day["halted_at"] is not None or realized > -DAILY_LOSS_FRAC * day["start_balance"]:
+            return []
+        self.store.set_day(key, halted_at=self.now_ms())
+        acts = [self._alert(f"KILL SWITCH: realized {realized:+.2f} USDT today, at or below "
+                            f"-{DAILY_LOSS_FRAC * 100:g} % of the day's start balance {day['start_balance']:.2f}: "
+                            f"no new entries until 00:00 UTC; open positions keep their stops")]
+        for t in self.store.trades(ACTIVE):
+            acts += [self._retire(t["symbol"], o, "kill switch")
+                     for o in self.store.orders(t["id"], ("e",), active_only=True)]
+        return acts
+
+    def _alert(self, text: str) -> str:
+        """Send ``text`` to the notifier; the action ``ALERT text`` (logged by the caller, as a warning)."""
+        msg = f"{self.tag} {text}"
+        try:
+            self.notifier.send(msg)
+        except Exception as e:  # noqa: BLE001 — the store is the record; a lost alert is only logged
+            log.warning("exec: alert not sent: %s: %s", type(e).__name__, e)
+        return f"ALERT {text}"
