@@ -79,6 +79,8 @@ def text(ev: dict, recipe_name: str, entry_tf: str) -> str:
         body = f"entry {_px(ev['entry'])} SL {_px(ev['sl'])} TP1 {_px(ev['tp1'])} TP2 {_px(ev['tp2'])}"
     elif kind == "TP1":
         body = f"TP1 {_px(ev['tp1'])} hit, stop now {_px(ev['sl'])}"
+    elif kind == "CANCELLED":
+        body = f"limit {_px(ev['limit'])} cancelled ({ev['reason']})"
     else:
         body = f"{ev['r']:+.2f} R ({ev['why']}), entry {_px(ev['entry'])}"
     side = "LONG" if ev["dir"] == 1 else "SHORT"
@@ -111,7 +113,7 @@ def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store
 def step(recipe: Recipe, entry_tf: str, symbols: list[str], now_ms: int, store: Store, notifier,
          loader: Loader) -> list[dict]:
     """One wake at ``now_ms`` over ``symbols``: the new events (``ARMED``, ``FILLED``, ``TP1``, ``CLOSED`` with r
-    and why), each recorded in ``store`` and sent to ``notifier`` (``.send(text)``)."""
+    and why, ``CANCELLED`` with reason), each recorded in ``store`` and sent to ``notifier`` (``.send(text)``)."""
     cfg = RunConfig(entry_tf=entry_tf)
     new: list[dict] = []
     for symbol in symbols:

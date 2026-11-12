@@ -73,9 +73,13 @@ have taken, in that time are not simulated).
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
 ``sl``, ``tp1``, ``tp2``, ``src``: the picked pair), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``,
 ``tp2``, ``src``: the position's targets, as ``TP1`` / ``CLOSED`` and ``Trade.tp1`` / ``Trade.tp2``),
-``TP1`` (partial at ``tp1``, stop now ``sl``) and ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``).
-A position still open at the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision
-reads it. Prices are floats, ``tp2`` None for a single target (JSON-ready).
+``TP1`` (partial at ``tp1``, stop now ``sl``), ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``) and
+``CANCELLED`` (a resting limit left the book on bar ``t`` without a fill: ``limit``, ``src`` as its ``ARMED``, and
+``reason``, its funnel key — ``EXPIRED``, ``MISSED``, ``BIAS_FLIP``, ``OFF_SESSION``, or ``SKIPPED``: reached while
+the position slot was taken). Every ``ARMED`` is followed by exactly one ``FILLED`` or ``CANCELLED`` of the same
+``dir`` / ``limit``, unless it still rests at the last bar. A position still open at the last bar has its ``FILLED``
+(and ``TP1``) but no ``CLOSED``. Logging only: no decision reads it. Prices are floats, ``tp2`` None for a single
+target (JSON-ready).
 """
 from __future__ import annotations
 
@@ -191,20 +195,29 @@ class _Run:
                 off = off_session(self.session, int(self.ch.t[i]))
                 if off:
                     f[off] += 1
+                    self.cancelled(cd, i, off)
                 else:
                     fired.append(cd)
                     f["FILLED"] += 1
             elif cd.waited > self.expiry:
                 cd.active = False
                 f["EXPIRED"] += 1
+                self.cancelled(cd, i, "EXPIRED")
             elif reached(cd.dir == 1, hi, lo, cd.tp1, self.rule):
                 cd.active = False
                 f["MISSED"] += 1
+                self.cancelled(cd, i, "MISSED")
             elif self.bias is not None and self.bias[i] != cd.dir:
                 cd.active = False
                 f["BIAS_FLIP"] += 1
+                self.cancelled(cd, i, "BIAS_FLIP")
         self.cands = [cd for cd in self.cands if cd.active]
         return fired
+
+    def cancelled(self, cd: Cand, i: int, reason: str) -> None:
+        """Log that a resting limit left the book on bar i without a fill (``reason``: its funnel key)."""
+        self.events.append({"kind": "CANCELLED", "t": int(self.ch.t[i]), "dir": int(cd.dir), "limit": float(cd.limit),
+                            "reason": reason, "src": cd.src})
 
     def register(self, i: int, s: Setup) -> None:
         f = self.funnel
@@ -333,6 +346,8 @@ class _Run:
                 if closed:
                     done(pos, i)
                 f["SKIPPED"] += len(fired)
+                for cd in fired:
+                    self.cancelled(cd, i, "SKIPPED")
                 continue
             for cd in fired:
                 if pos is None or pos.r is not None:
@@ -346,6 +361,7 @@ class _Run:
                         done(pos, i)
                 else:
                     f["SKIPPED"] += 1
+                    self.cancelled(cd, i, "SKIPPED")
         return SymbolResult(trades, dict(f), self.events)
 
 

@@ -141,7 +141,7 @@ def test_paper_events_equal_the_full_replay(replay, symbol):
             seen.add(eid)
             want.append({"id": eid, "symbol": symbol, **e})
     assert got == want
-    assert {e["kind"] for e in got} == {"ARMED", "FILLED", "TP1", "CLOSED"}
+    assert {e["kind"] for e in got} == {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}
 
 
 @pytest.mark.parametrize("symbol", SYMS)

@@ -408,7 +408,7 @@ def test_armed_exits_are_break_even_and_nothing_else_changes_kind(name):
         a, b = run_symbol(base, cfg, data, symbol), run_symbol(on, cfg, data, symbol)
         assert b.funnel["SEEN"] == a.funnel["SEEN"] and b.funnel["ARMED"] == a.funnel["ARMED"], symbol
         assert set(b.funnel) <= set(a.funnel) | {"SKIPPED"}, symbol               # no new funnel key
-        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED"}, symbol
+        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}, symbol
         for t in b.trades:
             if _pre_tp1_be(t):
                 assert t.r == 0.0 and t.mfe_r >= 1.0 and t.bars_held >= 2, (symbol, t)

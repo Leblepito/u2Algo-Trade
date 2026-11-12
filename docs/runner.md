@@ -2,7 +2,7 @@
 
 `python -m u2algo.runner` replays the champion recipe on live Binance closed klines at each entry-TF close + 15 s
 (UTC-aligned), keeps virtual positions in `state/paper.sqlite` and sends each new event (`ARMED`, `FILLED`, `TP1`,
-`CLOSED`) to Telegram. It holds no exchange keys and places no orders. Design: spec §3
+`CLOSED`, `CANCELLED`) to Telegram. It holds no exchange keys and places no orders. Design: spec §3
 (`docs/superpowers/specs/2026-11-09-u2algo-trade-design.md`); details: the docstrings of `u2algo/runner/*.py`.
 
 Run every command from the repository root with the repo venv (`.venv\Scripts\python` on Windows, `.venv/bin/python`

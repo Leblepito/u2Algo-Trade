@@ -462,7 +462,9 @@ def test_hook_the_resting_limit_cancel_reads_the_picked_tp1(tp1_at_r, rule):
     res = _stub_run(lc, [(103.0, 100.5, 101.0)], [_cand()], rule)                  # past 102, short of 105
     assert dict(res.funnel) == {} and res.events == []
     res = _stub_run(lc, [(103.0, 100.5, 101.0), (105.5, 100.5, 104.0)], [_cand()], rule)
-    assert dict(res.funnel) == {"MISSED": 1} and res.events == [] and res.trades == []
+    assert dict(res.funnel) == {"MISSED": 1} and res.trades == []
+    assert res.events == [{"kind": "CANCELLED", "t": T0 + M15, "dir": 1, "limit": 100.0, "reason": "MISSED",
+                           "src": "zone"}]
 
 
 @pytest.mark.parametrize("tp1_at_r", [1.0, None])
@@ -530,7 +532,7 @@ def test_same_funnel_same_fills_and_no_later_closes(name, rule):
         assert {k: v for k, v in a.funnel.items() if k != "SKIPPED"} == \
             {k: v for k, v in b.funnel.items() if k != "SKIPPED"}, symbol              # no new funnel key either
         assert [e for e in a.events if e["kind"] == "ARMED"] == [e for e in b.events if e["kind"] == "ARMED"], symbol
-        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED"}, symbol
+        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}, symbol
         for t in b.trades:
             assert t.tp1 == _r_leg(t, 1.0) and not math.isnan(t.tp2), (symbol, t)
             assert t.why in ("SL", "BE", "TP2", "MAX_HOLD"), (symbol, t)              # never a one-leg TP1

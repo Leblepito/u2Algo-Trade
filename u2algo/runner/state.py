@@ -3,7 +3,8 @@
 - ``events(id TEXT PRIMARY KEY, symbol, kind, t, payload JSON)``: every event recorded, ``id`` = ``event_id`` =
   ``f"{symbol}:{kind}:{t}:{dir}"``, ``payload`` = the whole event dict (``u2algo.runner.paper``).
 - ``positions(id TEXT PRIMARY KEY, symbol, dir, open_t, entry, sl, tp1, tp2, status, r, close_t)``: the virtual
-  positions projected from the events (``id`` = ``f"{symbol}:{open_t}:{dir}"``; ``status`` ``open`` → ``tp1`` →
+  positions projected from the events (``ARMED`` / ``CANCELLED`` project nothing;
+  ``id`` = ``f"{symbol}:{open_t}:{dir}"``; ``status`` ``open`` → ``tp1`` →
   ``closed``; ``sl`` is the initial stop; ``tp2`` NULL for a single target; ``r`` / ``close_t`` once closed).
 - ``marks(symbol TEXT PRIMARY KEY, t)``: the last entry bar replayed per symbol; events at or before it are never
   recorded again (the runner's watermark, ``paper.step``).
@@ -70,7 +71,7 @@ class Store:
 
     def _project(self, symbol: str, e: dict) -> None:
         kind = e["kind"]
-        if kind == "ARMED":
+        if kind in ("ARMED", "CANCELLED"):          # a resting limit: no position
             return
         pid = position_id(symbol, e["open_t"], e["dir"])
         if kind == "FILLED":

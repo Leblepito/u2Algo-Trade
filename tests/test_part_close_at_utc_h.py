@@ -534,7 +534,7 @@ def test_no_position_outlives_its_deadline_and_nothing_else_changes(which, tf):
         t, c = data[tf].index.to_numpy(dtype=np.int64), data[tf]["close"].to_numpy(dtype=float)
         a, b = run_symbol(off, cfg, data, symbol), run_symbol(on, cfg, data, symbol)
         assert _without_skipped(b.funnel) == _without_skipped(a.funnel), symbol        # not a veto: arming unchanged
-        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED"}, symbol
+        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}, symbol
         assert not any(x.why == "SESSION_END" for x in a.trades), symbol
         seen["off_crossing"] += sum(x.close_t >= session_deadline(x.open_t, 21) for x in a.trades)
         for x in b.trades:
