@@ -134,10 +134,10 @@ def test_plain_pairs_use_the_paired_weekly_block_bootstrap():
     """A challenger that is the champion minus some losers: the paired bound sees the gain (shared trades cancel),
     the independent one would not (docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md)."""
     champ_nets = [1.5, -1.0, -1.0, 0.8] * 120
-    ch_nets = [x for k, x in enumerate(champ_nets) if not (k % 48 == 2)]         # 10 losers removed
+    ch_nets = [x for k, x in enumerate(champ_nets) if not (k % 12 == 2)]         # 40 losers removed (subset rule: >= 30)
     champ = _run(sum(champ_nets) / len(champ_nets), len(champ_nets), val_net=0.1, trades=champ_nets)
     ch = _run(sum(ch_nets) / len(ch_nets), len(ch_nets), val_net=0.2, trades=ch_nets)
-    keep = [k for k in range(len(champ_nets)) if not (k % 48 == 2)]
+    keep = [k for k in range(len(champ_nets)) if not (k % 12 == 2)]
     for t, k in zip(ch["search_trades"], keep):                                  # the shared trades keep their time
         t["open_t"] = T0 + k * DAY
     ch["splits"]["search"]["net_avg_r"] = champ["splits"]["search"]["net_avg_r"] + 0.05   # margin is not under test
@@ -145,6 +145,43 @@ def test_plain_pairs_use_the_paired_weekly_block_bootstrap():
     assert ok, reasons
     assert _has(reasons, "paired weekly-block bootstrap")
     assert diff_lower_bound(ch_nets, champ_nets) < 0
+
+
+def _subset(champ_n, removed, new=0, shift=0.0):
+    """A champion of ``champ_n`` losing/winning trades and a challenger that drops its first ``removed`` losers and adds
+    ``new`` trades of its own (open times past the champion's); summaries set so margin + validation pass."""
+    champ_nets = [1.5 if k % 2 else -1.0 for k in range(champ_n)]
+    champ = _run(sum(champ_nets) / champ_n, champ_n, val_net=0.1, trades=champ_nets)
+    drop = [k for k in range(champ_n) if k % 2 == 0][:removed]
+    ch_trades = [dict(t, net_r=t["net_r"] + shift) for k, t in enumerate(champ["search_trades"]) if k not in drop]
+    ch_trades += [{"net_r": 1.5, "open_t": T0 + (champ_n + j) * DAY} for j in range(new)]
+    ch = _run(0.0, len(ch_trades), val_net=0.2, trades=[t["net_r"] for t in ch_trades])
+    ch["search_trades"] = ch_trades
+    ch["splits"]["search"]["net_avg_r"] = champ["splits"]["search"]["net_avg_r"] + 0.5
+    return ch, champ
+
+
+def test_a_nested_subset_cut_of_fewer_than_30_trades_is_not_promoted():
+    """docs/superpowers/specs/2026-11-13-epoch4-anti-overfit-design.md: the e3-i6 shape (14 trades removed, none
+    added) fails; the same shape removing 30 passes this check."""
+    ch, champ = _subset(200, removed=14)
+    ok, reasons = decide(ch, champ, "OK")
+    assert not ok and _has(reasons, "subset cut removes 14 champion search trades (< 30) and adds 0"), reasons
+    ch, champ = _subset(200, removed=30)
+    ok, reasons = decide(ch, champ, "OK")
+    assert not _has(reasons, "subset cut removes"), reasons
+
+
+def test_an_exit_change_on_the_same_trades_is_not_a_subset_cut():
+    ch, champ = _subset(200, removed=0, shift=0.3)                                 # e3-i10 shape: same trades
+    ok, reasons = decide(ch, champ, "OK")
+    assert ok and _has(reasons, "not a subset cut"), reasons
+
+
+def test_a_challenger_with_more_than_5_percent_new_trades_is_not_a_subset_cut():
+    ch, champ = _subset(200, removed=14, new=20)                                   # 20 / 206 > 5 %
+    ok, reasons = decide(ch, champ, "OK")
+    assert not _has(reasons, "subset cut removes"), reasons
 
 
 def test_a_plain_trade_without_open_t_fails_closed():
@@ -198,6 +235,7 @@ def test_kronos_runs_bootstrap_on_their_gate_sidecars(tmp_path):
     lb = diff_lower_bound(up, a)
     assert f"bootstrap 5% quantile of (challenger - champion) search net avg R {lb:+.4f} > 0" in reasons
     assert not _has(reasons, "paired")                                   # Kronos pairs: independent bootstrap
+    assert not _has(reasons, "subset cut")                               # masked trades: no subset check
     assert _has(reasons, f"challenger search net R from its gate sidecar {sidecar_path(ch_path).as_posix()}")
     assert _has(reasons, f"champion search net R from its gate sidecar {sidecar_path(champ_path).as_posix()}")
     same, same_path = _kronos(tmp_path, "same", 0.30, 60, nets=a)          # same summaries, the champion's trades

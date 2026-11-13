@@ -6,7 +6,10 @@ champion) search net avg R > 0; auditor verdict != BLOCK. The bootstrap of a pla
 UTC weeks (of the trades' ``open_t``) with replacement and scores both runs on the same weeks, so the trades they share
 cancel (controller decision 2026-11-12, docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md; before it
 the two trade sets were resampled independently, which counted every shared trade twice as noise). A Kronos pair keeps
-the independent resampling, because its gate sidecar carries no timestamps. Without a
+the independent resampling, because its gate sidecar carries no timestamps. From epoch 4 a plain pair also fails when
+the challenger is a small nested subset cut: at most 5 % of its search trades are new (by symbol, dir, open_t) and it
+removes 1-29 champion trades (controller decision 2026-11-13, docs/superpowers/specs/2026-11-13-epoch4-anti-overfit-
+design.md: epoch 3's selected 5m line was such cuts stacked on one line and lost on the holdout). Without a
 champion the first run with search n >= 30 becomes champion. Net = ``fills`` costs and ``through`` fills, so only such
 runs are scored, and a champion must share the challenger's entry TF, cost / fill model and split table: a Kronos run
 (``uses_kronos``) is scored on ``KRONOS_SPLITS``, any other on ``SPLITS`` (spec §2.1), so their search and validation
@@ -36,6 +39,7 @@ GATE_COSTS = "fills"
 GATE_FILL_RULE = "through"
 AUDITOR_VERDICTS = ("OK", "WARN", "BLOCK")
 BOOT_N, BOOT_SEED, BOOT_Q = 2000, 7, 0.05
+SUBSET_NEW_FRAC, SUBSET_MIN_REMOVED = 0.05, 30   # epoch-4 nested-subset rule (spec 2026-11-13-epoch4-anti-overfit)
 SIDECAR_DIR = "private"
 
 
@@ -126,7 +130,7 @@ def _checks(ch: dict, champ: dict | None, auditor: str, ch_path, champ_path) -> 
     champ_nets, side = _sidecar(champ, champ_path, "champion")
     out += side
     if ch_nets is None and champ_nets is None:                    # plain pair: paired weekly-block bootstrap
-        return out + _paired_check(ch, champ)
+        return out + _subset_check(ch, champ) + _paired_check(ch, champ)
     lb = diff_lower_bound([t["net_r"] for t in ch["search_trades"]] if ch_nets is None else ch_nets,
                           [t["net_r"] for t in champ["search_trades"]] if champ_nets is None else champ_nets,
                           n=BOOT_N, seed=BOOT_SEED, q=BOOT_Q)
@@ -134,6 +138,20 @@ def _checks(ch: dict, champ: dict | None, auditor: str, ch_path, champ_path) -> 
     out.append((ok, f"bootstrap {BOOT_Q:.0%} quantile of (challenger - champion) search net avg R {_r(lb)} "
                     f"{'>' if ok else '<='} 0"))
     return out
+
+
+def _subset_check(ch: dict, champ: dict) -> list[tuple[bool, str]]:
+    """Epoch-4 rule (docs/superpowers/specs/2026-11-13-epoch4-anti-overfit-design.md): a challenger whose search trades
+    are at most ``SUBSET_NEW_FRAC`` new (by symbol, dir, open_t) and that removes 1 .. ``SUBSET_MIN_REMOVED`` - 1
+    champion trades is a small nested subset cut and is not promoted; exit changes (nothing removed) and new families
+    (mostly new trades) pass."""
+    key = lambda t: (t.get("symbol"), t.get("dir"), t.get("open_t"))           # noqa: E731
+    a, b = {key(t) for t in ch["search_trades"]}, {key(t) for t in champ["search_trades"]}
+    new, removed = len(a - b), len(b - a)
+    cut = new <= SUBSET_NEW_FRAC * len(a) and 0 < removed < SUBSET_MIN_REMOVED
+    if cut:
+        return [(False, f"subset cut removes {removed} champion search trades (< {SUBSET_MIN_REMOVED}) and adds {new}")]
+    return [(True, f"not a subset cut of < {SUBSET_MIN_REMOVED} trades (removes {removed}, adds {new})")]
 
 
 def _weeks(trades: list, who: str) -> list[int]:

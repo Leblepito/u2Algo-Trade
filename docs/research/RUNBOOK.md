@@ -155,6 +155,20 @@ Earlier ledger verdicts stand. e3-i4 was judged entirely under the new scheme: i
 any verdict was written. Design, questions and alternatives:
 `docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md`.
 
+**Nested-subset rule and source-only cuts (controller decision, 2026-11-13, from epoch 4 on).** The epoch-3 holdout
+(5m e3-i6-s3-regime-1: validation +0.282, holdout n 19 net -0.847) was a line of filter cuts read off the search
+loss tables and stacked one on another. From epoch 4:
+
+- **Gate (code).** A plain challenger is a subset cut when at most 5 % of its search trades are new (by symbol, dir,
+  open_t). A subset cut that removes 1-29 champion trades is not promoted: `subset cut removes N champion search
+  trades (< 30) and adds M`. Exit changes (nothing removed) and new families (mostly new trades) are not affected.
+- **Process (controller direction).** No filter cut whose threshold is read off a loss table. A cut is proposed only
+  with a value fixed by the source documents (`mpa_youtube_analysis.md`, `efloud_reference_videos_analysis.md`), and
+  the recipe header cites where the value comes from.
+- **Epochs.** Each epoch opens with new setup families (§2.7).
+
+Design: `docs/superpowers/specs/2026-11-13-epoch4-anti-overfit-design.md`.
+
 ### 7. Commit
 
 1. Version each new champion run (`new` in the printed table). `research/runs/` and `research/runs-kronos/` are
