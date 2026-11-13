@@ -716,7 +716,8 @@ def test_a_fill_while_the_runner_is_open_is_skipped():
     bars = CASE_A[:8] + [(104.0, 101.4, 103.9)] + CASE_A[9:]                       # bar 8 low 101.4 < 101.5: fill
     res = _stub_run(bars, cands(), _lc())
     assert res.funnel["FILLED"] == 2 and res.funnel["SKIPPED"] == 1                # the runner holds the symbol
-    assert [e["kind"] for e in res.events] == ["FILLED", "TP1", "CLOSED"]
+    assert [e["kind"] for e in res.events] == ["FILLED", "TP1", "CANCELLED", "CLOSED"]   # plan D: SKIPPED is logged
+    assert res.events[2]["reason"] == "SKIPPED" and res.events[2]["limit"] == 101.5
     (tr,) = res.trades
     assert (tr.close_t, tr.why) == (_t(10), "TRAIL") and tr.r == pytest.approx(0.8)
     off = _stub_run(bars, cands(), _lc(runner=None))                               # closed at bar 6: bar 8 fills
@@ -822,7 +823,7 @@ def test_runner_exits_follow_the_rule_and_arming_is_unchanged(name, tf, monkeypa
         a = run_symbol(off, cfg, data, symbol)
         b, log = _trail_log(monkeypatch, on, cfg, data, symbol)
         assert _without_skipped(b.funnel) == _without_skipped(a.funnel), symbol        # not a veto
-        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED"}, symbol
+        assert {e["kind"] for e in b.events} <= {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}, symbol
         assert not any(x.why == "TRAIL" for x in a.trades), symbol
         tp1_events = {(e["open_t"], e["dir"]): e for e in b.events if e["kind"] == "TP1"}
         for x in b.trades:
