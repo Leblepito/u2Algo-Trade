@@ -7,6 +7,7 @@ follow, per-trade failure isolation).
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1443,3 +1444,108 @@ def test_a_target_step_that_raises_is_alerted_and_the_stop_stands(env, monkeypat
     env.ex.reconcile()                                        # the targets cannot be rebuilt; the bigger stop stands
     assert terms(env, cid(a, "sl", 1)) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
     assert [m for m in alerts(env, "targets failed") if "RuntimeError" in m]
+
+
+# --- review fixes, round 3 (2026-11-13) ------------------------------------------------------------------------------
+
+def test_a_standing_stop_whose_lookups_fail_is_not_closed_at_market(env, monkeypatch):
+    a = filled(env)                                           # SL 50 @ 99 stands
+    monkeypatch.setattr(env.fx, "order", failing(env.fx.order, cid(a, "sl"),
+                                                 ExchangeError("order: ExchangeNotAvailable 503")))
+    for _ in range(2 * UNPROTECTED_CLOSE_S // 30 + 2):        # over 10 min of 30 s polls: the listing shows it open
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()
+    assert cid(a, "mh") not in env.fx.orders and env.fx.position(SYM) == (50.0, 100.0)
+    assert status(env, cid(a, "sl")) == "open" and env.trade(a)["status"] == "open"
+
+
+def test_no_market_close_while_the_open_orders_cannot_be_listed(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.rejects["sl"] = REFUSED
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()                                        # filled, no stop: the clock starts
+    real = env.fx.open_orders
+
+    def down(symbol):
+        raise ExchangeError("open orders BTCUSDT: NetworkError")
+    monkeypatch.setattr(env.fx, "open_orders", down)
+    env.clock.t += UNPROTECTED_CLOSE_S * SEC
+    env.ex.reconcile()                                        # due, but nothing confirms the stop is missing
+    assert cid(a, "mh") not in env.fx.orders
+    assert [m for m in alerts(env, "cannot be listed") if SYM in m]
+    monkeypatch.setattr(env.fx, "open_orders", real)
+    env.clock.t += 30 * SEC
+    env.ex.reconcile()                                        # listed: no stop of the trade stands (it was refused)
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+
+
+def test_a_listed_stop_smaller_than_the_position_does_not_hold_off_the_market_close(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()                                        # SL 20 stands
+    env.x.rejects["sl"] = REFUSED                             # the stop for 50 is refused ...
+    env.fx.fill(cid(a, "e"), 30.0, 100.0)
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()                                        # ... and the clock starts: 20 of 50 covered
+    env.clock.t += UNPROTECTED_CLOSE_S * SEC
+    env.ex.reconcile()
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+    assert env.trade(a)["status"] == "closed"
+
+
+def test_only_a_stop_of_the_trade_listed_open_holds_off_the_market_close(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.rejects["sl"] = REFUSED
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()                                        # filled, its stop refused: the clock starts
+    env.fx.place_stop_market(SYM, "sell", 90.0, 50.0, "manual-sl")   # someone else's stop, listed open
+    env.clock.t += UNPROTECTED_CLOSE_S * SEC
+    env.ex.reconcile()
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+
+
+TASK4_SCHEMA = """
+CREATE TABLE trades (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, dir INTEGER NOT NULL, status TEXT NOT NULL,
+                     entry_cid TEXT, qty REAL, entry REAL, sl REAL, tp1 REAL, tp2 REAL,
+                     filled_qty REAL NOT NULL DEFAULT 0, opened_at INTEGER, closed_at INTEGER, pnl_usdt REAL,
+                     limit_px REAL NOT NULL, created_at INTEGER NOT NULL, note TEXT);
+CREATE TABLE orders (cid TEXT PRIMARY KEY, trade_id TEXT NOT NULL, leg TEXT NOT NULL, side TEXT NOT NULL,
+                     qty REAL NOT NULL, price REAL, active INTEGER NOT NULL DEFAULT 1, sent INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE days (utc_day TEXT PRIMARY KEY, start_balance REAL NOT NULL, realized REAL NOT NULL DEFAULT 0,
+                   halted_at INTEGER);
+"""                                                           # the store as Task 4 (afea23b) first wrote it
+
+
+def test_a_state_file_of_an_older_schema_gets_the_columns_added_since(tmp_path):
+    path, a = tmp_path / "exec.sqlite", armed()
+    db = sqlite3.connect(path)
+    db.executescript(TASK4_SCHEMA)
+    db.execute("INSERT INTO trades (id, symbol, dir, status, entry_cid, qty, entry, sl, tp1, tp2, limit_px, "
+               "created_at) VALUES (?, ?, 1, 'resting', ?, 50, 100, 99, 101.5, 102, 100, ?)",
+               (tid(a), SYM, cid(a, "e"), T0))
+    db.execute("INSERT INTO orders (cid, trade_id, leg, side, qty, price, sent) VALUES (?, ?, 'e', 'buy', 50, 100, 1)",
+               (cid(a, "e"), tid(a)))
+    db.commit()
+    db.close()
+    store = ExecStore(path)
+    t = store.trade(tid(a))
+    assert (t["armed_t"], t["flat_at"], t["naked_at"], t["status"]) == (a["t"], None, None, "resting")
+    assert store.orders(tid(a))[0]["unknown_at"] is None
+    store.set_trade(tid(a), naked_at=1)
+    store.set_order(cid(a, "e"), unknown_at=2)
+    store.close()
+    store = ExecStore(path)                                   # opened again: nothing left to add
+    assert (store.trade(tid(a))["naked_at"], store.orders(tid(a))[0]["unknown_at"]) == (1, 2)
+    store.close()
+
+
+def test_a_state_file_missing_a_column_that_cannot_be_filled_in_is_refused(tmp_path):
+    path = tmp_path / "exec.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript(TASK4_SCHEMA.replace(" limit_px REAL NOT NULL,", ""))
+    db.close()
+    with pytest.raises(RuntimeError, match="limit_px"):
+        ExecStore(path)

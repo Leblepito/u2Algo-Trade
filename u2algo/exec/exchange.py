@@ -33,10 +33,13 @@
   (or a position mode it cannot read) is ``HedgeMode``, the one ``ExchangeError`` of ``prepare`` that holds for the
   whole account: the runner refuses to start on it, and on no other ``prepare`` failure.
 - ``place_*`` is idempotent per client id (see ``Exchange``): a failed request is followed by a lookup, and the
-  entry is also looked up before it is sent. A failure that leaves the order's fate open (a timeout, a dropped
-  connection, a 5XX, Binance -1000 / -1006 / -1007 or "execution status unknown") and that the lookup does not
-  resolve is ``OutcomeUnknown``: Binance may still have it queued while its lookups answer -2013. A refusal with an
-  error code (ccxt ``ExchangeError``), a rate limit or a bad timestamp is a plain ``ExchangeError``: nothing placed.
+  entry is also looked up before it is sent. A failure that leaves the order's fate open and that the lookup does
+  not resolve is ``OutcomeUnknown``: Binance may still have it queued while its lookups answer -2013. That is a
+  timeout, a dropped connection, a 5XX (HTML or JSON), a body ccxt cannot decode, Binance -1000 / -1001 / -1006 /
+  -1007 or "execution status unknown", and also the rate limits -1003 / -1015 without an HTTP 429 (ccxt 4.5.92 raises
+  them as ``RateLimitExceeded``, a ``NetworkError``: the safe side). Only a refusal that carries a Binance error code
+  (``"code":-NNNN``), an HTTP 429 / 418 (ccxt ``DDoSProtection``) or a bad timestamp (-1021, ``InvalidNonce``) is a
+  plain ``ExchangeError``: nothing placed.
 - ``cancel`` is idempotent: when Binance refuses it (unknown, filled or already cancelled), the order is looked up and
   only a still-open order is an error. ``order`` maps ccxt's ``expired`` / ``rejected`` to ``"canceled"``.
 - ``balance_usdt`` is the futures USDT *wallet* balance (``walletBalance``, no unrealized PnL). ``position`` is the
@@ -82,6 +85,7 @@ _URL_QUERY_RE = re.compile(r"(https?://[^\s?]+)\?\S*")      # ccxt quotes the re
 _STOP_CROSSED_RE = re.compile(r'"code"\s*:\s*-2021\b')  # Binance's answer: {"code":-2021,"msg":"Order would ..."}
 _OUTCOME_UNKNOWN_RE = re.compile(                          # Binance: the order may or may not have been placed
     r'"code"\s*:\s*-100[67]\b|execution status unknown|unknown error, please check your request', re.I)
+_BINANCE_CODE_RE = re.compile(r'"code"\s*:\s*-\d+')       # Binance refused it: {"code":-2019,"msg":...}
 _STATUS = {"open": "open", "closed": "closed", "canceled": "canceled", "expired": "canceled", "rejected": "canceled"}
 _HTTP_LOG = logging.getLogger("u2algo.exec.ccxt")           # ccxt's request/response debug log carries the API key
 _HTTP_LOG.setLevel(logging.INFO)
@@ -307,13 +311,18 @@ class CcxtUsdm:
         return t
 
     def _outcome_unknown(self, e: Exception) -> bool:
-        """Whether a failed request may still have placed the order. Definite: Binance refused it with an error code
-        (ccxt ``ExchangeError``), a rate limit (``DDoSProtection``) or a bad timestamp (``InvalidNonce``), unless the
-        answer itself says the execution status is unknown. Anything else (a timeout, a dropped connection, a 5XX,
-        -1000 / -1006 / -1007, an answer ccxt cannot read) is unknown."""
-        c = self._ccxt
-        return (_OUTCOME_UNKNOWN_RE.search(str(e)) is not None
-                or not isinstance(e, (c.ExchangeError, c.DDoSProtection, c.InvalidNonce)))
+        """Whether a failed request may still have placed the order. Definite: a ccxt ``ExchangeError`` whose text
+        carries a Binance error code (``"code":-NNNN``: Binance refused it), an HTTP 429 / 418 (``DDoSProtection``:
+        throttled or banned) or a bad timestamp (``InvalidNonce``), unless the answer says the execution status is
+        unknown. Anything else is unknown: a timeout, a dropped connection, a 5XX (an HTML one too: ccxt makes it a
+        plain ``ExchangeError`` with no code), a body ccxt cannot decode, -1000 / -1001 / -1006 / -1007, and the rate
+        limits -1003 (without a 429) / -1015, which ccxt 4.5.92 raises as ``RateLimitExceeded``, a ``NetworkError``."""
+        c, text = self._ccxt, str(e)
+        if _OUTCOME_UNKNOWN_RE.search(text) is not None:
+            return True
+        if isinstance(e, (c.DDoSProtection, c.InvalidNonce)):
+            return False
+        return not (isinstance(e, c.ExchangeError) and _BINANCE_CODE_RE.search(text) is not None)
 
     def _create(self, symbol: str, type_: str, side: str, qty: float, price: float | None, params: dict) -> str:
         """Idempotent per client id, as ``Exchange`` describes; ``price`` is the trigger price for a stop."""

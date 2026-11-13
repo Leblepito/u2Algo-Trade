@@ -346,8 +346,11 @@ class Executor:
 
     def _unprotected(self, t: dict, qty: float) -> list[str]:
         """No stop for the whole position stands. Unless an older stop of the trade still covers ``qty``, the clock
-        runs from the first such wake (``naked_at``); ``UNPROTECTED_CLOSE_S`` on, the position is closed at market
-        (a new ``mh`` order), alerted, and the record closed once flat."""
+        runs from the first such wake (``naked_at``). ``UNPROTECTED_CLOSE_S`` on, the open orders are listed first (a
+        stop's own lookups can fail while it stands): an active stop of the trade listed open for ``qty`` restarts the
+        clock, a listing that fails defers the close (alerted). Otherwise the position is closed at market (a new
+        ``mh`` order), alerted, and the record closed once flat. A stop that was refused or never sent is never
+        listed, so it still ends in the close."""
         t = self.store.trade(t["id"])
         if t["status"] not in ACTIVE:                       # closed meanwhile (a stop already crossed)
             return []
@@ -361,6 +364,15 @@ class Executor:
             return []
         if now < t["naked_at"] + UNPROTECTED_CLOSE_S * 1000:
             return []
+        try:
+            listed = self.x.open_orders(sym)
+        except ExchangeError as e:
+            return [self._alert(f"{sym} UNPROTECTED for {UNPROTECTED_CLOSE_S} s, but its open orders cannot be listed "
+                                f"to confirm it: not closed this wake: {e}")]
+        stops = {o["cid"] for o in self.store.orders(t["id"], ("sl", "be"), active_only=True)}
+        if any(o["client_id"] in stops and o["qty"] >= qty for o in listed):
+            self.store.set_trade(t["id"], naked_at=None)
+            return [f"{sym}: its stop is listed open though its lookups fail; not closed, the clock restarts"]
         return ([self._alert(f"{sym} UNPROTECTED: no stop has stood for {UNPROTECTED_CLOSE_S} s; closing at market")]
                 + self._market_close(t, "no standing stop"))
 
