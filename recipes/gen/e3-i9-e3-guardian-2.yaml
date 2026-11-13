@@ -1,0 +1,73 @@
+# e3-guardian improve challenger, 3m (H-e3-i9-3m-2), NEW base = e3-i8-comparator-1 (e3-i8-c1-patterns-2 +
+#   tp.min_rr 2.5; no run of its own before this iteration).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E3 "Performance Attribution" / relative strength among the 10
+#   coins' own 1h closes (no DXY / BTC.D, not approximated), now on the SHORT side too.
+# Change (one field, existing post-pass u2algo/parts/portfolio.rel_strength, funnel WEAK_RS):
+#   filters.rel_strength.bottom_k 10 -> 5 (top_k 5, lookback_h 168 unchanged). Everything else = e3-i8-comparator-1.
+# Rule: per fill, the 10 symbols ranked by close[L] / close[L - 168 h] - 1 (L = last 1h bar closed at or before the
+#   fill; ret desc, name asc); a short is kept only when its symbol ranks among the last 5 (the 5 weakest); longs as in
+#   the base (first 5). Post-pass: the search trades are exactly the base's minus the dropped shorts.
+# Base evidence: the base had no run, so it was backtested at 3m to a scratch path outside the repo
+#   (`python -m u2algo backtest --recipe recipes/gen/e3-i8-comparator-1.yaml --tf 3m --out
+#   C:/tmp/e3i9-guardian-runs/e3-i8-comparator-1__3m.json`, fills / through, hash 4811fe2a1d7e; the batch reruns it as
+#   the carried merge). `python -m u2algo losses` on it: all n 91, losers 75, avg_net_r 0.1559890097401447; short n 63,
+#   losers 53, loss_share 0.7066666666666667, avg_net_r 0.0948418177919254, net_total_r 5.9750345208913; long n 28,
+#   losers 22, avg_net_r 0.2935701916236381. The base's shorts are net positive (avg_net_r above 0), unlike the
+#   champion's.
+# In-sample search preview (script /c/tmp/e3i9-guardian-scripts/preview_rs2.py: the base's search_trades through
+#   u2algo.parts.portfolio.rel_strength on the 1h cache, fetch=False; gate's paired_block_diff_lower_bound / week_of,
+#   BOOT_N / BOOT_SEED / BOOT_Q; champion = research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json):
+#   dropped: 35 shorts (0 longs), net R sum 11.93621410535298 -> the hypothesis' falsifier 'dropped shorts' net R sum
+#     >= 0' is ALREADY MET on search before the run.
+#   kept: n 56, net_total_r 2.2587857810001886, net avg R 0.040335460375003365 (base 0.1559890097401447); kept shorts
+#     n 28, net R sum -5.9611795844616795.
+#   paired weekly-block bootstrap lb vs the champion (search): kept -0.2305807114091922, base -0.08678086479801533.
+#   short net R per year, kept vs dropped: 2023 1.7991 vs 5.0288, 2024 -6.2678 vs 5.8884, 2025 -1.4925 vs 1.0190.
+#   short net R sum by 168h rank (0 = strongest, n, net): 0 (5, 0.3817), 1 (7, -4.8689), 2 (10, -4.2407),
+#     3 (6, 21.993), 4 (7, -1.3289), 5 (12, -6.5383), 6 (2, -2.222), 7 (5, -0.1999), 8 (3, 0.1114), 9 (6, 2.8876).
+# Written only because the improve contract asks for one challenger per base and its hash is not in the ledger; expect
+#   the 3m run to fall below the base (the gate compares it with the champion). Do not tune bottom_k from these tables.
+# Falsifier: dropped shorts' net R sum >= 0 (met in preview), search n < 30.
+name: e3-i9-e3-guardian-2
+meta:
+  hypothesis: H-e3-i9-3m-2
+  base: e3-i8-comparator-1
+  agent: e3-guardian
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  retest: true
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 2.5
+filters:
+  min_risk_pct: 0.5
+  max_risk_pct: 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 5}   # H-e3-i9-3m-2: bottom_k 10 -> 5, a short is kept only when its symbol is among the 5 weakest 168h returns (WEAK_RS)
+  session_utc: {start_h: 0, end_h: 21}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5

@@ -1,0 +1,53 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i9-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e3-i9-e3-guardian-1.yaml",
+  "recipes/gen/e3-i9-e3-guardian-2.yaml",
+  "recipes/gen/e3-i9-e1-sizing-1.yaml",
+  "recipes/gen/e3-i8-comparator-1.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e3-i9-3m-1",
+   "change": "lifecycle.be_at_r 0.5 -> 1.0 on the new base recipes/gen/e3-i8-comparator-1.yaml (the e3-i8-c1-patterns-2 line + tp.min_rr 2.5): the stop moves to entry only after a closed post-fill bar trades >= 1.0R. On the old base (3m champion e1-i6-s3-regime-2, lifecycle.tp1_at_r 1.0, be_at_r absent) the loss-analyst states the field is inert because the 1R TP1 leg already moves the stop to entry.",
+   "loss_share": 0.5777777777777777,
+   "rationale": "Target L8. e3-i8-c1-patterns-2 3m has 56 BE exits; 52 are losers (loss_share 0.5777777777777777) with net sum -6.459448650386243. By mfe_r: 26 in [0.5,1.0), 20 in [1.0,1.5), 1 in [1.5,2.0), 5 >= 2.0. The BE exits' median tp1_r is 3.8332047356492636. The same line without retest gives a paired test of this field: e3-i6-s3-regime-1 (be null) vs e3-i6-comparator-3 (be 0.5) at 3m, 161 shared trades, net sum -25.083543287080044 vs -18.738070801224367. Among the be-0.5 BE losers, those with mfe [0.5,1.0) (n 46) net +2.6398977435079565 without BE vs -5.9535156686791995 with it. Those with mfe >= 1.0 (n 38; 31 hit SL without BE) net -19.698538720609104 without BE vs -4.759652822566273 with it. So BE pays at 3m only after 1R. A path hybrid (approximation, upper bound: the 11 no-BE winners of the [0.5,1.0) group may revisit entry after 1R) prints 0.8553426109627787 for be 1.0 against -18.738070801224367. This is why removing be_at_r (the controller example) is not proposed: at 3m it gives back the >= 1R protection. On 5m the null value wins (37.95902325283832 vs -0.8553729186988492), but the [0.5,1.0) group is better without BE on both TFs (5m +24.03314704851101 vs -2.8785343053392323), and be 1.0 releases exactly that group. Ledger: one-field be_at_r null -> 1.0 at 3m improved e1-i2-e1-sizing-2 (-0.21829125601025193 -> -0.1729603501255021, e2-i6-e2-trade-mgmt-1) and e1-i2-comparator-1 (-0.1533883266049473 -> -0.09160939660461284, e1-i3-e2-trade-mgmt-2). be_at_r 0.3 on the champion (e1-i7-e2-trade-mgmt-1) went -0.1121 vs -0.0355, again showing early BE costs at 3m. 1.0 has not been tested on this line. tp1_at_r 1.0 is rejected as the alternative: a command approximation drops gross R from 26.354011923735687 to 17.579738099626578, because it halves the 15 large winners. Falsifier: search net avg R not above the base's.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e3-i8-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i9-3m-2",
+   "change": "Short-side relative-strength filter. New base (e3-i8-comparator-1): filters.rel_strength.bottom_k 10 -> 5 (a short is kept only when its symbol ranks among the 5 weakest 168h returns; top_k 5 unchanged). Old base (3m champion e1-i6-s3-regime-2, no rel_strength): filters.rel_strength null -> {lookback_h: 168, top_k: 10, bottom_k: 5}, a short-only filter.",
+   "loss_share": 0.5353535353535354,
+   "rationale": "Target L2. Champion: by_dir short n 99, losers 53 (loss_share 0.5353535353535354), avg_net_r -0.09923120018388576, vs long n 106 at +0.024075713808856248. On the new line, rel_strength filters longs only, because bottom_k 10 keeps every short of the 10 symbols. e3-i6-s3-regime-1 3m: short n 111 avg_net -0.2772 vs long n 50 +0.1137. Weakness, stated plainly: on e3-i8-c1-patterns-2 3m shorts are not worse per trade (short n 75 avg_net_r 0.10684951285099453 vs long n 34 0.16189898608375822; the 62-of-90 loser share follows the 75-of-109 trade share). On e3-i6-comparator-3 3m it is short -0.104 vs long -0.1438. Ledger: only {168,5,10} (long-only) and the symmetric {168,5,5} were tested; the latter is e3-i1-e3-guardian-1 on e1-i2-e1-sizing-2, 3m -0.20299100015831031 vs base -0.21829125601025193. A short-only value has never run. The post-pass keeps an exact subset of the base's trades, so the agent can preview the dropped shorts' net R exactly from the 1h cache before writing. The agent rotation favours e3-guardian (not active in e3-i8). Falsifier: dropped shorts' net R sum >= 0 or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "e3-guardian",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e3-i8-comparator-1.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i9-15m-1",
+   "change": "sl.buffer_pct 2.0 -> 2.5 on the 15m champion e2-i8-e3-guardian-2 (one field; stop = min_ext_zone anchor pushed 2.5 % beyond instead of 2.0 %). New base e3-i8-comparator-1 is a different family (pin_sweep, sl.anchor ext, buffer_pct 0.20, filters.max_risk_pct 1.0): the agent applies the same direction only if it can cite search loss evidence of that line for a wider buffer and the stop stays inside max_risk_pct; otherwise it writes the old-base challenger only and reports the new base as not applicable.",
+   "loss_share": 0.5076923076923077,
+   "rationale": "Targets L3: 33 of 65 losers moved 0.3-1.0R in favour before closing as losers (27 by SL, net sum -30.116062430001207). Post-fill pullbacks run deep on this line: 27 of 66 winners have mae_r <= -0.5 and 11 have mae_r <= -0.7. The ledger has a clean one-field buffer sweep on this exact recipe without the cap, and net avg R rises with every step: buffer_pct 1.0 n 194 net -0.0403 (e1-i1-e1-sizing-1), 1.5 n 183 net 0.0795 (e1-i9-e1-sizing-1), 2.0 n 168 net 0.1102 (e2-i2-e1-sizing-1). With the cap, buffer_atr 0.5 gives -0.1128 (e2-i8-e3-guardian-1) and buffer_pct 2.0 gives 0.1819 (the champion). Nothing above 2.0 % has run on any htf_wick 15m recipe, so this is a fresh test. By risk_pct, the tightest stops do worst: < 2.25 % n 13 avg_net -0.16615897525573584 against 2.25-2.5 % 0.2766756299154237 and 2.5-3.0 % 0.2775878766028587. The 3-4 % bucket is weak too (n 21, 0.018498270897850933), so the trend is not clean at the top. This is a NON-SUBSET change: every stop and every R unit moves. Side effect: TP1 must clear 1.5x a larger risk, so RR_LT_MIN (740 now) grows; the 1.5 -> 2.0 step cost n 183 -> 168. Falsified if search net avg R <= 0.1819 + 0.05 margin or the paired bootstrap 5 % quantile is <= 0. Rotation note: e1-sizing was active in e3-i8 (on 3m).",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i8-comparator-1.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}
