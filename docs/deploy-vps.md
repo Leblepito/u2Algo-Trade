@@ -155,3 +155,43 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    Never point a second executor at the same demo account. Never reuse the volume for another recipe. `down` on either
    compose file also tries to remove the shared network `u2algo_default`. While the other file's services run, use
    `rm -sf <service>` instead.
+
+## Forward A/B: the FVG setup with and without Kronos (2026-11-13)
+
+Design: `docs/superpowers/specs/2026-11-13-forward-kronos-ab-design.md` (operator-approved).
+
+`deploy/docker-compose.forward.yml` runs three services:
+- `kronos`: Kronos-small on the CPU.
+- `fwd-5m-all`: `pin_fvg_touch`, 5m, 30 coins, paper only. This is the control arm.
+- `fwd-5m-kronos`: the same setup plus the Kronos confirmation, paper and testnet orders. This is the treatment arm.
+
+It replaces `paper-5m`, `paper-15m` and `exec-15m`. Stop those first; their volumes are kept.
+
+```sh
+cd /opt/u2Algo-Trade
+docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet run --rm exec-15m \
+  python -m u2algo.runner cancel-entries
+docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet rm -sf exec-15m
+docker compose -f deploy/docker-compose.paper.yml rm -sf paper-5m paper-15m
+git pull --ff-only && git submodule update --init external/Kronos
+docker compose -f deploy/docker-compose.forward.yml --env-file .env.testnet up -d --build
+```
+
+What to expect:
+- **First wake.** It is silent, and slow on the Kronos arm: every setup of the last 30 days gets a forecast, roughly
+  5–10 s each on one CPU.
+- **Kronos down.** If `kronos` is down, the Kronos arm logs `ForecastUnavailable` per symbol and arms nothing (fail
+  closed).
+- **Klines.** They are fetched incrementally after a process's first call, at weight 1 a request. That protects the
+  Binance IP limit the live bots share.
+
+Compare the arms with `report --daily` in each state dir:
+
+```sh
+for s in fwd-5m-all fwd-5m-kronos; do
+  docker compose -f deploy/docker-compose.forward.yml exec -w /state/$s $s python -m u2algo.runner report --daily
+done
+```
+
+Memory: check `docker stats`. If `kronos` goes above about 900 MB, switch the model to Kronos-mini and record the switch
+in the design.

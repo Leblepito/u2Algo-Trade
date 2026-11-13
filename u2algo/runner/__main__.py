@@ -62,6 +62,7 @@ from u2algo.exec.exchange import (CID_PREFIX, ENTRY_LEG, Exchange, ExchangeError
 from u2algo.exec.executor import TAG, Executor
 from u2algo.exec.store import DEFAULT_PATH as EXEC_STATE
 from u2algo.exec.store import ExecStore
+from u2algo.kronos.http import MissingKronosUrl, forecaster_for
 from u2algo.parts.portfolio import per_symbol_only
 from u2algo.recipe import load_recipe
 from u2algo.runner import notify, paper, report
@@ -260,7 +261,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         recipe = load_recipe(Path(args.recipe))
         per_symbol_only(recipe)
-    except (OSError, ValueError) as e:
+        forecaster = forecaster_for(recipe)
+    except (OSError, ValueError, MissingKronosUrl) as e:
         ap.error(str(e))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     notifier = notify.from_env()
@@ -290,7 +292,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 load, step_notifier = rec.load, _DueFirst(notifier, rec)
             new: list[dict] = []
             try:
-                new = paper.step(recipe, args.tf, args.symbols, now_ms(), store, step_notifier, load)
+                kw = {} if forecaster is None else {"forecaster": forecaster}     # only a filters.kronos recipe
+                new = paper.step(recipe, args.tf, args.symbols, now_ms(), store, step_notifier, load, **kw)
                 log.info("wake done: %d new event(s)", len(new))
             except Exception:  # noqa: BLE001 — e.g. the state file is locked: logged, the next wake retries
                 log.exception("wake failed")

@@ -1,0 +1,45 @@
+# Forward A/B treatment arm (docs/superpowers/specs/2026-11-13-forward-kronos-ab-design.md, operator-approved
+# 2026-11-13): the committed setup pin_fvg_touch unchanged, plus the Kronos direction confirmation at arming. The
+# filter values are fixed before any forward trade: 1h context of 256 bars, one day (24 bars) ahead, 5 sampled paths,
+# seed 1, and the 0.25 % UP / DOWN threshold of the epoch Kronos reads. Nothing else differs from pin_fvg_touch.
+# Pin -> 15m sweep -> CHoCH -> FVG (touch) — port of legacy ict_pin_fvg_eval "Pin FVG touch" (prepare + simulate entry "touch").
+name: pin_fvg_touch_kronos
+trigger:
+  kind: pin_sweep
+  tf: 1h                 # pin TF
+  swing_len: 5           # fractal size of the swept swing on sweep_tf (legacy SWEEP_SIZE)
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4           # legacy DISP_BARS
+structure:
+  kind: choch
+  window_h: 4            # legacy CHOCH_BARS 48 @5m
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20       # legacy SL_FRAC 0.002
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [OB, BB]
+  source_tf: 15m
+  min_rr: 1.8            # legacy MIN_RR (TP1 R:R must be strictly above)
+filters:
+  kronos:
+    tf: 1h
+    lookback: 256
+    pred_len: 24
+    min_move_pct: 0.25
+    sample_count: 5
+    seed: 1
+lifecycle:
+  expiry_h: 24           # legacy PRM.timeout 288 @5m
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

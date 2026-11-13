@@ -9,7 +9,7 @@ COPY u2algo ./u2algo
 RUN pip install --no-cache-dir ".[exec]"
 COPY recipes ./recipes
 RUN useradd --create-home --uid 10001 u2algo \
- && mkdir -p /state/5m /state/15m /state/exec-15m /data/cache \
+ && mkdir -p /state/5m /state/15m /state/exec-15m /state/fwd-5m-all /state/fwd-5m-kronos /data/cache \
  && chown -R u2algo:u2algo /state /data
 USER u2algo
 CMD ["python", "-m", "u2algo.runner", "--help"]

@@ -1,0 +1,58 @@
+# Forward A/B (docs/superpowers/specs/2026-11-13-forward-kronos-ab-design.md, operator-approved 2026-11-13): the
+# committed setup pin_fvg_touch on 5m over 30 USD-M perpetuals, without (control) and with (treatment) the Kronos
+# direction confirmation at arming. The treatment also trades on the Binance USD-M testnet (Demo Trading).
+#   kronos         Kronos-small forecast service (no host port; only the compose network reaches it)
+#   fwd-5m-all     control: paper only, log-only (no Telegram: no env file)
+#   fwd-5m-kronos  treatment: paper + --exec testnet, Telegram + keys from ../.env.testnet
+# Run from /opt/u2Algo-Trade (docs/deploy-vps.md, "Forward A/B"):
+#   git submodule update --init external/Kronos
+#   docker compose -f deploy/docker-compose.forward.yml --env-file .env.testnet up -d --build
+# Success: the treatment's >= 30 closed forward paper trades with net avg R > 0 and above the control's.
+name: u2algo
+x-runner: &runner
+  image: u2algo:latest
+  build: {context: .., dockerfile: Dockerfile}
+  restart: unless-stopped
+  cpus: 0.5
+  mem_limit: 512m
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+x-symbols: &symbols "BTCUSDT,ETHUSDT,XRPUSDT,DOGEUSDT,SOLUSDT,BNBUSDT,TRXUSDT,LINKUSDT,BCHUSDT,ADAUSDT,ZECUSDT,HYPEUSDT,1000PEPEUSDT,NEARUSDT,ENAUSDT,UNIUSDT,SUIUSDT,AVAXUSDT,AAVEUSDT,XMRUSDT,WLDUSDT,TAOUSDT,LTCUSDT,DOTUSDT,ETCUSDT,ARBUSDT,OPUSDT,APTUSDT,FILUSDT,TONUSDT"
+services:
+  kronos:
+    image: u2algo-kronos:latest
+    build: {context: .., dockerfile: deploy/kronos.Dockerfile}
+    volumes:
+      - kronos:/state
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1200m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  fwd-5m-all:
+    <<: *runner
+    working_dir: /state/fwd-5m-all
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/pin_fvg_touch.yaml", "--tf", "5m",
+              "--symbols", *symbols]
+    volumes:
+      - fwd-all:/state/fwd-5m-all
+      - cache:/data
+  fwd-5m-kronos:
+    <<: *runner
+    env_file: ../.env.testnet
+    environment:
+      U2ALGO_KRONOS_URL: http://kronos:8000
+    working_dir: /state/fwd-5m-kronos
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/fwd/pin_fvg_touch_kronos.yaml", "--tf", "5m",
+              "--symbols", *symbols, "--exec", "testnet"]
+    volumes:
+      - fwd-kronos:/state/fwd-5m-kronos
+      - cache:/data
+    depends_on: [kronos]
+volumes:
+  kronos: {}
+  fwd-all: {}
+  fwd-kronos: {}
+  cache: {}

@@ -219,3 +219,35 @@ def test_two_writers_of_one_month_never_share_a_temp_file(tmp_path, monkeypatch)
     assert len(seen) == 2 and seen[0] != seen[1]
     assert all(t.parent == target.parent and t.name.startswith(target.name) and t.name.endswith(".tmp") for t in seen)
     assert target.exists() and not list(target.parent.glob("*.tmp"))
+
+
+def test_current_month_is_fetched_incrementally_with_a_small_limit(tmp_path, monkeypatch):
+    """docs/superpowers/specs/2026-11-13-forward-kronos-ab-design.md: 60 runner wakes an hour on 30 symbols would
+    re-download whole current months at weight 10 a page from the VPS IP the live bots share. After the first call a
+    process fetches only the bars after its last closed one, with a limit small enough for weight 1."""
+    H = 3_600_000
+    K._TAIL.clear()
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        start = int(url.split("startTime=")[1].split("&")[0])
+        end = int(url.split("endTime=")[1].split("&")[0])
+        limit = int(url.split("limit=")[1].split("&")[0])
+        n = min(limit, (end + 1 - start) // H)
+        return _rows(start, n, H)
+
+    now = {"t": T0 + 100 * H + 5}                                  # 100 closed 1h bars, the 101st open
+    monkeypatch.setattr(K, "_http_get_json", fake_get)
+    monkeypatch.setattr(K, "_now_ms", lambda: now["t"])
+    a = K.load("BTCUSDT", "1h", T0, T0 + 200 * H, cache_root=tmp_path)
+    assert len(a) == 100 and a.index[-1] == T0 + 99 * H
+    first = len(calls)
+    now["t"] = T0 + 103 * H + 5                                    # three more bars closed
+    b = K.load("BTCUSDT", "1h", T0, T0 + 200 * H, cache_root=tmp_path)
+    assert len(b) == 103 and b.index[-1] == T0 + 102 * H and b.iloc[:100].equals(a)
+    tail = calls[first:]
+    assert len(tail) == 1 and f"startTime={T0 + 100 * H}" in tail[0]
+    assert int(tail[0].split("limit=")[1].split("&")[0]) < 100   # weight 1
+    assert not (tmp_path / "BTCUSDT" / "1h" / "2023-01.parquet").exists()   # current month: never written
+    K._TAIL.clear()

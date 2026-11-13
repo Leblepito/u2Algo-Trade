@@ -1,0 +1,20 @@
+# Build context = the repo root; only u2algo/ and external/Kronos/model are copied.
+.git
+.venv
+data
+state
+research
+docs
+tests
+scripts
+recipes
+external/Kronos/examples
+external/Kronos/figures
+external/Kronos/finetune
+external/Kronos/finetune_csv
+external/Kronos/webui
+external/Kronos/tests
+**/__pycache__
+*.egg-info
+.env
+.env.*

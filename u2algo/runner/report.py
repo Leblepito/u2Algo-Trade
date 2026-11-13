@@ -42,6 +42,7 @@ from u2algo.engine.costs import cost_r
 from u2algo.engine.metrics import summarize
 from u2algo.engine.positions import Trade
 from u2algo.engine.worker import D1_WARMUP_MS
+from u2algo.kronos.http import forecaster_for
 from u2algo.parts.portfolio import per_symbol_only
 from u2algo.recipe import Recipe, load_recipe
 from u2algo.runner.paper import DAY_MS, Loader, _px, _utc
@@ -105,7 +106,8 @@ def _backtest_positions(recipe: Recipe, cfg: RunConfig, symbol: str, start: int,
         if data[iv].empty:
             raise RuntimeError(f"no closed {iv} bars in [{_utc(lo)}, {_utc(end)}) UTC")
     events = [{"id": id_of(symbol, e), "symbol": symbol, **e}
-              for e in run_symbol(recipe, cfg, data, symbol).events if e["t"] >= start]
+              for e in run_symbol(recipe, cfg, data, symbol, forecaster=forecaster_for(recipe)).events
+              if e["t"] >= start]
     replay = Store(":memory:")
     try:
         replay.record(symbol, events, end - TF_MS[cfg.entry_tf])

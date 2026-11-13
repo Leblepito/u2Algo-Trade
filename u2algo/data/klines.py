@@ -2,7 +2,8 @@
 
 Cache layout: ``cache_root / SYMBOL / interval / "YYYY-MM.parquet"`` — index ``t`` (int64 open time, ms),
 float64 columns ``open, high, low, close, volume``. A month file is written only once the whole month is in the
-past; existing month files are read as-is and never rewritten. The current month is re-fetched on every call.
+past; existing month files are read as-is and never rewritten. The current month is fetched whole on a process's
+first call and then incrementally (only the bars after the last closed one it holds; ``_current_month``).
 No credentials: ``https://fapi.binance.com/fapi/v1/klines``.
 """
 from __future__ import annotations
@@ -79,15 +80,17 @@ def _frame(rows: list) -> pd.DataFrame:
     return pd.DataFrame(data, index=idx, columns=COLUMNS, dtype="float64")
 
 
-def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int, now: int) -> pd.DataFrame:
+def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int, now: int,
+                 limit: int = PAGE_LIMIT) -> pd.DataFrame:
     """All bars with open time in [month_start, month_end) that were closed at ``now`` — a clock snapshot taken BEFORE
-    the first request, so a bar whose close falls while pages are in flight is dropped (never a partial snapshot)."""
+    the first request, so a bar whose close falls while pages are in flight is dropped (never a partial snapshot).
+    ``limit``: bars per page (Binance weighs a request by it: < 100 costs 1, > 1000 costs 10)."""
     step = tf_ms(interval)
     rows: list = []
     t = month_start
     while t < month_end:
         url = (f"{BASE_URL}?symbol={symbol}&interval={interval}"
-               f"&startTime={t}&endTime={month_end - 1}&limit={PAGE_LIMIT}")
+               f"&startTime={t}&endTime={month_end - 1}&limit={limit}")
         page = _http_get_json(url)
         if not page:
             break
@@ -96,9 +99,32 @@ def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int, n
         if nxt <= t:                             # no progress (server ignored startTime): stop paging
             break
         t = nxt
+        if t > now:                              # no bar opens after the clock snapshot: nothing left to page
+            break
         if t < month_end:                        # sleep only between pages, not after the month's last one
             time.sleep(PAGE_SLEEP_S)
     return _frame([r for r in rows if month_start <= int(r[0]) < month_end and int(r[6]) < now])
+
+
+_TAIL: dict[tuple[str, str, str], pd.DataFrame] = {}       # (symbol, interval, "YYYY-MM") -> closed bars so far
+
+
+def _current_month(symbol: str, interval: str, key: str, m_start: int, m_end: int, now: int) -> pd.DataFrame:
+    """The closed bars of the current month: the whole month on a process's first call, then only the bars after the
+    last one it holds, fetched with a limit that keeps the request at weight 1 when few bars are new (the runners
+    wake every few minutes on the IP the live bots share). Closed bars never change, so the kept ones are reused."""
+    step = tf_ms(interval)
+    have = _TAIL.get((symbol, interval, key))
+    if have is None or have.empty:
+        df = _fetch_month(symbol, interval, m_start, m_end, now)
+    else:
+        start = int(have.index[-1]) + step
+        need = max(1, (now - start) // step + 2)
+        new = _fetch_month(symbol, interval, start, m_end, now, limit=int(min(PAGE_LIMIT, need)))
+        df = pd.concat([have, new])
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+    _TAIL[(symbol, interval, key)] = df
+    return df
 
 
 def _write_atomic(df: pd.DataFrame, path: Path) -> None:
@@ -127,9 +153,12 @@ def load(symbol: str, interval: str, start_ms: int, end_ms: int,
             continue
         m_start, m_end = _month_bounds(key)
         now = _now_ms()                                    # one snapshot: closed-bar filter + cache decision
-        df = _fetch_month(symbol, interval, m_start, m_end, now)
         if m_end <= now:
+            df = _fetch_month(symbol, interval, m_start, m_end, now)
             _write_atomic(df, path)
+            _TAIL.pop((symbol, interval, key), None)
+        else:
+            df = _current_month(symbol, interval, key, m_start, m_end, now)
         parts.append(df)
     out = (pd.concat(parts) if parts else _frame([]))[COLUMNS].astype("float64")
     out.index = out.index.astype("int64").rename("t")

@@ -89,7 +89,8 @@ def text(ev: dict, recipe_name: str, entry_tf: str) -> str:
             f"{_utc(ev['t'] + TF_MS[entry_tf])} UTC")
 
 
-def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store, loader: Loader) -> list[dict]:
+def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store, loader: Loader,
+          forecaster=None) -> list[dict]:
     """Replay one symbol and record its new events; those to notify (none on the baseline wake)."""
     cut, bounds = window(recipe, cfg.entry_tf, now_ms)
     data = {}
@@ -101,7 +102,7 @@ def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store
     mark = store.mark(symbol)
     start = cut - WINDOW_DAYS * DAY_MS
     events = [{"id": id_of(symbol, e), "symbol": symbol, **e}
-              for e in run_symbol(recipe, cfg, data, symbol).events
+              for e in run_symbol(recipe, cfg, data, symbol, forecaster=forecaster).events
               if e["t"] >= start and (mark is None or e["t"] > mark)]
     added = store.record(symbol, events, int(data[cfg.entry_tf].index[-1]))
     if mark is None:
@@ -112,14 +113,16 @@ def _wake(recipe: Recipe, cfg: RunConfig, symbol: str, now_ms: int, store: Store
 
 
 def step(recipe: Recipe, entry_tf: str, symbols: list[str], now_ms: int, store: Store, notifier,
-         loader: Loader) -> list[dict]:
+         loader: Loader, forecaster=None) -> list[dict]:
     """One wake at ``now_ms`` over ``symbols``: the new events (``ARMED``, ``FILLED``, ``TP1``, ``CLOSED`` with r
-    and why, ``CANCELLED`` with reason), each recorded in ``store`` and sent to ``notifier`` (``.send(text)``)."""
+    and why, ``CANCELLED`` with reason), each recorded in ``store`` and sent to ``notifier`` (``.send(text)``).
+    ``forecaster``: the engine's ``filters.kronos`` forecaster (``u2algo.kronos.http.forecaster_for``; None: the
+    default, never asked by a recipe without that filter)."""
     cfg = RunConfig(entry_tf=entry_tf)
     new: list[dict] = []
     for symbol in symbols:
         try:
-            added = _wake(recipe, cfg, symbol, now_ms, store, loader)
+            added = _wake(recipe, cfg, symbol, now_ms, store, loader, forecaster)
         except Exception as e:  # noqa: BLE001 — one symbol must not stop the others; logged, retried next wake
             log.error("%s: wake at %s UTC failed: %s: %s", symbol, _utc(now_ms), type(e).__name__, e, exc_info=True)
             continue
