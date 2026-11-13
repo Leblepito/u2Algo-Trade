@@ -115,3 +115,16 @@ data.
 
 Report: `python -m u2algo.runner report --daily` in each arm's state dir, side by side, posted to Telegram weekly
 (manual at first).
+
+## Addendum (2026-11-13, operator): two extra forward paper arms
+
+Two research candidates that never reached the holdout run as extra paper arms. Both use the same 30 coins, are
+log-only, and place no orders:
+
+| Arm | Recipe | Validation net avg R | Validation n |
+|---|---|---|---|
+| `fwd-15m-levels` | `recipes/gen/e2-i8-s2-levels-1.yaml`, 15m | +0.031 | 52 |
+| `fwd-5m-regime` | `recipes/gen/e2-i10-s3-regime-1.yaml`, 5m | +0.166 | 81 |
+
+Their forward trades are new data, so the old holdout's q = 0.10 / k does not apply to them. The same bar applies as
+for the main arms: ≥ 30 closed forward trades with net avg R > 0 before any proposal goes beyond paper.

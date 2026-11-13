@@ -4,6 +4,8 @@
 #   kronos         Kronos-small forecast service (no host port; only the compose network reaches it)
 #   fwd-5m-all     control: paper only, log-only (no Telegram: no env file)
 #   fwd-5m-kronos  treatment: paper + --exec testnet, Telegram + keys from ../.env.testnet
+#   fwd-15m-levels, fwd-5m-regime  extra paper arms (operator, 2026-11-13): the two research candidates that never
+#                  reached the holdout, on the same 30 coins, log-only
 # Run from /opt/u2Algo-Trade (docs/deploy-vps.md, "Forward A/B"):
 #   git submodule update --init external/Kronos
 #   docker compose -f deploy/docker-compose.forward.yml --env-file .env.testnet up -d --build
@@ -51,7 +53,25 @@ services:
       - fwd-kronos:/state/fwd-5m-kronos
       - cache:/data
     depends_on: [kronos]
+  fwd-15m-levels:                       # added 2026-11-13 (operator): research candidate, validation +0.031 n 52
+    <<: *runner
+    working_dir: /state/fwd-15m-levels
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/gen/e2-i8-s2-levels-1.yaml", "--tf", "15m",
+              "--symbols", *symbols]
+    volumes:
+      - fwd-15m-levels:/state/fwd-15m-levels
+      - cache:/data
+  fwd-5m-regime:                        # added 2026-11-13 (operator): research candidate, validation +0.166 n 81
+    <<: *runner
+    working_dir: /state/fwd-5m-regime
+    command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/gen/e2-i10-s3-regime-1.yaml", "--tf", "5m",
+              "--symbols", *symbols]
+    volumes:
+      - fwd-5m-regime:/state/fwd-5m-regime
+      - cache:/data
 volumes:
+  fwd-15m-levels: {}
+  fwd-5m-regime: {}
   kronos: {}
   fwd-all: {}
   fwd-kronos: {}
