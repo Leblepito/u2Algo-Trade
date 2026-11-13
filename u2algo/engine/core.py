@@ -16,8 +16,9 @@ so ARMED = FILLED + OFF_SESSION + EXPIRED + MISSED + BIAS_FLIP + ZONE_BROKEN + N
 after the last bar; (2) register the setups
 known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through the structure stage
 and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
-(the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
-``positions.step``: not a veto, so no funnel key and no event kind of its own; its exits are ``CLOSED``, why ``BE``).
+(the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even and its long-only twin
+``lifecycle.be_long_at_r`` live in ``positions.step``: not a veto, so no funnel key and no event kind of their own;
+their exits are ``CLOSED``, why ``BE``).
 The ``lifecycle.close_at_utc_h`` clock exit also lives in ``positions.step``: a post-fill bar of the open position whose
 open time is at or after ``positions.session_deadline(open_t, close_at_utc_h)`` (the first close_at_utc_h:00 UTC
 strictly after the fill bar's open) closes it at the bar's close after the stop / TP1 / TP2 checks and before MAX_HOLD;

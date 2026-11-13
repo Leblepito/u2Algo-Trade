@@ -1,7 +1,7 @@
 """Position model: one open position per symbol, stepped on closed entry-TF bars (port of legacy ``Pos`` /
 ``position_step`` — same order and arithmetic, so ``r`` is bit-identical under ``fill_rule="touch"``; the optional
-``lifecycle.be_at_r`` break-even, ``lifecycle.close_at_utc_h`` clock exit and ``lifecycle.runner_trail_swing`` runner
-have no legacy counterpart and are off when unset)."""
+``lifecycle.be_at_r`` break-even (``lifecycle.be_long_at_r``: longs only), ``lifecycle.close_at_utc_h`` clock exit and
+``lifecycle.runner_trail_swing`` runner have no legacy counterpart and are off when unset)."""
 from __future__ import annotations
 
 import math
@@ -57,7 +57,7 @@ class Position:
         self.why = ""
         self.mae_r = 0.0                 # excursions in R from the fill price (0 at the fill)
         self.mfe_r = 0.0
-        self.be_armed = False            # lifecycle.be_at_r reached before TP1: the stop sits at the entry
+        self.be_armed = False            # lifecycle.be_at_r / be_long_at_r reached before TP1: the stop sits at entry
 
 
 def excursion(pos: Position, high: float, low: float, fill_bar: bool) -> None:
@@ -78,7 +78,9 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
     ``lc.be_at_r``: a still-open position without TP1 whose bar trades >= ``be_at_r`` R in favour (original risk, as
     ``excursion``'s mfe) is armed and its stop moves to the entry (tightening only) from the next bar's stop check on;
     the fill bar never arms (its extreme may precede the fill) and TP1 never moves an armed stop back. A stop while
-    armed is why ``BE``. ``lc.runner_trail_swing`` (set): before TP1 nothing changes; the TP1 fill closes
+    armed is why ``BE``. ``lc.be_long_at_r`` (set; the recipe schema excludes it with ``be_at_r``) is the same rule
+    with its threshold for long positions (dir 1) only: a short never arms. ``lc.runner_trail_swing`` (set): before
+    TP1 nothing changes; the TP1 fill closes
     tp1_close_pct (w1 = tp1_close_pct / 100, also for a single target, which then no longer closes 100 % at TP1) and
     the rest, the runner, has no TP2 and no max-hold exit (the clock exit still applies); its stop, moved by
     ``u2algo.parts.trail.trail`` in ``core`` after this step, is a stop exit why ``TRAIL`` (a taker leg). True when the
@@ -115,8 +117,9 @@ def step(pos: Position, high: float, low: float, close: float, t: int, fill_bar:
     if not (runner and pos.tp1_hit) and t - pos.open_t >= lc.max_hold_h * HOUR_MS:
         pos.r, pos.why = live(close), "MAX_HOLD"
         return True
-    if (lc.be_at_r is not None and not pos.tp1_hit
-            and max((x - pos.entry) * pos.dir / pos.risk for x in (low, high)) >= lc.be_at_r):
+    be_r = lc.be_long_at_r if lc.be_long_at_r is not None and pos.dir == 1 else lc.be_at_r
+    if (be_r is not None and not pos.tp1_hit
+            and max((x - pos.entry) * pos.dir / pos.risk for x in (low, high)) >= be_r):
         pos.be_armed = True
         pos.sl_now = max(pos.sl_now, pos.entry) if pos.dir == 1 else min(pos.sl_now, pos.entry)
     return False

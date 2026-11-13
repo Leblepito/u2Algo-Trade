@@ -35,7 +35,10 @@ may be absent from the lifecycle block (= null = off), and for the scalar ``life
 >= 1, bool rejected; set, it needs tp1_close_pct < 100: after TP1 the rest of the position, the runner, has no TP2
 and no max_hold_h exit and its stop trails the last confirmed entry-TF swing of that many bars on each side, why
 ``TRAIL``; ``u2algo.parts.trail``, ``u2algo.engine.positions.step``), which may be absent from the lifecycle block
-(= null = off).
+(= null = off), and for the scalar ``lifecycle.be_long_at_r`` (a number > 0, bool rejected; not together with
+``lifecycle.be_at_r``: ``be_at_r``'s break-even for long positions only — a long without TP1 whose closed post-fill bar
+trades that many R in favour has its stop moved to the entry from the next bar on, why ``BE``; shorts are never
+armed; ``u2algo.engine.positions.step``), which may be absent from the lifecycle block (= null = off).
 
 The ``trigger.kind`` value ``asian_range_sweep`` (``u2algo.parts.trigger``: the Asian range [0, 8) h UTC swept in
 [8, 13) h UTC, close back inside) uses none of the optional trigger keys (all must be null) and needs trigger.tf <= 1h,
@@ -266,6 +269,7 @@ class Lifecycle:
     close_at_utc_h: Optional[int] = field(default=None, kw_only=True)
     max_open_same_dir: Optional[int] = field(default=None, kw_only=True)
     runner_trail_swing: Optional[int] = field(default=None, kw_only=True)
+    be_long_at_r: Optional[float] = field(default=None, kw_only=True)
     be_at_r: Optional[float] = None
     tp1_at_r: Optional[float] = None
 
@@ -351,13 +355,15 @@ SCHEMA: dict[type, dict[str, Callable[[Any], Any]]] = {
     RelStrength: {"lookback_h": _int, "top_k": _int, "bottom_k": _int},
     Lifecycle: {"expiry_h": _float, "max_hold_h": _float, "tp1_close_pct": _float, "move_sl_to_be": _bool,
                 "max_pending": _int, "be_at_r": _opt(_float), "tp1_at_r": _opt(_float),
-                "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int), "runner_trail_swing": _opt(_int)},
+                "close_at_utc_h": _opt(_int), "max_open_same_dir": _opt(_int), "runner_trail_swing": _opt(_int),
+                "be_long_at_r": _opt(_float)},
 }
 # keys that may be absent (= null = the default, off)
 _OPTIONAL = {Trigger: {"sweep_vol_mult", "box_bars", "squeeze_ratio", "vol_mult", "levels"},
              Entry: {"fvg_body_min", "leg_discount", "retest"},
              TakeProfit: {"max_rr", "single_target"},
-             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir", "runner_trail_swing"}}
+             Lifecycle: {"be_at_r", "tp1_at_r", "close_at_utc_h", "max_open_same_dir", "runner_trail_swing",
+                         "be_long_at_r"}}
 _SECTIONS = {"trigger": Trigger, "structure": Structure, "entry": Entry, "sl": StopLoss, "tp": TakeProfit,
              "lifecycle": Lifecycle}
 # trigger parameters each kind uses (required non-null); every other optional trigger key must be null
@@ -450,6 +456,7 @@ def _consistency(r: Recipe) -> list:
                     ("filters.kronos.sample_count", k.sample_count if k else None),
                     ("filters.min_risk_pct", r.filters.min_risk_pct),
                     ("filters.max_risk_pct", r.filters.max_risk_pct), ("lifecycle.be_at_r", r.lifecycle.be_at_r),
+                    ("lifecycle.be_long_at_r", r.lifecycle.be_long_at_r),
                     ("lifecycle.tp1_at_r", r.lifecycle.tp1_at_r),
                     ("filters.atr_regime.len", a.len if a else None),
                     ("filters.atr_regime.median_len", a.median_len if a else None),
@@ -459,6 +466,9 @@ def _consistency(r: Recipe) -> list:
                     ("filters.rel_strength.bottom_k", rs.bottom_k if rs else None)]:
         if v is not None and v <= 0:
             e.append(f"{path}: must be > 0, got {v!r}")
+    if r.lifecycle.be_long_at_r is not None and r.lifecycle.be_at_r is not None:   # two break-even rules for longs
+        e.append(f"lifecycle.be_long_at_r: must not be set together with lifecycle.be_at_r, got be_long_at_r "
+                 f"{r.lifecycle.be_long_at_r!r}, be_at_r {r.lifecycle.be_at_r!r}")
     v = r.lifecycle.tp1_at_r
     if v is not None and v >= r.tp.min_rr:               # the picked TP1 (reward >= / > min_rr) lies beyond the leg
         e.append(f"lifecycle.tp1_at_r: must be < tp.min_rr ({r.tp.min_rr!r}), got {v!r}")
@@ -589,7 +599,7 @@ def recipe_hash(r: Recipe) -> str:
     ``filters.max_risk_pct`` / ``filters.session_utc`` / ``filters.atr_regime`` / ``filters.rel_strength`` /
     ``lifecycle.be_at_r`` / ``lifecycle.tp1_at_r`` /
     ``lifecycle.close_at_utc_h`` / ``lifecycle.max_open_same_dir`` / ``lifecycle.runner_trail_swing`` /
-    ``entry.fvg_body_min`` /
+    ``lifecycle.be_long_at_r`` / ``entry.fvg_body_min`` /
     ``entry.leg_discount`` / ``tp.max_rr`` /
     ``trigger.sweep_vol_mult`` / ``trigger.box_bars`` / ``trigger.squeeze_ratio`` / ``trigger.vol_mult`` /
     ``trigger.levels`` is left out, as before it existed; so is a ``tp.single_target`` or an ``entry.retest`` that is
@@ -600,7 +610,7 @@ def recipe_hash(r: Recipe) -> str:
                    ("filters", "session_utc"),
                    ("filters", "atr_regime"), ("filters", "rel_strength"), ("lifecycle", "be_at_r"), ("lifecycle", "tp1_at_r"),
                    ("lifecycle", "close_at_utc_h"), ("lifecycle", "max_open_same_dir"),
-                   ("lifecycle", "runner_trail_swing"), ("entry", "fvg_body_min"),
+                   ("lifecycle", "runner_trail_swing"), ("lifecycle", "be_long_at_r"), ("entry", "fvg_body_min"),
                    ("entry", "leg_discount"),
                    ("tp", "max_rr"), ("trigger", "sweep_vol_mult"), ("trigger", "box_bars"),
                    ("trigger", "squeeze_ratio"), ("trigger", "vol_mult"), ("trigger", "levels")):
@@ -614,7 +624,8 @@ def recipe_hash(r: Recipe) -> str:
 
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[tuple[str, object, object]]:
-    """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped); a sub-block
+    """Differing logic fields as (dotted path, a value, b value), sorted by path (``meta`` is skipped; every scalar
+    field, the optional ones such as ``lifecycle.be_long_at_r`` included, is compared, null = None); a sub-block
     present on one side only (``filters.bias_1d``, ``filters.kronos``, ``filters.session_utc``,
     ``filters.atr_regime``, ``filters.rel_strength``, ``entry.leg_discount``) is one entry with its plain dict /
     None."""
