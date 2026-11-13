@@ -1,0 +1,62 @@
+# e2-trade-mgmt improve challenger (H-e3-i10-15m-1), base = old = new (15m champion e2-i8-e3-guardian-2,
+# 11d3c1a03c8b: wick_4h + sl.buffer_pct 2.0 + max_open_same_dir 1): long-only break-even at 0.5R before TP1.
+# Needs the part `be_long_at_r` (new scalar lifecycle.be_long_at_r, null = off): a LONG position without TP1 whose
+# closed post-fill bar trades >= 0.5 R in favour (original risk) moves its stop to the entry from the next bar's stop
+# check on (tightening only; the fill bar never arms; a stop while armed exits why BE, one taker leg, as be_at_r).
+# Shorts unchanged; TP1 / TP2 / tp1_close_pct / move_sl_to_be / max_hold_h unchanged.
+# Evidence (`u2algo losses research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json` + search_trades, stdin script):
+#   search n 131, avg_net_r 0.18185885173172464; losers 65; reversal losers (0.3 <= mfe_r < 1.0): 33, of which
+#   long 25 (net R -22.38273002639931, loss_share 0.38461538461538464), short 8 (net R -7.733332403601895).
+#   by_dir long n 88 avg_net_r 0.09138528529100519, short n 43 avg_net_r 0.3670140574708714.
+#   Exit mix: long MAX_HOLD 33 of 88, median bars_held 91.5; short MAX_HOLD 10 of 43, median bars_held 68.
+# Paired with the champion on (symbol, open_t, dir) (stdin script):
+#   be_at_r 0.5 (e3-i6-e2-trade-mgmt-1, da7d28d379dc; search n 137, net avg R 0.20700462986300436, gate: margin fail,
+#   bootstrap -0.0511): long shared 88: 8.041905105608457 -> 18.524759188209767 net R (+10.48285408260131);
+#   short shared 42: 14.05322959587359 -> 10.874988870392887 (-3.1782407254807037).
+#   be_at_r 0.3 (e2-i10-e2-trade-mgmt-1, 1acd42bf8735; net avg R 0.11044802777084774): long shared 87 delta
+#   +2.9827619675267076, short shared 43 delta -7.534068442181534.
+# In-sample preview (champion shorts + be_at_r 0.5 run's longs): n 132, search net avg R 0.25968552934128386; ignores
+#   the one-position-per-symbol interaction (an earlier long close can shift a later short fill).
+# Risk: the direction scope was chosen on search data (the long-only rel_strength filter failed validation on 15m, e3-i4).
+# Change (one field): lifecycle.be_long_at_r null -> 0.5. Everything else = e2-i8-e3-guardian-2.
+# Falsified if search net avg R <= 0.18185885173172464 + 0.05 or the paired bootstrap 5% quantile <= 0.
+name: e3-i10-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e3-i10-15m-1
+  base: e2-i8-e3-guardian-2
+  agent: e2-trade-mgmt
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0        # H-e2-i2-15m-2: null -> 2.0 % of the anchor (stop >= 2 % from entry)
+  buffer_atr: null       # H-e2-i2-15m-2: 0.5 -> null (exactly one buffer)
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1   # H-e2-i8-15m-3: null -> 1 (at most 1 open position per direction across the 10 symbols)
+  be_long_at_r: 0.5      # H-e3-i10-15m-1: null -> 0.5 (LONG only: stop to entry once a closed post-fill bar trades >= 0.5R before TP1)

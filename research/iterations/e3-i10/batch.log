@@ -1,0 +1,4 @@
+e3-i10-e2-trade-mgmt-1 c8fafc7ec889 3m: search n 41 win 29% net avg R +0.0041 | validation n 14 net avg R -0.2863 | 80 s -> research/runs/e3-i10-e2-trade-mgmt-1__c8fafc7ec889__3m.json
+e3-i10-e2-trade-mgmt-1 c8fafc7ec889 5m: search n 34 win 26% net avg R -0.0462 | validation n 15 net avg R +0.2524 | 41 s -> research/runs/e3-i10-e2-trade-mgmt-1__c8fafc7ec889__5m.json
+e3-i10-e2-trade-mgmt-1 c8fafc7ec889 15m: search n 132 win 45% net avg R +0.2597 | validation n 40 net avg R +0.0566 | 20 s -> research/runs/e3-i10-e2-trade-mgmt-1__c8fafc7ec889__15m.json
+batch: 3 run(s) written, 0 failed -> research/runs/batch-e3-i10-e2-trade-mgmt-1-3.json

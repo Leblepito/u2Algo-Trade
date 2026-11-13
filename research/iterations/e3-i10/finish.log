@@ -1,0 +1,7 @@
+e3-i10-e2-trade-mgmt-1 3m: auditor - promote False
+e3-i10-e2-trade-mgmt-1 5m: auditor - promote False
+e3-i10-e2-trade-mgmt-1 15m: auditor WARN promote True (new champion)
+report docs/reports/research/e3-i10.md; champions after e3-i10:
+3m          e1-i6-s3-regime-2             de3f5dd33897   research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json        kept
+5m          e3-i6-s3-regime-1             9fcd6e5f4fe2   research/runs/e3-i6-s3-regime-1__9fcd6e5f4fe2__5m.json        kept
+15m         e3-i10-e2-trade-mgmt-1        c8fafc7ec889   research/runs/e3-i10-e2-trade-mgmt-1__c8fafc7ec889__15m.json  new

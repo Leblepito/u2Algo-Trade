@@ -1,0 +1,47 @@
+{
+ "result": {
+  "recipes": [
+   "recipes/gen/e3-i10-e2-trade-mgmt-1.yaml"
+  ],
+  "parts": [
+   "be_long_at_r"
+  ],
+  "hypotheses": [
+   {
+    "id": "H-e3-i10-15m-1",
+    "change": "New lifecycle part, one scalar `lifecycle.be_long_at_r` (null = off) set to 0.5 on e2-i8-e3-guardian-2. A LONG position without TP1 moves its stop to entry from the next bar's stop check once a closed post-fill bar trades >= 0.5R in its favour (original risk). The fill bar never arms, the stop only tightens, a stop while armed exits why BE (taker), same as be_at_r. Shorts unchanged; everything else unchanged. Needs the part-engineer (the single new-part slot of this iteration).",
+    "loss_share": 0.38461538461538464,
+    "rationale": "Targets L1a: 25 of the 33 reversal losers are longs, net R -22.38273002639931 (shorts: 8, net -7.733332403601895). be_at_r 0.5 on both sides was already tested on this base (ledger line 468, e3-i6-e2-trade-mgmt-1 da7d28d379dc). It reached search n 137 at net 0.20700462986300436 and failed the margin and the bootstrap (-0.0511). be 0.3 (ledger line 357) did worse at 0.11044802777084774. The new evidence comes from pairing those runs with the champion's search trades by direction (stdin script). be0.5: long shared 88 trades go from 8.042 to 18.525 net R (+10.483), short shared 42 go from 14.053 to 10.875 (-3.178). The other three exit runs on this base show the same sign split. be0.3: long +2.983, short -7.534. tp1_at_r 1.0: long +1.195, short -4.737. runner_trail 5: long +11.772, short -1.760. So shorts lose under every exit change and longs gain. The exit mix explains why. Longs are the slow side: MAX_HOLD 33 of 88, median bars_held 91.5, against shorts MAX_HOLD 10 of 43, median 68. So the BE clip is cheap on longs, and it costs on the fast short TP2 moves. In-sample preview (stdin script: champion shorts plus the be0.5 run's longs, n 132) gives search net avg R 0.25968552934128386 against the champion's 0.18185885173172464. This ignores that each symbol holds one position at a time, so a long closing earlier could shift a short fill. be 1.0 is not proposed: the tp1_at_r 1.0 run arms a stop at entry at 1R the same way, and it moved SL->BE 7 (champion net -7.227) but also MAX_HOLD->BE 6 (champion net +1.382) and TP2->BE 3 (+5.474), about zero net. Risk: the direction scope was chosen on search data. The long-only rel_strength filter failed validation on 15m (e3-i4). Falsified if search net avg R <= 0.18185885173172464 + 0.05 or the bootstrap 5% quantile <= 0. No other pick is offered. L2 never_worked is already covered on this base by retest (0.1978), leg_discount 0.382, wait_bars 2, and entry.price ce on the nearest neighbour (0.2398 -> 0.1418). L4 MAX_HOLD has no path evidence in either direction. L5 would be a symbol subset cut.",
+    "needs_part": true,
+    "domain_agent": "e2-trade-mgmt",
+    "tf": "15m",
+    "bases": {
+     "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+     "new": "recipes/gen/e2-i8-e3-guardian-2.yaml"
+    }
+   },
+   {
+    "id": "H-e3-i10-3m-1",
+    "change": "filters.max_risk_pct 1.0 -> 0.75 on e3-i8-comparator-1 (the retest line; existing part u2algo.parts.filters.max_risk, funnel RISK_GT_MAX); on the 3m champion e1-i6-s3-regime-2, which has no max_risk_pct, the same field null -> 0.75. Everything else unchanged.",
+    "loss_share": 0.5466666666666666,
+    "rationale": "RECOMMENDATION FIRST: for 3m the controller should rest. This pick does not meet the e3-i10 direction. It raises the mean; it does not lower variance. In the gate's week draw, the SD of the challenger mean goes from 0.1699384112850519 (base) to 0.2969120780580052. It also drops 3 winners (net 1.315, 3.346, 4.495). It is listed only because the output needs at least one hypothesis, and it is the only one-field change found whose search preview clears the failing criterion.\n\nWHY NOTHING ELSE QUALIFIED: no one-field change on this line lowers week-to-week variance without cutting winners. The variance sits in the right tail: the worst challenger week is -2.285 and the best is +8.088, with a per-trade SD of 1.7459166418346168 over n 91. Cutting that SD enough would need about 2.5x more trades of the same quality. Every way of adding trades added losing ones. Scratch runs on 3m with fills/through costs, files in C:/tmp/e3i10_la/runs (none of these hashes is in the ledger):\n(a) filters.rel_strength null (8a463414a458): an exact superset (shared 91, identical). It adds 32 longs with net -9.292788557704997. Search net avg R 0.0398553766556762, lb -0.17035676884859186.\n(b) lifecycle.be_at_r 0.3 (465bdace5b27): 11 SL losers become BE (+11.0). But 2 TP2 winners become BE (-10.5445), 1 TP1 winner becomes BE (-4.5905), and BE->BE costs -2.8949. Net avg 0.07873746935068039, lb -0.16577641314154343. This repeats the champion-line result, where e1-i7-e2-trade-mgmt-1 turned 17 TP2 winners into BE (-39.6187).\n(c) filters.min_risk_pct 0.25 (eb5180fb72f4): adds 34 trades, gross -12.801966241108005, net -20.2228559894917. Net avg -0.048222848825108224, lb -0.2266015409409658.\n(d) filters.session_utc null (87ff163386f4): n 100, net avg R +0.0942, below the base's 0.1559890097401447.\n(e) lifecycle.max_open_same_dir 2 or 3: drops 0 trades, because there is no same-direction clustering (cap.py).\n\nEVIDENCE FOR THE PICK: on the retest-line search split, trades with a stop distance above 0.75 % number n 44. They hold 41 of the 75 losers (loss_share 0.5466666666666666), with net -15.029225353129888. Their gross sum is -10.6093 and their average cost is 0.1005, so this is not a cost effect. The group loses in every year (2023 -2.0469, 2024 -12.5174, 2025 -0.4648) and on both sides (long n 15 net -6.5302, short n 29 net -8.4991), so it is not a short-only cut. The kept group (stop <= 0.75 %) has n 47 and net +29.2242.\n\nOther lines: the same line without retest on 3m (e3-i6-s3-regime-1, 3m run) shows <= 0.75 n 92 net 3.9872 against > 0.75 n 69 net -29.0708. That line shares setups with this one, so it is not independent. The 5m slice table in the e3-i4-e1-sizing-1 header shows 0.5-0.75 avg_net 0.2713 (n 69) against 0.75-1.0 -0.0652 (n 74). The 3m champion does not support the split: 0.5-0.75 n 64 net -4.4256 against >= 0.75 n 141 net -2.8462.\n\nExact scratch preview (ddd311da11d5, C:/tmp/e3i10_la/runs/la-e3i10-maxrisk075__3m.json): an exact subset of the base (shared 47, 0 new trades). Search n 47, net avg R 0.62179202637198. Paired weekly-block lb against the champion is 0.18746180641083743 (base -0.08678086479801533).\n\nRISKS:\n(1) Validation n. The base has pooled validation n 27, and the cut removes 0.4835164835164835 of search trades. Validation n may fall below 15.\n(2) Overfit. 0.75 is a slice boundary read from search tables, and the e3-i4 header warned 'Do not tune the value from this table'. The overfit-auditor must review it.\n(3) The edge is concentrated in 2023. Kept net by year: 2023 24.0049, 2024 7.8232, 2025 -2.6039.\n\nFALSIFIER: search net avg R not above 0.1559890097401447 + 0.05, search n < 30, or dropped-trade net R sum >= 0. On search, the preview already shows -15.029225353129888.",
+    "needs_part": false,
+    "domain_agent": "e1-sizing",
+    "tf": "3m",
+    "bases": {
+     "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+     "new": "recipes/gen/e3-i8-comparator-1.yaml"
+    }
+   }
+  ],
+  "dropped": [
+   {
+    "id": "H-e3-i10-3m-1",
+    "recipe": "recipes/gen/e3-i10-e1-sizing-1.yaml",
+    "by": "controller",
+    "reason": "The proposing agent recommended resting 3m: the pick raises the mean but not the week-to-week variance the gate failed on, and 0.75 is a slice boundary read from search tables (a tuned subset cut, which the e3-i10 direction excluded). Dropped before the batch."
+   }
+  ],
+  "families": null
+ }
+}

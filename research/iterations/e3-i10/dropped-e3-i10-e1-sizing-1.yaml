@@ -1,0 +1,69 @@
+# e1-sizing improve challenger (H-e3-i10-3m-1), new base e3-i8-comparator-1 (3m retest line, hash 4811fe2a1d7e):
+# maximum stop distance - filters.max_risk_pct 1.0 -> 0.75 (existing part u2algo.parts.filters.max_risk; a setup whose
+# |limit - stop| * 100 / limit is strictly above 0.75 does not arm, funnel RISK_GT_MAX). Domain: Agent E1 "which
+# trades are worth their stop" (very wide stops that rarely reach TP1).
+# Search evidence (search_trades of research/runs/e3-i8-comparator-1__4811fe2a1d7e__3m.json, printed by
+# C:/tmp/e1s_e3i10/slice.py; risk_pct = |entry - sl| * 100 / entry; search n 91, net avg R 0.1559890097401447):
+#   kept (<= 0.75): n 47, net sum 29.224225239483054, net avg 0.6217920263719798, losers 34.
+#     By year: 2023 n 20 net 24.004891232331772, 2024 n 18 net 7.823185778499001, 2025 n 9 net -2.6038517713477183.
+#   cut (> 0.75): n 44, net sum -15.029225353129888, gross sum -10.609312742904201, losers 41 (loss_share
+#     0.5466666666666666). By year: 2023 -2.046947126345489, 2024 -12.517441725395184, 2025 -0.46483650138921495.
+#     By side: long n 15 net -6.530174826786824, short n 29 net -8.499050526343066 (net negative on both sides, so
+#     not the falsified short-only cut). Winners above 1.0 R net lost by the cut: 4.495411399731474,
+#     3.34614767040437, 1.3152614548459811.
+#   Hypothesis scratch preview (loss-analyst, ddd311da11d5): exact subset of the base (47 shared, 0 new), paired
+#     weekly-block lb vs the champion 0.18746180641083743 (base -0.08678086479801533); week-mean SD rises
+#     0.1699384112850519 -> 0.2969120780580052.
+# Risks: validation n may drop below 15 (cut removes 44 of 91 search trades); 0.75 is a slice boundary read from
+# search tables (overfit-auditor must review); kept edge concentrated in 2023 (2025 kept net negative).
+# Falsified if search net avg R <= 0.1559890097401447 + 0.05, search n < 30, or the paired bootstrap 5 % quantile <= 0.
+# Old base e1-i6-s3-regime-2 (3m champion, max_risk_pct null): NOT WRITTEN. Its search_trades
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json, same script) do not support the cut: kept <= 0.75 n 64 net
+# avg -0.06915065542382245 (net sum -4.425641947124637) vs the champion's -0.03547250319251671; cut > 0.75 n 141 net
+# sum -2.8462212073412907 with 26 winners above 1.0 R net. Exact scratch run (champion + max_risk_pct 0.75, hash
+# 7a74f58c4c97, not in the ledger; C:/tmp/e1s_e3i10/champ-maxrisk075__3m.json): search n 64, net avg R
+# -0.06915065542382245, exact subset (64 shared, 0 new) - below the champion, so no challenger on that base.
+# Change (one field): filters.max_risk_pct 1.0 -> 0.75. Everything else = e3-i8-comparator-1.
+name: e3-i10-e1-sizing-1
+meta:
+  hypothesis: H-e3-i10-3m-1
+  base: e3-i8-comparator-1
+  agent: e1-sizing
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch
+  window_h: 4
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg
+  price: touch
+  retest: true
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 2.5
+filters:
+  min_risk_pct: 0.5
+  max_risk_pct: 0.75     # H-e3-i10-3m-1: skip at arming when |entry - sl| * 100 / entry > 0.75 (RISK_GT_MAX)
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}
+  session_utc: {start_h: 0, end_h: 21}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5

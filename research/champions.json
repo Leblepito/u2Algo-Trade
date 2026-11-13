@@ -10,8 +10,8 @@
   "run": "research/runs/e3-i6-s3-regime-1__9fcd6e5f4fe2__5m.json"
  },
  "15m": {
-  "recipe": "recipes/gen/e2-i8-e3-guardian-2.yaml",
-  "hash": "11d3c1a03c8b",
-  "run": "research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json"
+  "recipe": "recipes/gen/e3-i10-e2-trade-mgmt-1.yaml",
+  "hash": "c8fafc7ec889",
+  "run": "research/runs/e3-i10-e2-trade-mgmt-1__c8fafc7ec889__15m.json"
  }
 }
