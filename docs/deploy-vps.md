@@ -49,9 +49,10 @@ unknown outcome (a timeout, a 5XX) is never sent again: it is protected if it sh
 backstop. Mainnet
 stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json` (Phase 3), and Plan D creates neither.
 
-1. **Keys.** Log in at demo.binance.com → Demo Trading → API Management and create an API key. Keys from
-   testnet.binancefuture.com do not work: ccxt refuses that futures sandbox (plan D, Task 3 amendment). In the demo
-   futures account, keep the position mode **one-way**. In hedge mode the service does not start (step 4), and an
+1. **Keys.** Log in at demo.binance.com → Demo Trading → API Management and create an API key. The adapter talks to
+   demo-fapi.binance.com (ccxt refuses the old futures sandbox host, plan D, Task 3 amendment); keys created at
+   testnet.binancefuture.com were verified to authenticate there too (2026-11-12, signed read-only balance call). In the demo
+   futures account, keep the position mode **one-way**. In hedge mode the service does not start (step 5), and an
    account switched to hedge mode while it runs gets every entry skipped and alerted. Use this demo account only for
    `exec-15m`. The orphan sweep cancels every open `u2a-` order that its state does not track, and it alerts every
    position in its symbols that no trade of its own holds.
@@ -70,7 +71,18 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    sed -i '/^BINANCE_TESTNET_/d' .env
    ```
 
-3. **Start.** `--build` rebuilds `u2algo:latest` with ccxt. The paper services keep their running containers until their
+3. **Smoke test the order path once, watching it** (`u2algo/exec/smoke.py`; a few cents of demo money on one
+   symbol that must be flat): a marketable LIMIT entry that must fill, a reduce-only STOP_MARKET that `order` and
+   `open_orders` must show, a crossed stop that must be refused (`StopWouldTrigger`), a stop just under the mark
+   watched up to 5 min for a real trigger (skipped and said so if the price does not move), cancel twice, and a
+   reduce-only market close to flat. Whatever fails, it cancels its orders and closes what it opened. Exit 0 = passed.
+
+   ```sh
+   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet build
+   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet run --rm exec-15m      python -m u2algo.exec.smoke --symbol DOGEUSDT
+   ```
+
+4. **Start.** `--build` rebuilds `u2algo:latest` with ccxt. The paper services keep their running containers until their
    own next `up`. Compose reports the paper containers as orphans of the shared project `u2algo`. Do not pass
    `--remove-orphans`.
 
@@ -78,12 +90,12 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet up -d --build
    ```
 
-4. **Check.** At start the service reads the wallet balance and prepares every symbol (isolated margin, leverage 5).
+5. **Check.** At start the service reads the wallet balance and prepares every symbol (isolated margin, leverage 5).
    The container exits with code 2 if a key is missing (the log names the two variables), if the exchange refuses the
    keys (testnet.binancefuture.com keys, for one), if the account is in hedge mode, or if the exchange cannot be
    reached. The reason is in its log and in a Telegram alert `[u2Algo testnet …] refused to start: …`. The restart
    policy then retries it, and `ps` shows it restarting. Docker waits at most about a minute between restarts, so
-   while the cause lasts that alert comes back about once a minute: fix it, or stop the service (step 6). A symbol
+   while the cause lasts that alert comes back about once a minute: fix it, or stop the service (step 7). A symbol
    whose own preparation fails (Binance -4048 when a position opened by hand holds its margin mode, or a symbol the
    demo exchange does not list) does not stop the service. It is alerted as `… <symbol>: prepare failed at start`,
    and each new entry on that symbol is prepared first, skipped and alerted while that still fails. The first wake
@@ -104,14 +116,14 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
 
    `report --daily` reads the paper side (`state/paper.sqlite`). The `trades` table of `state/exec.sqlite` holds every
    `ARMED` the executor handled: placed (its fill, status and realized PnL in USDT) or skipped (the reason in `note`).
-5. **Update.** An update recreates the container, a pause of seconds. Nothing else is needed. A wake killed half-way
+6. **Update.** An update recreates the container, a pause of seconds. Nothing else is needed. A wake killed half-way
    loses no event: the next start hands the executor whatever the killed wake recorded.
 
    ```sh
    git pull && docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet up -d --build
    ```
 
-6. **Stop.** Any stop longer than a restart needs a second command, because a stopped service leaves its orders and
+7. **Stop.** Any stop longer than a restart needs a second command, because a stopped service leaves its orders and
    positions on the exchange with nothing to manage them:
 
    - Its resting entries (LIMIT GTC, not reduce-only, up to 2) stay live for good. Only the running service cancels
