@@ -25,6 +25,7 @@ from u2algo.engine.positions import HOUR_MS, reached
 from u2algo.legacy.ict_sweep_eval import Cand
 from u2algo.parts.filters import OFF_SESSION, off_session
 from u2algo.recipe import Filters, Lifecycle, SessionUtc, diff_recipes, load_recipe, parse_recipe, recipe_hash
+from u2algo.runner.state import id_of
 from u2algo.timeframes import TF_MS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -292,6 +293,10 @@ def _kinds(res):
     return [e["kind"] for e in res.events]
 
 
+def _cancels(res):
+    return [(e["t"], e["reason"]) for e in res.events if e["kind"] == "CANCELLED"]
+
+
 @pytest.mark.parametrize("rule", RULES)
 def test_long_first_touch_in_the_window_fills(rule):
     res = _scenario(1, _at(7, 15), {_at(8): TOUCH[1], _at(8, 15): STOP[1]}, rule=rule)
@@ -306,7 +311,8 @@ def test_long_first_touch_before_the_window_cancels_the_limit(rule):
     bars = {_at(7, 45): TOUCH[1], _at(9): TOUCH[1], _at(9, 15): STOP[1]}
     res = _scenario(1, _at(7, 15), bars, rule=rule)
     assert _counts(res) == {OFF_SESSION: 1} and "FILLED" not in res.funnel
-    assert res.events == [] and res.trades == []                  # the 09:00 return fills nothing: cancelled
+    assert _cancels(res) == [(_at(7, 45), OFF_SESSION)] and _kinds(res) == ["CANCELLED"]
+    assert res.trades == []                                       # the 09:00 return fills nothing: cancelled
     off = _scenario(1, _at(7, 15), bars, session=None, rule=rule)  # control: without the key the 07:45 touch fills
     assert _counts(off) == {"FILLED": 1} and [(t.open_t, t.hour_utc) for t in off.trades] == [(_at(7, 45), 7)]
 
@@ -328,7 +334,8 @@ def test_window_edges(tf, arm, touch, filled, rule):
         assert t.open_t == touch and t.hour_utc == (touch // HOUR_MS) % 24
         assert _kinds(res) == ["FILLED", "CLOSED"]
     else:
-        assert _counts(res) == {OFF_SESSION: 1} and res.events == [] and res.trades == []
+        assert _counts(res) == {OFF_SESSION: 1} and _cancels(res) == [(touch, OFF_SESSION)] and res.trades == []
+        assert _kinds(res) == ["CANCELLED"]
 
 
 @pytest.mark.parametrize("arm, touch, filled", [(_at(2, 45), _at(3), False), (_at(9, 45), _at(10), True),
@@ -341,7 +348,8 @@ def test_short_mirror(arm, touch, filled, rule):
         (t,) = res.trades
         assert (t.dir, t.open_t, t.why) == (-1, touch, "SL")
     else:
-        assert _counts(res) == {OFF_SESSION: 1} and res.events == [] and res.trades == []
+        assert _counts(res) == {OFF_SESSION: 1} and _cancels(res) == [(touch, OFF_SESSION)] and res.trades == []
+        assert _kinds(res) == ["CANCELLED"]
 
 
 @pytest.mark.parametrize("start, end", [(0, 8), (13, 22), (0, 24), (23, 24), (0, 1)])
@@ -356,19 +364,21 @@ def test_hook_window_is_generic(start, end):
 @pytest.mark.parametrize("d", [1, -1])
 def test_off_session_tp1_without_a_touch_is_missed(session, d):
     res = _scenario(d, _at(5, 45), {_at(6): TP1[d]}, session=session)
-    assert _counts(res) == {"MISSED": 1} and res.events == []
+    assert _counts(res) == {"MISSED": 1} and _cancels(res) == [(_at(6), "MISSED")] and _kinds(res) == ["CANCELLED"]
 
 
 @pytest.mark.parametrize("session", [WIN, None])
 def test_untouched_limit_expires_off_session(session):
     res = _scenario(1, _at(2), {_at(2, 45): NEUTRAL[1]}, session=session, expiry_bars=2)
-    assert _counts(res) == {"EXPIRED": 1} and res.events == []
+    assert _counts(res) == {"EXPIRED": 1} and _cancels(res) == [(_at(2, 30), "EXPIRED")]
+    assert _kinds(res) == ["CANCELLED"]
 
 
 @pytest.mark.parametrize("session", [WIN, None])
 def test_bias_flip_off_session_without_a_touch(session):
     res = _scenario(1, _at(4), {_at(4, 30): NEUTRAL[1]}, session=session, bias=[1, 1, -1])
-    assert _counts(res) == {"BIAS_FLIP": 1} and res.events == []
+    assert _counts(res) == {"BIAS_FLIP": 1} and _cancels(res) == [(_at(4, 30), "BIAS_FLIP")]
+    assert _kinds(res) == ["CANCELLED"]
 
 
 def test_off_session_bar_without_a_touch_leaves_the_limit_resting():
@@ -383,7 +393,7 @@ def test_off_session_bar_without_a_touch_leaves_the_limit_resting():
 ])
 def test_an_off_session_touch_is_decided_in_the_fill_branch(touch, bar, extra):
     on = _scenario(1, _at(2), {touch: bar}, **extra)
-    assert _counts(on) == {OFF_SESSION: 1} and on.events == []
+    assert _counts(on) == {OFF_SESSION: 1} and _cancels(on) == [(touch, OFF_SESSION)] and _kinds(on) == ["CANCELLED"]
     off = _scenario(1, _at(2), {touch: bar}, session=None, **extra)     # control: the fill branch comes first
     assert _counts(off) == {"FILLED": 1}
 
@@ -400,19 +410,23 @@ def test_off_session_touch_while_a_position_is_open_is_off_session_not_skipped()
     bars = {_at(16, 30): TOUCH[1], _at(17): B_TOUCH}    # A fills 16:30 and stays open; B touched at 17:00
     res = _scenario(1, _at(16, 15), bars, cands=_two_longs())
     assert _counts(res) == {"FILLED": 1, OFF_SESSION: 1}
-    assert res.funnel["SKIPPED"] == 0 and _kinds(res) == ["FILLED"]
+    assert res.funnel["SKIPPED"] == 0 and _kinds(res) == ["FILLED", "CANCELLED"]
+    assert _cancels(res) == [(_at(17), OFF_SESSION)]
     off = _scenario(1, _at(16, 15), bars, cands=_two_longs(), session=None)
     assert _counts(off) == {"FILLED": 2, "SKIPPED": 1}
 
 
 def test_in_window_touch_while_a_position_is_open_is_skipped():
     res = _scenario(1, _at(8, 15), {_at(8, 30): TOUCH[1], _at(9): B_TOUCH}, cands=_two_longs())
-    assert _counts(res) == {"FILLED": 2, "SKIPPED": 1} and _kinds(res) == ["FILLED"]
+    assert _counts(res) == {"FILLED": 2, "SKIPPED": 1} and _kinds(res) == ["FILLED", "CANCELLED"]
+    assert _cancels(res) == [(_at(9), "SKIPPED")]
 
 
 def test_every_limit_touched_on_one_off_session_bar_counts():
     res = _scenario(1, _at(7), {_at(7, 30): (100.0, 98.5, 99.5)}, cands=_two_longs())
-    assert _counts(res) == {OFF_SESSION: 2} and res.events == []
+    assert _counts(res) == {OFF_SESSION: 2} and _cancels(res) == [(_at(7, 30), OFF_SESSION)] * 2
+    assert _kinds(res) == ["CANCELLED"] * 2
+    assert len({id_of("TESTUSDT", e) for e in res.events}) == 2        # one runner id each (limits 100 / 99)
     off = _scenario(1, _at(7), {_at(7, 30): (100.0, 98.5, 99.5)}, cands=_two_longs(), session=None)
     assert _counts(off) == {"FILLED": 2, "SKIPPED": 1}
 

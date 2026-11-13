@@ -134,14 +134,11 @@ def test_first_wake_is_a_silent_baseline(replay):
 @pytest.mark.parametrize("symbol", SYMS)
 def test_paper_events_equal_the_full_replay(replay, symbol):
     got = [e for _, out in replay["wakes"] for e in out if e["symbol"] == symbol]
-    want, seen = [], set()
-    for e in _full_run(symbol).events:                             # first event per id, after the baseline wake
-        eid = f"{symbol}:{e['kind']}:{e['t']}:{e['dir']}"
-        if e["t"] > replay["first_mark"] and eid not in seen:
-            seen.add(eid)
-            want.append({"id": eid, "symbol": symbol, **e})
+    want = [{"id": state.id_of(symbol, e), "symbol": symbol, **e}   # every event after the baseline wake
+            for e in _full_run(symbol).events if e["t"] > replay["first_mark"]]
+    assert len(_ids(want)) == len(set(_ids(want)))                 # one id each: none dropped by the store
     assert got == want
-    assert {e["kind"] for e in got} == {"ARMED", "FILLED", "TP1", "CLOSED"}
+    assert {e["kind"] for e in got} == {"ARMED", "FILLED", "TP1", "CLOSED", "CANCELLED"}
 
 
 @pytest.mark.parametrize("symbol", SYMS)

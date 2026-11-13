@@ -388,7 +388,8 @@ def test_missed_when_tp1_is_reached_first():
     post = [REST_LONG, (101.4, 107.5, 101.2, 107.2), (107.2, 107.3, 100.5, 100.6)]
     res = _run(_data(ARM_LONG, post))
     assert _nz(res.funnel) == {"SEEN": 1, "ARMED": 1, "MISSED": 1}
-    assert [e["kind"] for e in res.events] == ["ARMED"]                # gone: the later trade through 101 fills nothing
+    assert [e["kind"] for e in res.events] == ["ARMED", "CANCELLED"]   # gone: the later trade through 101 fills nothing
+    assert res.events[1]["reason"] == "MISSED"                         # plan D: the resting limit is pulled
 
 
 def test_a_bar_reaching_tp1_and_the_limit_fills():

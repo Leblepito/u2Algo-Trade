@@ -407,7 +407,8 @@ def test_a_filled_long_stops_out_beyond_the_wick():
 def test_missed_when_tp1_is_reached_first():
     post = [REST_LONG, (101.0, 110.5, 100.8, 110.2), (110.2, 110.3, 99.5, 99.6)]
     res = _run(_data(ARM_LONG, post))
-    assert _nz(res.funnel) == {"SEEN": 1, "ARMED": 1, "MISSED": 1} and [e["kind"] for e in res.events] == ["ARMED"]
+    assert _nz(res.funnel) == {"SEEN": 1, "ARMED": 1, "MISSED": 1}
+    assert [(e["kind"], e.get("reason")) for e in res.events] == [("ARMED", None), ("CANCELLED", "MISSED")]   # plan D
 
 
 @pytest.mark.parametrize("n_post, expired", [(96, False), (97, True)])

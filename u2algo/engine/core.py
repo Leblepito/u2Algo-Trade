@@ -8,7 +8,7 @@ or event, and not SKIPPED while a position is open); an untouched limit rests on
 unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); with ``entry.retest`` a limit
 not yet confirmed (``u2algo.parts.entry.RetestCand``, armed with the zone's top / bot) replaces the fill step
 (``u2algo.parts.entry.retest_step``): bar i reaching the near edge (long top / short bot; ``reached``, the fill test)
-touches it, a close beyond the far edge (long close < bot, short close > top) cancels it — funnel ZONE_BROKEN, no event
+touches it, a close beyond the far edge (long close < bot, short close > top) cancels it — funnel ZONE_BROKEN, a CANCELLED event
 — else a touch closing strictly beyond the near edge in the trade direction confirms it (no fill and no event on bar i;
 from bar i + 1 it takes the fill branch above at the same limit and expiry); expiry / MISSED / BIAS_FLIP then run as
 before, but a touched, still unconfirmed limit ends under NO_REJECTION instead (``u2algo.parts.entry.retest_end_key``);
@@ -127,9 +127,14 @@ return (fail closed); same counting and slot-effect approximation (``u2algo.part
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
 ``sl``, ``tp1``, ``tp2``, ``src``: the picked pair), ``FILLED`` (``open_t`` = ``t``, ``entry``, ``sl``, ``tp1``,
 ``tp2``, ``src``: the position's targets, as ``TP1`` / ``CLOSED`` and ``Trade.tp1`` / ``Trade.tp2``),
-``TP1`` (partial at ``tp1``, stop now ``sl``) and ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``).
-A position still open at the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision
-reads it. Prices are floats, ``tp2`` None for a single target (JSON-ready).
+``TP1`` (partial at ``tp1``, stop now ``sl``), ``CLOSED`` (the ``Trade.to_dict`` fields, ``close_t`` = ``t``) and
+``CANCELLED`` (a resting limit left the book on bar ``t`` without a fill: ``limit``, ``src`` as its ``ARMED``,
+``armed_t``, the ``t`` of that ``ARMED``, and ``reason``, its funnel key — ``EXPIRED``, ``MISSED``, ``BIAS_FLIP``,
+``OFF_SESSION``, or ``SKIPPED``: reached while the position slot was taken; several limits of one direction can leave
+on the same bar). Every ``ARMED`` is followed by exactly one ``FILLED`` or ``CANCELLED`` of the same ``dir`` /
+``limit`` (a ``CANCELLED`` names it by ``armed_t``), unless it still rests at the last bar. A position still open at
+the last bar has its ``FILLED`` (and ``TP1``) but no ``CLOSED``. Logging only: no decision reads it. Prices are
+floats, ``tp2`` None for a single target (JSON-ready).
 """
 from __future__ import annotations
 
@@ -248,26 +253,38 @@ class _Run:
             held = isinstance(cd, entry.RetestCand) and not cd.confirmed     # entry.retest: no fill before a rejection
             if held and entry.retest_step(cd, hi, lo, self.ch.c[i], self.rule):
                 cd.active = False
-                f[entry.ZONE_BROKEN] += 1
+                self.ended(cd, i, entry.ZONE_BROKEN)
             elif not held and reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
                 cd.active = False
                 off = off_session(self.session, int(self.ch.t[i]))
                 if off:
                     f[off] += 1
+                    self.cancelled(cd, i, off)
                 else:
                     fired.append(cd)
                     f["FILLED"] += 1
             elif cd.waited > self.expiry:
                 cd.active = False
-                f[entry.retest_end_key(cd, "EXPIRED")] += 1
+                self.ended(cd, i, entry.retest_end_key(cd, "EXPIRED"))
             elif reached(cd.dir == 1, hi, lo, cd.tp1, self.rule):
                 cd.active = False
-                f[entry.retest_end_key(cd, "MISSED")] += 1
+                self.ended(cd, i, entry.retest_end_key(cd, "MISSED"))
             elif self.bias is not None and self.bias[i] != cd.dir:
                 cd.active = False
-                f[entry.retest_end_key(cd, "BIAS_FLIP")] += 1
+                self.ended(cd, i, entry.retest_end_key(cd, "BIAS_FLIP"))
         self.cands = [cd for cd in self.cands if cd.active]
         return fired
+
+    def ended(self, cd: Cand, i: int, key: str) -> None:
+        """Count a resting limit that left the book on bar i without a fill under funnel ``key`` and log it."""
+        self.funnel[key] += 1
+        self.cancelled(cd, i, key)
+
+    def cancelled(self, cd: Cand, i: int, reason: str) -> None:
+        """Log that a resting limit left the book on bar i without a fill (``reason``: its funnel key; ``armed_t``:
+        the bar of its ARMED)."""
+        self.events.append({"kind": "CANCELLED", "t": int(self.ch.t[i]), "dir": int(cd.dir), "limit": float(cd.limit),
+                            "reason": reason, "src": cd.src, "armed_t": int(self.ch.t[cd.created])})
 
     def register(self, i: int, s: Setup) -> None:
         f = self.funnel
@@ -411,6 +428,8 @@ class _Run:
                 if closed:
                     done(pos, i)
                 f["SKIPPED"] += len(fired)
+                for cd in fired:
+                    self.cancelled(cd, i, "SKIPPED")
                 continue
             for cd in fired:
                 if pos is None or pos.r is not None:
@@ -424,6 +443,7 @@ class _Run:
                         done(pos, i)
                 else:
                     f["SKIPPED"] += 1
+                    self.cancelled(cd, i, "SKIPPED")
         return SymbolResult(trades, dict(f), self.events)
 
 

@@ -390,7 +390,8 @@ def test_long_touch_inside_then_rejection_then_fill(monkeypatch):
 def test_long_close_below_bot_breaks_the_zone(monkeypatch):
     run, res = _replay(monkeypatch, [(100.5, 97.5, 97.8), REJECT[1], (101.0, 99.5, 100.5)])
     assert _counts(res) == {"ARMED": 1, ZONE_BROKEN: 1} and run.cands == []
-    assert res.trades == [] and _kinds(res) == ["ARMED"]                       # terminal: the later bars fill nothing
+    assert res.trades == [] and _kinds(res) == ["ARMED", "CANCELLED"]          # terminal: the later bars fill nothing
+    assert res.events[1]["reason"] == ZONE_BROKEN                              # plan D: a resting limit is pulled
 
 
 def test_long_close_at_top_is_no_rejection_and_ends_as_no_rejection(monkeypatch):
@@ -399,7 +400,7 @@ def test_long_close_at_top_is_no_rejection_and_ends_as_no_rejection(monkeypatch)
     assert _counts(res) == {"ARMED": 1} and run.cands[0].touched and not run.cands[0].confirmed
     run, res = _replay(monkeypatch, bars)                                      # bar 11: waited 11 > 10
     assert _counts(res) == {"ARMED": 1, NO_REJECTION: 1} and res.funnel.get("EXPIRED", 0) == 0 and run.cands == []
-    assert _kinds(res) == ["ARMED"]
+    assert _kinds(res) == ["ARMED", "CANCELLED"] and res.events[1]["reason"] == NO_REJECTION
 
 
 def test_long_untouched_cand_expires_under_the_base_key(monkeypatch):
@@ -542,7 +543,8 @@ def test_two_cands_are_decided_independently(monkeypatch):
     bars = [(101.0, 98.5, 99.5), (100.5, 98.8, 99.2)] + [(99.9, 99.0, 99.5)] * 9
     run, res = _replay(monkeypatch, bars, zones={1: (100.0, 98.0), 2: (99.0, 97.0)})
     assert _counts(res) == {"ARMED": 2, "FILLED": 1, NO_REJECTION: 1}
-    assert _kinds(res) == ["ARMED", "ARMED", "FILLED"] and res.events[2]["entry"] == 99.0
+    assert _kinds(res) == ["ARMED", "ARMED", "FILLED", "CANCELLED"] and res.events[2]["entry"] == 99.0
+    assert res.events[3]["reason"] == NO_REJECTION and res.events[3]["limit"] == 100.0
     assert res.events[2]["t"] == _t(run, 2)
 
 
