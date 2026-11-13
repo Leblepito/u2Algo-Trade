@@ -62,6 +62,35 @@ class ExecStore:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        try:
+            self._upgrade()
+        except Exception:
+            self.db.close()
+            raise
+
+    def _upgrade(self) -> None:
+        """A state file written before a column was added (``CREATE TABLE IF NOT EXISTS`` leaves its tables as they
+        are) gets that column: NULL or its default, and ``armed_t`` from the trade id (``symbol:ARMED:t:dir``, the
+        ARMED's ``t``). A file missing any other required column is refused (``RuntimeError``)."""
+        want = sqlite3.connect(":memory:")
+        want.executescript(SCHEMA)
+        with self.db:
+            for table in ("trades", "orders", "days"):
+                have = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+                for _, name, type_, notnull, default, _ in want.execute(f"PRAGMA table_info({table})").fetchall():
+                    if name in have:
+                        continue
+                    if notnull and default is None and name != "armed_t":
+                        want.close()
+                        raise RuntimeError(f"state file: {table} has no column {name}, which cannot be filled in; "
+                                           f"move the file aside (its open orders are swept, positions alerted)")
+                    keep = f" NOT NULL DEFAULT {default}" if notnull and default is not None else (
+                        f" DEFAULT {default}" if default is not None else "")
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {type_}{keep}")
+                    if name == "armed_t":
+                        for (tid,) in self.db.execute("SELECT id FROM trades").fetchall():
+                            self.db.execute("UPDATE trades SET armed_t = ? WHERE id = ?", (int(tid.split(":")[2]), tid))
+        want.close()
 
     def close(self) -> None:
         self.db.close()

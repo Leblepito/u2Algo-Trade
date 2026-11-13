@@ -717,7 +717,7 @@ class _Resp:
     def __init__(self, status, payload):
         self.status_code = status
         self.reason = "OK" if status < 400 else "Bad Request"
-        self.text = json.dumps(payload)
+        self.text = payload if isinstance(payload, str) else json.dumps(payload)      # a str: a raw (HTML) body
         self.content = self.text.encode()
         self.headers = {"Content-Type": "application/json"}
         self.encoding = None
@@ -760,9 +760,12 @@ def http_ex(monkeypatch):
     def place(make, p):
         """POST an order. Binance refuses a client id only while its order is open (-4116). ``state["post"]``:
         ``"timeout"`` / ``"-1007"`` = the order lands but the answer is lost / unknown; ``"lost"`` = a timeout and
-        nothing lands; a dict = a rejection; a tuple = (HTTP status, body), and nothing lands."""
+        nothing lands; a dict = a rejection; a tuple = (HTTP status, body), and nothing lands; an exception = raised by
+        the HTTP layer, and nothing lands."""
         cid = p.get("clientAlgoId") or p.get("newClientOrderId")
         how = state["post"]
+        if isinstance(how, BaseException):
+            raise how
         if isinstance(how, tuple):
             return _Resp(*how)
         if isinstance(how, dict):
@@ -958,10 +961,45 @@ def test_a_timeout_is_outcome_unknown_and_a_refusal_is_not(ex):
     ex._x.answers["create_order"] = FakeRequestTimeout("binanceusdm POST https://demo-fapi.binance.com timed out")
     with pytest.raises(OutcomeUnknown):
         ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
-    ex._x.answers["create_order"] = FakeCcxtError("-2019 Margin is insufficient.")
+    ex._x.answers["create_order"] = FakeCcxtError('binanceusdm {"code":-2019,"msg":"Margin is insufficient."}')
     with pytest.raises(ExchangeError) as e:
         ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
     assert not isinstance(e.value, OutcomeUnknown)
+
+
+def test_an_exchange_error_with_no_binance_code_is_outcome_unknown(ex):
+    # ccxt raises a plain ExchangeError for an answer it cannot attribute (an HTML 5XX, a body it cannot decode)
+    ex._x.answers["create_order"] = FakeCcxtError("binanceusdm POST https://demo-fapi.binance.com/fapi/v1/order 524")
+    with pytest.raises(OutcomeUnknown):
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+
+
+@pytest.mark.parametrize("how", [
+    "content-decoding",
+    (505, "<html><body>HTTP Version Not Supported</body></html>"),
+    (507, "<html><body>Insufficient Storage</body></html>"),
+    (523, "<html><body>Origin is unreachable</body></html>"),
+    (524, "<html><body>A timeout occurred</body></html>"),
+], ids=["content-decoding", "505", "507", "523", "524"])
+def test_real_ccxt_an_uncoded_exchange_error_is_outcome_unknown(http_ex, how):
+    import requests
+    http_ex.state["post"] = (requests.exceptions.ContentDecodingError("Received response with content-encoding: gzip, "
+                                                                      "but failed to decode it.")
+                             if how == "content-decoding" else how)
+    with pytest.raises(OutcomeUnknown):
+        http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert http_ex.state["orders"] == {}
+
+
+@pytest.mark.parametrize("how", [
+    (400, {"code": -1003, "msg": "Too much request weight used"}),
+    (400, {"code": -1015, "msg": "Too many new orders; current limit is 300 orders per TEN_SECONDS."}),
+], ids=["-1003", "-1015"])
+def test_real_ccxt_a_rate_limit_without_a_429_is_outcome_unknown(http_ex, how):
+    # ccxt 4.5.92 raises RateLimitExceeded, a NetworkError (not DDoSProtection), for these: the safe side
+    http_ex.state["post"] = how
+    with pytest.raises(OutcomeUnknown):
+        http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
 
 
 @pytest.mark.parametrize("text", [
