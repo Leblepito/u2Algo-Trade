@@ -1,0 +1,52 @@
+# e1-sizing challenger (H-e3-i8-3m-2), new base e3-i6-comparator-3 (latest merged recipe, hash 3f14e2a7ff44): minimum
+# R:R of the picked target - tp.min_rr 1.8 -> 2.5. The nearest_strict TP1 must lie strictly beyond 2.5 R of the limit,
+# else the setup does not arm (RR_LT_MIN). Stop, TP2 pick, be_at_r 0.5 unchanged.
+# Search evidence (ledger line 490 / research/runs/e3-i6-comparator-3__3f14e2a7ff44__3m.json, search_trades,
+# tp1_r = |tp1-entry|/|entry-sl|; search n 161, net avg R -0.11638553292685942):
+#   tp1_r [1.8, 2.5): n 29, 4 winners / 25 losers, avg_net_r -0.13952662911363167 ([2.5, 3.5) -0.16811726679868463,
+#     [3.5, 5) -0.11812507940094832, [5, ..) -0.05854178056881832).
+#   Subset only (slot refills ignored): kept tp1_r > 2.5 n 132, net avg R -0.11130150421915946 - this base gains little
+#     from the cut; the challenger tests the same field the hypothesis argues on the 3m champion.
+# Change (one field): tp.min_rr 1.8 -> 2.5. Everything else = e3-i6-comparator-3.
+name: e3-i8-e1-sizing-2
+meta:
+  hypothesis: H-e3-i8-3m-2
+  base: e3-i6-comparator-3
+  agent: e1-sizing
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 2.5            # H-e3-i8-3m-2: 1.8 -> 2.5 (picked TP1 must clear 2.5 R, else RR_LT_MIN)
+filters:
+  min_risk_pct: 0.5
+  max_risk_pct: 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}
+  session_utc: {start_h: 0, end_h: 21}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5

@@ -1,0 +1,19 @@
+e3-i8-e2-trade-mgmt-1 494fcc73123d 3m: search n 161 win 20% net avg R -0.0668 | validation n 55 net avg R -0.0355 | 423 s -> research/runs/e3-i8-e2-trade-mgmt-1__494fcc73123d__3m.json
+e3-i8-e2-trade-mgmt-1 494fcc73123d 5m: search n 82 win 30% net avg R +0.4478 | validation n 42 net avg R +0.1801 | 227 s -> research/runs/e3-i8-e2-trade-mgmt-1__494fcc73123d__5m.json
+e3-i8-e2-trade-mgmt-1 494fcc73123d 15m: search n 11 win 36% net avg R +0.1272 | validation n 4 net avg R +1.1367 | 85 s -> research/runs/e3-i8-e2-trade-mgmt-1__494fcc73123d__15m.json
+e3-i8-e2-trade-mgmt-2 c97623c6b2ff 3m: search n 161 win 11% net avg R -0.0395 | validation n 55 net avg R +0.0018 | 355 s -> research/runs/e3-i8-e2-trade-mgmt-2__c97623c6b2ff__3m.json
+e3-i8-e2-trade-mgmt-2 c97623c6b2ff 5m: search n 83 win 12% net avg R +0.0424 | validation n 42 net avg R +0.1341 | 202 s -> research/runs/e3-i8-e2-trade-mgmt-2__c97623c6b2ff__5m.json
+e3-i8-e2-trade-mgmt-2 c97623c6b2ff 15m: search n 11 win 18% net avg R -0.1493 | validation n 4 net avg R +0.7736 | 76 s -> research/runs/e3-i8-e2-trade-mgmt-2__c97623c6b2ff__15m.json
+e3-i8-c1-patterns-1 5b1c665b7f49 3m: search n 33 win 30% net avg R -0.2029 | validation n 9 net avg R -0.4468 | 382 s -> research/runs/e3-i8-c1-patterns-1__5b1c665b7f49__3m.json
+e3-i8-c1-patterns-1 5b1c665b7f49 5m: search n 27 win 37% net avg R -0.0330 | validation n 12 net avg R +0.3157 | 149 s -> research/runs/e3-i8-c1-patterns-1__5b1c665b7f49__5m.json
+e3-i8-c1-patterns-1 5b1c665b7f49 15m: search n 103 win 51% net avg R +0.1978 | validation n 30 net avg R -0.0125 | 56 s -> research/runs/e3-i8-c1-patterns-1__5b1c665b7f49__15m.json
+e3-i8-c1-patterns-2 8c6ec712f5b1 3m: search n 109 win 17% net avg R +0.1240 | validation n 35 net avg R +0.1626 | 299 s -> research/runs/e3-i8-c1-patterns-2__8c6ec712f5b1__3m.json
+e3-i8-c1-patterns-2 8c6ec712f5b1 5m: search n 54 win 15% net avg R +0.0929 | validation n 26 net avg R +0.3494 | 153 s -> research/runs/e3-i8-c1-patterns-2__8c6ec712f5b1__5m.json
+e3-i8-c1-patterns-2 8c6ec712f5b1 15m: search n 4 win 0% net avg R -0.1306 | validation n 3 net avg R -0.1219 | 61 s -> research/runs/e3-i8-c1-patterns-2__8c6ec712f5b1__15m.json
+e3-i8-e1-sizing-1 efa99b459270 3m: search n 169 win 53% net avg R -0.0048 | validation n 49 net avg R +0.0913 | 243 s -> research/runs/e3-i8-e1-sizing-1__efa99b459270__3m.json
+e3-i8-e1-sizing-1 efa99b459270 5m: search n 113 win 57% net avg R -0.0020 | validation n 41 net avg R +0.1713 | 121 s -> research/runs/e3-i8-e1-sizing-1__efa99b459270__5m.json
+e3-i8-e1-sizing-1 efa99b459270 15m: search n 30 win 50% net avg R +0.0354 | validation n 6 net avg R +1.1619 | 47 s -> research/runs/e3-i8-e1-sizing-1__efa99b459270__15m.json
+e3-i8-e1-sizing-2 7d25efd275f0 3m: search n 133 win 10% net avg R -0.1114 | validation n 42 net avg R +0.1075 | 271 s -> research/runs/e3-i8-e1-sizing-2__7d25efd275f0__3m.json
+e3-i8-e1-sizing-2 7d25efd275f0 5m: search n 66 win 9% net avg R -0.0461 | validation n 34 net avg R +0.0758 | 147 s -> research/runs/e3-i8-e1-sizing-2__7d25efd275f0__5m.json
+e3-i8-e1-sizing-2 7d25efd275f0 15m: search n 7 win 14% net avg R -0.1373 | validation n 4 net avg R +0.4915 | 67 s -> research/runs/e3-i8-e1-sizing-2__7d25efd275f0__15m.json
+batch: 18 run(s) written, 0 failed -> research/runs/batch-e3-i8-e2-trade-mgmt-1-18.json

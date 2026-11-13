@@ -1,0 +1,57 @@
+# e2-trade-mgmt improve challenger (H-e3-i8-5m-1), base = old (5m champion e3-i6-s3-regime-1, 9fcd6e5f4fe2).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E2 (time exits); efloud_reference_videos_analysis.md §8
+# (Trend Continuation: 'Hours-Days' hold for 1:3 to 1:10+ R targets). Exit mechanism only (more room for winners, not a
+# subset cut): max hold 36 h -> 72 h (2 x the spec default), u2algo.engine.positions.step MAX_HOLD
+# (t - open_t >= max_hold_h h closes the rest at the bar close, taker). Stop, TP1 / TP2, tp1_close_pct, move_sl_to_be,
+# same-bar-stop-first unchanged; the stop is never widened.
+# Evidence (`python -m u2algo losses research/runs/e3-i6-s3-regime-1__9fcd6e5f4fe2__5m.json` + its search_trades):
+#   search n 82, winners 27, losers 55, avg_net_r 0.4629149177175405; by_why MAX_HOLD n 10, winners 10, losers 0,
+#   avg_r 3.6298836500198015, net_total_r 35.253340322775045. All 10 are shorts with bars_held 432 (= 36 h on 5m), mfe_r
+#   2.6932-9.2091 vs r 0.8812-5.5522; the longest non-MAX_HOLD trade holds 366 bars. Same-symbol search trades opening in
+#   [close_t, open_t + 72 h] of these 10: 0, so no fill becomes SKIPPED and the search set stays 82 trades.
+# Ledger / recipes: every recipe in recipes/ has max_hold_h 36; no trial changed it.
+# Risk: by the cap all ten had already given back part of their mfe; a longer hold can give back more (one-leg trades
+#   to -1 R, two-leg runners to BE).
+# Change (one field): lifecycle.max_hold_h 36 -> 72. Everything else = e3-i6-s3-regime-1.
+# Falsified if search net avg R < 0.5129 (champion 0.4629 + 0.05), paired lb <= 0, or search n != 82.
+name: e3-i8-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e3-i8-5m-1
+  base: e3-i6-s3-regime-1
+  agent: e2-trade-mgmt
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the base: skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from the base: skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from the base (H-e3-i5-5m-1)
+  session_utc: {start_h: 0, end_h: 21}   # from the base (H-e3-i6-5m-1)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 72         # H-e3-i8-5m-1: was 36; the 10 MAX_HOLD winners all exit at the 36 h cap (432 bars)
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

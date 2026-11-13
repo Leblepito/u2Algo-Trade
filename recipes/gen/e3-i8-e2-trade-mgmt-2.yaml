@@ -1,0 +1,53 @@
+# e2-trade-mgmt improve challenger (H-e3-i8-5m-1), base = new (latest merged recipe e3-i6-comparator-3, 3f14e2a7ff44:
+# e3-i6-s3-regime-1 + lifecycle.be_at_r 0.5). Same single change as e3-i8-e2-trade-mgmt-1: max hold 36 h -> 72 h
+# (u2algo.engine.positions.step MAX_HOLD; exit mechanism only, more room for winners, not a subset cut). Stop, TP1 / TP2,
+# tp1_close_pct, move_sl_to_be, be_at_r, same-bar-stop-first unchanged; the stop is never widened.
+# Evidence on this base (its 5m run research/runs/e3-i6-comparator-3__3f14e2a7ff44__5m.json, search_trades):
+#   search n 83, why SL 26 / BE 49 / TP2 5 / MAX_HOLD 3; the 3 MAX_HOLD trades are shorts with bars_held 432 (= 36 h on
+#   5m), net total 12.543415827229326 R; the longest non-MAX_HOLD trade holds 330 bars. Same-symbol search trades
+#   opening in [close_t, open_t + 72 h] of these 3: 0. Ledger: this base on 5m, search net avg R -0.010305697815648785
+#   (gate: no promotion; be_at_r 0.5 refuted on the 5m champion per the e3-i7 controller notes).
+# Change (one field): lifecycle.max_hold_h 36 -> 72. Everything else = e3-i6-comparator-3.
+# Falsified if search net avg R < 0.5129 (5m champion 0.4629 + 0.05) or paired lb <= 0.
+name: e3-i8-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e3-i8-5m-1
+  base: e3-i6-comparator-3
+  agent: e2-trade-mgmt
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch
+  window_h: 4
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg
+  price: touch
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the base: skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from the base: skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from the base
+  session_utc: {start_h: 0, end_h: 21}   # from the base
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 72         # H-e3-i8-5m-1: was 36; this base's 3 MAX_HOLD trades all exit at the 36 h cap (432 bars)
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5           # from the base (e3-i6-comparator-3)

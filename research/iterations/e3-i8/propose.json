@@ -1,0 +1,54 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i8-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e3-i8-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e3-i8-c1-patterns-1.yaml",
+  "recipes/gen/e3-i8-c1-patterns-2.yaml",
+  "recipes/gen/e3-i8-e1-sizing-1.yaml",
+  "recipes/gen/e3-i8-e1-sizing-2.yaml"
+ ],
+ "parts": [],
+ "hypotheses": [
+  {
+   "id": "H-e3-i8-5m-1",
+   "change": "one field: lifecycle.max_hold_h 36 -> 72; everything else = the base recipe",
+   "loss_share": 0,
+   "rationale": "Category W1 (losses by_why.MAX_HOLD): n 10, all winners, avg_r 3.6298836500198015, net_total_r 35.253340322775045. All 10 exit at bars_held 432, which is exactly the 36 h cap on 5m, and all are shorts. Winners hold a median 188 bars against 26 for losers, and the latest TP2 fill came at 366 bars (0.8472222222222222 of the cap), so the cap binds on the trades that carry the edge. At the cap, the 5 one-leg trades were 2.432 / 1.947 / 8.323 / 7.311 / 3.863 R short of TP1, and the 5 two-leg runners (stop already at entry) were 3.462 / 2.525 / 2.994 / 3.85 / 0.532 R short of TP2. A longer cap changes only these 10 search trades. No loser lasts past 349 bars, and 0 same-symbol search trades open inside the extension window for either 48 or 72 h. A fill while a position is open would be SKIPPED, but none occur, so the search trade set stays the same 82 trades: this is not a subset cut and adds no nested-subset risk. Why 72: it equals 2 x the spec default and matches the 'Hours-Days' hold time for 1:3 to 1:10+ R targets in efloud_reference_videos_analysis.md §8 (Trend Continuation). The MAX_HOLD trades' TP1s lie 2.41-12.86 R out. The value is not fitted: the search outcome cannot be computed without the price path. Downside: by the cap, all ten had already given back 0.158-3.44 R from their mfe. If all ten reversed to their worst (one-leg at -1 R, two-leg runner at BE), search net avg R would fall to 0.04927224342523712. The gate needs +4.1000000000000005 net R over the 82 trades, i.e. champion 0.4629149177175405 + 0.05. Ledger: no trial in research/ledger/iterations.jsonl has ever changed lifecycle.max_hold_h (diff_recipes scan, base vs recipe), so this is fresh. Alternative checked and dropped: lowering tp1_close_pct leaves every exit event unchanged, so it can be re-weighted exactly (at 50 the re-weight reproduces the champion, maxdiff 0.0). At 25 the search net avg R is 0.5123457751406365, below the 0.5129149177175405 target, with paired lb -0.01144869506142628; at 10 the lb is -0.01831791209828213; at 1 it is -0.022439442320395603. It fails the paired criterion at every value tested. Kill criterion: search net avg R < 0.5129149177175405, paired lb <= 0, or search n != 82.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e3-i6-s3-regime-1.yaml",
+    "new": "recipes/gen/e3-i6-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i8-15m-2",
+   "change": "entry.retest null -> true (existing part): the break_window_ob_bb limit fills only from the bar after a closed entry bar that touched the zone's near edge and closed beyond it in the trade direction; everything else = the base recipe",
+   "loss_share": 0.35384615384615387,
+   "rationale": "Never-worked losers are 23 of 65 (loss_share 0.35384615384615387); 15 of them are longs, the side holding 46 of 65 losers. 6 never-worked losers hit SL within 4 bars of the fill (bars_held 0, 0, 1, 1, 2, 4: DOGEUSDT, XRPUSDT, BTCUSDT, ETHUSDT, TRXUSDT, LINKUSDT), meaning the limit filled on a touch the zone did not hold. The champion fills on the first touch with no closed confirmation, which is the c1 'never worked' signature. This is the controller's 15m entry-side pick. It uses a fixed reference rule (C1 break and retest) with no threshold fitted on search, and it moves the fill to after a closed rejection rather than cutting a parameter band, so it is not a re-run of rel_strength (ledger 393/423) or leg_discount (438). It has never run on the htf_wick / break_window_ob_bb line; its only 15m run was the pin_sweep / pre_choch_fvg recipe e3-i6-c1-patterns-1 (ledger line 474, n 25, -0.0011872062847884646), a different trigger and zone. The other non-subset entry change, entry.price ce, lowered search net avg R on a near-identical base (ledger 354 e2-i8-comparator-3 n 99, 0.23979800372572976 -> 351 e2-i9-c2-fvg-ob-2 n 83, 0.14179430110842275), so it is not proposed. Falsified if search net avg R < 0.18185885173172464 + 0.05 or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "c1-patterns",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i6-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i8-3m-2",
+   "change": "tp.min_rr 1.8 -> 2.5 (the nearest_strict target must clear 2.5 R, else RR_LT_MIN); everything else = the base recipe",
+   "loss_share": 0.20202020202020202,
+   "rationale": "Category L8: runner targets below 2.5 R hold 20 of 99 losers. The tp2_r [1.8,2.5) bucket has n 36, 16 winners, 20 losers (14 of them with 0.3 <= mfe_r < 1.0), avg_r -0.0996, avg_net -0.1794 and 8 TP2 hits. It is the worst target bucket: [2.5,3.5) +0.0104, [3.5,5) -0.0300, [5,..) +0.0046. New evidence comes from ledger line 253 (e2-i4-e1-sizing-1, sl.buffer_pct 0.20 -> 0.40 on this base, not promoted). Paired with the champion, it shares 188 trades, and their net fell from 1.0496 to -0.7448 (gross 15.8353 -> 11.0519; 6 losers rescued, 10 winners lost). Its whole search gain of +0.0152 came from the 17 champion trades it dropped via RR_LT_MIN (tp2_r 1.819..2.314, net -8.3215); its 26 added trades net -3.6082. So the wider stop hurt, and the gain was a near-target cut in disguise; min_rr isolates that cut. e1-sizing.md lists tp.min_rr, and no recipe in recipes/ uses 2.5. Other stop options are ruled out: buffer_pct 0.10 has a bound of at most +0.0004 (29 trades drop below min_risk_pct 0.5), and sl.anchor 'level' is a no-op for pin_sweep because _pin_setups leaves Setup.level NaN and sl.stop falls back to ext. Pre-check (subset only, slot refills ignored): kept n 169, net avg -0.0048 against the margin target +0.0145, paired weekly bootstrap q05 -0.0302, so it is projected to miss the margin. min_rr 2.0, 2.2 and 3.0 also miss (-0.0294, -0.0253, -0.0071).",
+   "needs_part": false,
+   "domain_agent": "e1-sizing",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e3-i6-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

@@ -1,0 +1,65 @@
+# c1-patterns improve challenger, 15m (H-e3-i8-15m-2), new base = latest merged recipe e3-i6-comparator-3 (3f14e2a7ff44:
+#   pin_sweep 1h / pre_choch_fvg / sl ext buffer_pct 0.20 / be_at_r 0.5).
+# Hypothesis: break & retest fill confirmation, the same one-field change as e3-i8-c1-patterns-1 on the old base. The
+#   resting limit (here the pre_choch_fvg zone) does not fill on the zone's first touch. A closed 15m bar must first
+#   reach the zone's near edge (long top / short bot, same `reached` test and fill_rule as a fill) and close strictly
+#   beyond it in the trade direction (long close > top, short close < bot): the rejection close. Only from the next
+#   bar on can the unchanged limit fill, within the same expiry_h. A close beyond the far edge before the rejection
+#   cancels the setup (ZONE_BROKEN); a touched setup that never rejects and ends by expiry / TP1 / bias flip counts
+#   NO_REJECTION. Existing part u2algo/parts/entry.py retest_step / retest_end_key; a bar is read only after it closed.
+# Evidence (`python -m u2algo losses research/runs/e3-i6-comparator-3__3f14e2a7ff44__15m.json` and its search_trades):
+#   search n 11, losers 9, avg_net_r -0.05049568910456434; never_worked losers 2, loss_share 0.2222222222222222; one
+#   of them ETHUSDT long SL bars_held 0 mfe_r 0.0 (filled on a touch the zone did not hold). Funnel ARMED 42,
+#   FILLED 30, MISSED 6, EXPIRED 3. Champion signature (old base, e2-i8-e3-guardian-2 run): never_worked 23 of 65
+#   losers, loss_share 0.35384615384615387; 6 of them SL within bars_held <= 4, mfe_r 0.0.
+# Ledger: e3-i6-c1-patterns-1 (b499635f9c8d, pin_sweep / pre_choch_fvg + entry.retest, base e1-i6-s3-regime-2) ran on
+#   15m with search n 25, net avg R -0.0011872062847884646; this base (session_utc, rel_strength, risk band, be_at_r)
+#   with entry.retest has not run.
+# Risk: this base already has search n 11 on 15m (gate 'search n 11 < 30'); the confirmation only removes or delays
+#   fills, so this challenger cannot reach search n >= 30 unless fills move; it is written because the improve
+#   contract asks for one challenger per base.
+# Kill: search net avg R < 0.18185885173172464 + 0.05 (15m champion) or search n < 30.
+# Change (one field): entry.retest null -> true. Everything else = e3-i6-comparator-3.
+name: e3-i8-c1-patterns-2
+meta:
+  hypothesis: H-e3-i8-15m-2
+  base: e3-i6-comparator-3
+  agent: c1-patterns
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep        # from e3-i6-s3-regime-1 (base)
+  tf: 1h                 # from e3-i6-s3-regime-1 (base)
+  swing_len: 5
+  wait_bars: null        # from e3-i6-s3-regime-1 (base)
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m          # from e3-i6-s3-regime-1 (base)
+  disp_bars: 4           # from e3-i6-s3-regime-1 (base)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch            # from e3-i6-s3-regime-1 (base)
+  window_h: 4            # from e3-i6-s3-regime-1 (base)
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg    # from e3-i6-s3-regime-1 (base)
+  price: touch
+  retest: true           # H-e3-i8-15m-2: fill only after a closed rejection bar (NO_REJECTION / ZONE_BROKEN)
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext            # from e3-i6-s3-regime-1 (base)
+  buffer_pct: 0.20       # from e3-i6-s3-regime-1 (base)
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict   # from e3-i6-s3-regime-1 (base)
+  pool: [HTF_LIQ, LIQ, EQ]   # from e3-i6-s3-regime-1 (base)
+  source_tf: 15m         # from e3-i6-s3-regime-1 (base)
+  min_rr: 1.8            # from e3-i6-s3-regime-1 (base)
+filters:                 # bias_1d removed (from e3-i6-s3-regime-1, base)
+  min_risk_pct: 0.5      # from e3-i6-s3-regime-1 (base): skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from e3-i6-s3-regime-1 (base): skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from e3-i6-s3-regime-1 (base)
+  session_utc: {start_h: 0, end_h: 21}   # from e3-i6-s3-regime-1 (base; H-e3-i6-5m-1): no fills on entry bars opening 21:00-23:59 UTC
+lifecycle:               # max_open_same_dir removed (from e3-i6-s3-regime-1, base)
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5           # from e3-i6-e2-trade-mgmt-1 (H-e3-i6-15m-1): stop to entry once a closed post-fill bar trades >= 0.5R before TP1

@@ -1,0 +1,62 @@
+# e3-i8 comparator merge, 3m (H-e3-i8-merge-3m). Reference = 3m champion e1-i6-s3-regime-2
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json), search net avg R -0.03547250319251671 (n 205).
+# Challengers above the reference on search net avg R (3m run JSONs, splits.search.net_avg_r):
+#   e3-i8-c1-patterns-2 0.12402090817130615 (n 109), e3-i8-e1-sizing-1 -0.004812043422840622 (n 169).
+# Below: e3-i8-e2-trade-mgmt-2 -0.03945767721371262 (n 161), e3-i8-e2-trade-mgmt-1 -0.06684308571132866 (n 161),
+#   e3-i8-e1-sizing-2 -0.11139284575692075 (n 133), e3-i8-c1-patterns-1 -0.20285321901964112 (n 33).
+# Base = e3-i8-c1-patterns-2 (highest): its diff fields vs the reference are taken (entry.fvg_body_min, entry.retest,
+#   filters.max_risk_pct, filters.rel_strength, filters.session_utc.end_h, lifecycle.be_at_r, lifecycle.tp1_at_r,
+#   trigger.disp_bars).
+# Added (diff vs the reference, `u2algo diff`):
+#   e3-i8-e1-sizing-1: only diff field tp.min_rr 1.8 -> 2.5, not taken -> adopted (validate passes).
+# Result = e3-i8-c1-patterns-2 + tp.min_rr 2.5.
+#   Risk: min_rr 2.5 was measured on the reference, where tp1_at_r 1.0 makes the nearest_strict pick the runner
+#   target (tp2); the base has tp1_at_r null, so here the 2.5 R floor applies to the pick that is TP1 itself.
+#   e3-i8-e1-sizing-2 (= this base without entry.retest, + tp.min_rr 2.5; `u2algo diff` vs the base: entry.retest
+#   true -> null, tp.min_rr 1.8 -> 2.5) ran search net avg R -0.11139284575692075 (n 133). The base shares 0 search
+#   trades with the reference by (symbol, open_t). Search evidence only: the numeric gate promoted no challenger of
+#   this batch.
+name: e3-i8-comparator-1
+meta:
+  hypothesis: H-e3-i8-merge-3m
+  base: e3-i8-c1-patterns-2
+  agent: comparator
+  merges: [e3-i8-c1-patterns-2, e3-i8-e1-sizing-1]
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: pin_sweep        # from e3-i8-c1-patterns-2 (base)
+  tf: 1h                 # from e3-i8-c1-patterns-2 (base)
+  swing_len: 5
+  wait_bars: null        # from e3-i8-c1-patterns-2 (base)
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m          # from e3-i8-c1-patterns-2 (base)
+  disp_bars: 4           # from e3-i8-c1-patterns-2 (base)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: choch            # from e3-i8-c1-patterns-2 (base)
+  window_h: 4            # from e3-i8-c1-patterns-2 (base)
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: pre_choch_fvg    # from e3-i8-c1-patterns-2 (base)
+  price: touch
+  retest: true           # from e3-i8-c1-patterns-2 (base; H-e3-i8-15m-2): fill only after a closed rejection bar
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: ext            # from e3-i8-c1-patterns-2 (base)
+  buffer_pct: 0.20       # from e3-i8-c1-patterns-2 (base)
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, >=) | nearest_strict (pin tp_ob_bb, >)
+  pick: nearest_strict   # from e3-i8-c1-patterns-2 (base)
+  pool: [HTF_LIQ, LIQ, EQ]   # from e3-i8-c1-patterns-2 (base)
+  source_tf: 15m         # from e3-i8-c1-patterns-2 (base)
+  min_rr: 2.5            # from e3-i8-e1-sizing-1 (H-e3-i8-3m-2): picked target must clear 2.5 R, else RR_LT_MIN
+filters:
+  min_risk_pct: 0.5      # from e3-i8-c1-patterns-2 (base): skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from e3-i8-c1-patterns-2 (base): skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from e3-i8-c1-patterns-2 (base)
+  session_utc: {start_h: 0, end_h: 21}   # from e3-i8-c1-patterns-2 (base): no fills on entry bars opening 21:00-23:59 UTC
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  be_at_r: 0.5           # from e3-i8-c1-patterns-2 (base): stop to entry once a closed post-fill bar trades >= 0.5R before TP1
