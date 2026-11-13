@@ -43,7 +43,10 @@ Plan D (`docs/superpowers/plans/2026-11-12-plan-d-testnet-execution.md`). One mo
 orders: LIMIT GTC entry; once it fills, a reduce-only STOP_MARKET (mark price) and reduce-only TP limits; the stop to
 break-even after TP1; a reduce-only market close at max hold. Risk: 0.5 % of the USDT wallet balance per trade, at most
 2 trades resting or open, one per symbol, isolated margin, leverage 5. A day's realized loss of 2 % of its start balance
-stops new entries until 00:00 UTC. It reconciles with the exchange at every wake and every 30 s in between. Mainnet
+stops new entries until 00:00 UTC. It reconciles with the exchange at every wake and every 30 s in between. A filled
+position that has had no standing stop for 5 min is closed at market (alerted). An entry whose request ended with an
+unknown outcome (a timeout, a 5XX) is never sent again: it is protected if it shows up, else cancelled at the expiry
+backstop. Mainnet
 stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json` (Phase 3), and Plan D creates neither.
 
 1. **Keys.** Log in at demo.binance.com → Demo Trading → API Management and create an API key. Keys from
@@ -52,14 +55,19 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    account switched to hedge mode while it runs gets every entry skipped and alerted. Use this demo account only for
    `exec-15m`. The orphan sweep cancels every open `u2a-` order that its state does not track, and it alerts every
    position in its symbols that no trade of its own holds.
-2. **Add the keys to `.env`** without echoing them or putting them in the shell history. Paste the key, Enter, then
-   the secret, Enter:
+2. **Put the keys in `.env.testnet`**, the service's own env file. The paper services read `.env` and never get the
+   keys. `.env.testnet` is gitignored and kept out of the image's build context (`.dockerignore`). Create it readable
+   by its owner only, copy the Telegram settings into it, then add the keys without echoing them or putting them in
+   the shell history (paste the key, Enter, then the secret, Enter). The last line removes keys an earlier setup put
+   in `.env`:
 
    ```sh
    cd /opt/u2Algo-Trade
+   install -m 600 /dev/null .env.testnet
+   grep '^TELEGRAM_' .env >> .env.testnet
    read -rs K && read -rs S && \
-     printf 'BINANCE_TESTNET_API_KEY=%s\nBINANCE_TESTNET_API_SECRET=%s\n' "$K" "$S" >> .env; unset K S
-   chmod 600 .env
+     printf 'BINANCE_TESTNET_API_KEY=%s\nBINANCE_TESTNET_API_SECRET=%s\n' "$K" "$S" >> .env.testnet; unset K S
+   sed -i '/^BINANCE_TESTNET_/d' .env
    ```
 
 3. **Start.** `--build` rebuilds `u2algo:latest` with ccxt. The paper services keep their running containers until their
@@ -67,7 +75,7 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    `--remove-orphans`.
 
    ```sh
-   docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
+   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet up -d --build
    ```
 
 4. **Check.** At start the service reads the wallet balance and prepares every symbol (isolated margin, leverage 5).
@@ -100,7 +108,7 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
    loses no event: the next start hands the executor whatever the killed wake recorded.
 
    ```sh
-   git pull && docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
+   git pull && docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet up -d --build
    ```
 
 6. **Stop.** Any stop longer than a restart needs a second command, because a stopped service leaves its orders and
@@ -118,7 +126,7 @@ stays locked: it needs `U2ALGO_ALLOW_MAINNET` and `deploy/mainnet-approved.json`
 
    ```sh
    docker compose -f deploy/docker-compose.testnet.yml rm -sf exec-15m              # its volume u2algo_exec is kept
-   docker compose -f deploy/docker-compose.testnet.yml --env-file .env run --rm exec-15m \
+   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet run --rm exec-15m \
      python -m u2algo.runner cancel-entries
    ```
 

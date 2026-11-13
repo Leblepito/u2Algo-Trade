@@ -8,12 +8,15 @@
   ``armed_t`` (the ARMED's ``t``, the open ms of its bar: the entry's expiry backstop runs from it), ``created_at``
   (ms the ARMED was handled), ``note`` (why a trade was skipped, or how a closure was valued) and ``flat_at`` (ms of a
   flat position read that the trade's own exit fills do not explain, NULL once the position reads again: the closure
-  is booked only on a flat read some time later). ``status``: ``resting`` (entry working, nothing filled) → ``open``
-  (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``; ``skipped``.
+  is booked only on a flat read some time later) and ``naked_at`` (ms since which no stop of the trade stands for its
+  whole position, NULL while one does: at ``UNPROTECTED_CLOSE_S`` the executor closes it at market). ``status``:
+  ``resting`` (entry working, nothing filled) → ``open`` (a fill) → ``tp1`` → ``closed``; ``resting`` → ``cancelled``;
+  ``skipped``.
 - ``orders``: every order the executor creates, written before it is sent. ``cid`` = ``client_id(trade id, leg)`` for
   the first order of a leg and ``client_id(f"{trade id}#{n}", leg)`` for its n-th replacement, so a client id names
   one order for good (``Exchange``). ``active``: the executor wants it on the book (the orphan sweep leaves it alone);
-  ``sent``: a request for it has gone out (look it up before sending it again).
+  ``sent``: a request for it has gone out and may have placed it (look it up before sending it again; set back to 0
+  on a definite refusal); ``unknown_at``: ms of a send whose outcome the exchange left unknown (``OutcomeUnknown``).
 - ``days``: ``start_balance`` (the wallet balance at the day's first wake), ``realized`` (the PnL of the trades closed
   that day, as last summed), ``halted_at`` (ms the kill switch fired, NULL otherwise).
 """
@@ -31,16 +34,17 @@ CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, di
                                    tp2 REAL, filled_qty REAL NOT NULL DEFAULT 0, opened_at INTEGER,
                                    closed_at INTEGER, pnl_usdt REAL, limit_px REAL NOT NULL,
                                    armed_t INTEGER NOT NULL, created_at INTEGER NOT NULL, note TEXT,
-                                   flat_at INTEGER);
+                                   flat_at INTEGER, naked_at INTEGER);
 CREATE TABLE IF NOT EXISTS orders (cid TEXT PRIMARY KEY, trade_id TEXT NOT NULL, leg TEXT NOT NULL, side TEXT NOT NULL,
                                    qty REAL NOT NULL, price REAL, active INTEGER NOT NULL DEFAULT 1,
-                                   sent INTEGER NOT NULL DEFAULT 0);
+                                   sent INTEGER NOT NULL DEFAULT 0, unknown_at INTEGER);
 CREATE TABLE IF NOT EXISTS days (utc_day TEXT PRIMARY KEY, start_balance REAL NOT NULL,
                                  realized REAL NOT NULL DEFAULT 0, halted_at INTEGER);
 """
 DEFAULT_PATH = Path("state/exec.sqlite")        # under the runner's working directory
-TRADE_FIELDS = frozenset({"status", "filled_qty", "opened_at", "closed_at", "pnl_usdt", "note", "flat_at"})
-ORDER_FIELDS = frozenset({"active", "sent"})
+TRADE_FIELDS = frozenset({"status", "filled_qty", "opened_at", "closed_at", "pnl_usdt", "note", "flat_at",
+                          "naked_at"})
+ORDER_FIELDS = frozenset({"active", "sent", "unknown_at"})
 DAY_FIELDS = frozenset({"realized", "halted_at"})
 
 
@@ -112,7 +116,7 @@ class ExecStore:
         self.db.execute("INSERT INTO orders (cid, trade_id, leg, side, qty, price) VALUES (?, ?, ?, ?, ?, ?)",
                         (cid, trade_id, leg, side, qty, price))
         return {"cid": cid, "trade_id": trade_id, "leg": leg, "side": side, "qty": qty, "price": price, "active": 1,
-                "sent": 0}
+                "sent": 0, "unknown_at": None}
 
     def add_order(self, trade_id: str, leg: str, side: str, qty: float, price: Optional[float]) -> dict:
         """A new active order of ``leg`` under a client id never used before; its row."""

@@ -13,6 +13,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -102,7 +103,7 @@ def _fetch_month(symbol: str, interval: str, month_start: int, month_end: int, n
 
 def _write_atomic(df: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")   # PID 1 in every container
     df.to_parquet(tmp)
     os.replace(tmp, path)
 

@@ -1,11 +1,12 @@
 # Phase 2 (Binance USD-M testnet = Binance Demo Trading, demo-fapi.binance.com): the paper-15m candidate replayed with
 # real testnet orders (python -m u2algo.runner --exec testnet; plan D). Same image and compose project as the paper
-# services (deploy/docker-compose.paper.yml). Keys: BINANCE_TESTNET_API_KEY / BINANCE_TESTNET_API_SECRET in ../.env;
-# without them the service exits 2 naming them (also exit 2: keys the exchange refuses, an account in hedge mode).
+# services (deploy/docker-compose.paper.yml). Keys: BINANCE_TESTNET_API_KEY / BINANCE_TESTNET_API_SECRET (and
+# TELEGRAM_* for its alerts) in ../.env.testnet, its own file: the paper services read ../.env and never get the keys.
+# Without them the service exits 2 naming them (also exit 2: keys the exchange refuses, an account in hedge mode).
 # Mainnet stays locked. Run from /opt/u2Algo-Trade (docs/deploy-vps.md):
-#   docker compose -f deploy/docker-compose.testnet.yml --env-file .env up -d --build
+#   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet up -d --build
 # Stopping it for longer than a restart: rm -sf exec-15m, then cancel its resting entries (docs/deploy-vps.md, Stop):
-#   docker compose -f deploy/docker-compose.testnet.yml --env-file .env run --rm exec-15m \
+#   docker compose -f deploy/docker-compose.testnet.yml --env-file .env.testnet run --rm exec-15m \
 #     python -m u2algo.runner cancel-entries
 # State: its own volume at /state/exec-15m (state/paper.sqlite + state/exec.sqlite), seeded from the image's
 # u2algo-owned directory on first use; the paper services' state volume predates that directory. Kline cache: shared.
@@ -14,7 +15,7 @@ services:
   exec-15m:
     image: u2algo:latest
     build: {context: .., dockerfile: Dockerfile}
-    env_file: ../.env
+    env_file: ../.env.testnet
     working_dir: /state/exec-15m
     command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/gen/e2-i8-s2-levels-1.yaml", "--tf", "15m",
               "--exec", "testnet"]

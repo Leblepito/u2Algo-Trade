@@ -202,3 +202,20 @@ def test_http_get_json_retries_dropped_connection(monkeypatch):
     monkeypatch.setattr(K.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(K.time, "sleep", lambda s: None)
     assert K._http_get_json("http://x") == [] and calls["n"] == 2
+
+
+def test_two_writers_of_one_month_never_share_a_temp_file(tmp_path, monkeypatch):
+    # python is PID 1 in every container and the containers share the cache volume: the pid alone tells no writer apart
+    seen, real = [], pd.DataFrame.to_parquet
+
+    def to_parquet(self, path, *args, **kw):
+        seen.append(Path(path))
+        return real(self, path, *args, **kw)
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", to_parquet)
+    monkeypatch.setattr(K.os, "getpid", lambda: 1)
+    target = tmp_path / "BTCUSDT" / "1d" / "2023-01.parquet"
+    for _ in range(2):
+        K._write_atomic(pd.DataFrame({"open": [1.0]}), target)
+    assert len(seen) == 2 and seen[0] != seen[1]
+    assert all(t.parent == target.parent and t.name.startswith(target.name) and t.name.endswith(".tmp") for t in seen)
+    assert target.exists() and not list(target.parent.glob("*.tmp"))

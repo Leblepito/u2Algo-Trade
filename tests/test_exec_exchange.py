@@ -20,6 +20,7 @@ from u2algo.exec.exchange import (
     HedgeMode,
     MainnetLocked,
     MissingCredentials,
+    OutcomeUnknown,
     StopWouldTrigger,
     client_id,
     connect,
@@ -57,7 +58,19 @@ class FakeMarginModeAlreadySet(FakeCcxtError):
     pass
 
 
-class FakeRequestTimeout(FakeCcxtError):
+class FakeNetworkError(Exception):                      # ccxt: NetworkError is not an ExchangeError
+    pass
+
+
+class FakeRequestTimeout(FakeNetworkError):
+    pass
+
+
+class FakeDDoSProtection(FakeNetworkError):
+    pass
+
+
+class FakeInvalidNonce(FakeNetworkError):
     pass
 
 
@@ -144,6 +157,10 @@ def fake_ccxt(monkeypatch):
     mod = types.ModuleType("ccxt")
     mod.binanceusdm = FakeUsdm
     mod.BaseError = FakeCcxtError
+    mod.ExchangeError = FakeCcxtError
+    mod.NetworkError = FakeNetworkError
+    mod.DDoSProtection = FakeDDoSProtection
+    mod.InvalidNonce = FakeInvalidNonce
     mod.OrderNotFound = FakeOrderNotFound
     mod.MarginModeAlreadySet = FakeMarginModeAlreadySet
     mod.OrderImmediatelyFillable = FakeOrderImmediatelyFillable
@@ -743,9 +760,11 @@ def http_ex(monkeypatch):
     def place(make, p):
         """POST an order. Binance refuses a client id only while its order is open (-4116). ``state["post"]``:
         ``"timeout"`` / ``"-1007"`` = the order lands but the answer is lost / unknown; ``"lost"`` = a timeout and
-        nothing lands; a dict = a rejection."""
+        nothing lands; a dict = a rejection; a tuple = (HTTP status, body), and nothing lands."""
         cid = p.get("clientAlgoId") or p.get("newClientOrderId")
         how = state["post"]
+        if isinstance(how, tuple):
+            return _Resp(*how)
         if isinstance(how, dict):
             return _Resp(400, how)
         if how == "lost":
@@ -905,6 +924,56 @@ def test_real_ccxt_rejected_order_raises(http_ex):
     with pytest.raises(ExchangeError, match="-2019"):
         http_ex.place_stop_market("BTCUSDT", "sell", 59000.0, 0.002, SL)
     assert http_ex.state["orders"] == {}
+
+
+@pytest.mark.parametrize("how", [
+    "lost",
+    (503, {"code": -1007, "msg": "Timeout waiting for response from backend server. Send status unknown; execution "
+                                 "status unknown."}),
+    (503, {"msg": "Unknown error, please check your request or try again later."}),
+    (500, {"code": -1006, "msg": "An unexpected response was received from the message bus. Execution status "
+                                 "unknown."}),
+], ids=["timeout", "-1007", "503-unknown", "-1006"])
+def test_real_ccxt_an_order_of_unknown_outcome_is_outcome_unknown(http_ex, how):
+    # Binance: "the API request is successfully sent but not get a response ... the execution status is UNKNOWN"
+    http_ex.state["post"] = how
+    with pytest.raises(OutcomeUnknown):
+        http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert http_ex.state["orders"] == {}                          # not found by the lookup that follows either
+
+
+@pytest.mark.parametrize("how", [
+    {"code": -2019, "msg": "Margin is insufficient."},
+    (429, {"code": -1003, "msg": "Too many requests; current limit is 2400 requests per minute."}),
+    {"code": -1021, "msg": "Timestamp for this request is outside of the recvWindow."},
+], ids=["-2019", "rate-limit", "-1021"])
+def test_real_ccxt_a_refused_order_is_not_outcome_unknown(http_ex, how):
+    http_ex.state["post"] = how
+    with pytest.raises(ExchangeError) as e:
+        http_ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert not isinstance(e.value, OutcomeUnknown)
+
+
+def test_a_timeout_is_outcome_unknown_and_a_refusal_is_not(ex):
+    ex._x.answers["create_order"] = FakeRequestTimeout("binanceusdm POST https://demo-fapi.binance.com timed out")
+    with pytest.raises(OutcomeUnknown):
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    ex._x.answers["create_order"] = FakeCcxtError("-2019 Margin is insufficient.")
+    with pytest.raises(ExchangeError) as e:
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
+    assert not isinstance(e.value, OutcomeUnknown)
+
+
+@pytest.mark.parametrize("text", [
+    'binanceusdm {"code":-1007,"msg":"Timeout waiting for response from backend server."}',
+    "binanceusdm 503 Unknown error, please check your request or try again later.",
+    'binanceusdm {"code":-1006,"msg":"An unexpected response was received. Execution status unknown."}',
+], ids=["-1007", "503-unknown", "-1006"])
+def test_an_exchange_error_that_says_the_outcome_is_unknown_is_outcome_unknown(ex, text):
+    # whatever class ccxt picks for it (a version that maps these codes to an ExchangeError, say)
+    ex._x.answers["create_order"] = FakeCcxtError(text)
+    with pytest.raises(OutcomeUnknown):
+        ex.place_limit("BTCUSDT", "buy", 0.002, 60000.0, E)
 
 
 SL_2021 = "u2a-2021abdb2cd11cd8-sl"                    # client_id("BTCUSDT:ARMED:1790319600000:1", "sl")
@@ -1073,14 +1142,15 @@ def test_real_ccxt_futures_sandbox_is_refused_per_request(monkeypatch):
     assert sent == ["testnet.binancefuture.com"]
 
 
-def test_exec_extra_needs_ccxt_with_client_ids_on_algo_orders():
-    # ccxt < 4.5.85 does not send our client id as clientAlgoId on stops; < 4.5.7 has no enable_demo_trading
+def test_exec_extra_pins_the_ccxt_the_adapter_was_tested_with():
+    # ccxt < 4.5.85 does not send our client id as clientAlgoId on stops; < 4.5.7 has no enable_demo_trading. The
+    # adapter also leans on version details (the demo host map, error classes and texts), so the image pins 4.5.92.
     import tomllib
     from pathlib import Path
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-    assert project["project"]["optional-dependencies"]["exec"] == ["ccxt>=4.5.85"]
+    assert project["project"]["optional-dependencies"]["exec"] == ["ccxt==4.5.92"]
     ccxt = pytest.importorskip("ccxt")
-    assert tuple(int(v) for v in ccxt.__version__.split(".")[:3]) >= (4, 5, 85)
+    assert ccxt.__version__ == "4.5.92"
 
 
 # --- FakeExchange semantics -------------------------------------------------------------------------------------------

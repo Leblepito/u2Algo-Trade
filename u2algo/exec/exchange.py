@@ -11,7 +11,8 @@
   but it refuses every private request there, calling it deprecated, unless ``options.disableFuturesSandboxWarning``
   is set. So ``CcxtUsdm`` calls ``enable_demo_trading(True)`` instead (plan D, Task 3 amendment) and refuses to start
   (``MainnetLocked``) unless every API host it would use is a Binance ``demo-`` host. ccxt is built with
-  ``defaultType: "future"`` (singular: USD-M) and must be ≥ 4.5.85 (our client id on stops, as ``clientAlgoId``).
+  ``defaultType: "future"`` (singular: USD-M) and must be ≥ 4.5.85 (our client id on stops, as ``clientAlgoId``);
+  the ``exec`` extra pins 4.5.92, the version these tests ran against.
 - Stops (``STOP_MARKET``, ``reduceOnly``, ``workingType: MARK_PRICE``) go through Binance's Algo Order API, which
   Binance requires for conditional orders (error -4120 otherwise); ccxt routes them there and keys them by
   ``clientAlgoId``. ``order`` and ``cancel`` look a stop up there by its client id's leg (``-sl`` / ``-be``), so
@@ -32,7 +33,10 @@
   (or a position mode it cannot read) is ``HedgeMode``, the one ``ExchangeError`` of ``prepare`` that holds for the
   whole account: the runner refuses to start on it, and on no other ``prepare`` failure.
 - ``place_*`` is idempotent per client id (see ``Exchange``): a failed request is followed by a lookup, and the
-  entry is also looked up before it is sent.
+  entry is also looked up before it is sent. A failure that leaves the order's fate open (a timeout, a dropped
+  connection, a 5XX, Binance -1000 / -1006 / -1007 or "execution status unknown") and that the lookup does not
+  resolve is ``OutcomeUnknown``: Binance may still have it queued while its lookups answer -2013. A refusal with an
+  error code (ccxt ``ExchangeError``), a rate limit or a bad timestamp is a plain ``ExchangeError``: nothing placed.
 - ``cancel`` is idempotent: when Binance refuses it (unknown, filled or already cancelled), the order is looked up and
   only a still-open order is an error. ``order`` maps ccxt's ``expired`` / ``rejected`` to ``"canceled"``.
 - ``balance_usdt`` is the futures USDT *wallet* balance (``walletBalance``, no unrealized PnL). ``position`` is the
@@ -76,6 +80,8 @@ _CID_RE = re.compile(r"^[.A-Z:/a-z0-9_-]{1,36}$")         # Binance newClientOrd
 _SYMBOL_RE = re.compile(r"^([A-Z0-9]+)USDT$")
 _URL_QUERY_RE = re.compile(r"(https?://[^\s?]+)\?\S*")      # ccxt quotes the request URL in its network errors
 _STOP_CROSSED_RE = re.compile(r'"code"\s*:\s*-2021\b')  # Binance's answer: {"code":-2021,"msg":"Order would ..."}
+_OUTCOME_UNKNOWN_RE = re.compile(                          # Binance: the order may or may not have been placed
+    r'"code"\s*:\s*-100[67]\b|execution status unknown|unknown error, please check your request', re.I)
 _STATUS = {"open": "open", "closed": "closed", "canceled": "canceled", "expired": "canceled", "rejected": "canceled"}
 _HTTP_LOG = logging.getLogger("u2algo.exec.ccxt")           # ccxt's request/response debug log carries the API key
 _HTTP_LOG.setLevel(logging.INFO)
@@ -91,6 +97,11 @@ class MissingCredentials(RuntimeError):
 
 class ExchangeError(RuntimeError):
     """The exchange refused or failed a request (message redacted)."""
+
+
+class OutcomeUnknown(ExchangeError):
+    """``place_*``: the request failed in a way that says nothing about the order (a timeout, a dropped connection, a
+    5XX, Binance "execution status unknown"), and the lookup that followed did not find it: it may still be queued."""
 
 
 class StopWouldTrigger(ExchangeError):
@@ -123,6 +134,8 @@ class Exchange(Protocol):
     So, after a failed ``place_*``, the caller retries on a later wake (an order can take a moment to show up). For a
     reduce-only leg it calls ``order(client_id)`` first and places only if that is ``None`` (Binance answers an
     unknown id, stops included, with -2013: ``None``). A stop the price already crossed raises ``StopWouldTrigger``.
+    A failure whose outcome is unknown raises ``OutcomeUnknown``: the order may still show up, so the caller sends an
+    entry again only after a plain ``ExchangeError`` (a definite refusal).
     """
 
     def balance_usdt(self) -> float: ...
@@ -293,6 +306,15 @@ class CcxtUsdm:
             t["price"] = float(self._x.price_to_precision(sym, price))
         return t
 
+    def _outcome_unknown(self, e: Exception) -> bool:
+        """Whether a failed request may still have placed the order. Definite: Binance refused it with an error code
+        (ccxt ``ExchangeError``), a rate limit (``DDoSProtection``) or a bad timestamp (``InvalidNonce``), unless the
+        answer itself says the execution status is unknown. Anything else (a timeout, a dropped connection, a 5XX,
+        -1000 / -1006 / -1007, an answer ccxt cannot read) is unknown."""
+        c = self._ccxt
+        return (_OUTCOME_UNKNOWN_RE.search(str(e)) is not None
+                or not isinstance(e, (c.ExchangeError, c.DDoSProtection, c.InvalidNonce)))
+
     def _create(self, symbol: str, type_: str, side: str, qty: float, price: float | None, params: dict) -> str:
         """Idempotent per client id, as ``Exchange`` describes; ``price`` is the trigger price for a stop."""
         sym = to_ccxt_symbol(symbol)
@@ -310,8 +332,8 @@ class CcxtUsdm:
         except Exception as e:  # noqa: BLE001 — redacted below; the order may exist all the same (a timeout)
             crossed = type_ == "STOP_MARKET" and (isinstance(e, self._ccxt.OrderImmediatelyFillable)
                                                   or _STOP_CROSSED_RE.search(str(e)) is not None)
-            failure = (StopWouldTrigger if crossed else ExchangeError)(
-                self._redact(f"place {cid}: {type(e).__name__}: {e}"))
+            kind = StopWouldTrigger if crossed else OutcomeUnknown if self._outcome_unknown(e) else ExchangeError
+            failure = kind(self._redact(f"place {cid}: {type(e).__name__}: {e}"))
         try:
             o = self._lookup(sym, cid)
             landed = (o is not None and (_STATUS.get(o.get("status")) in ("open", "closed")

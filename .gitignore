@@ -8,3 +8,4 @@ research/runs/
 research/runs-kronos/
 *.egg-info/
 .env
+.env.testnet

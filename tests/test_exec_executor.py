@@ -7,12 +7,13 @@ follow, per-trade failure isolation).
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from u2algo.exec.exchange import ExchangeError, client_id
-from u2algo.exec.executor import Executor
+from u2algo.exec.exchange import ExchangeError, OutcomeUnknown, client_id
+from u2algo.exec.executor import UNKNOWN_GRACE_MS, UNPROTECTED_CLOSE_S, Executor
 from u2algo.exec.fake import FakeExchange
 from u2algo.exec.store import DEFAULT_PATH, ExecStore
 from u2algo.recipe import load_recipe
@@ -42,12 +43,15 @@ class Outbox:
 
 
 class Flaky:
-    """``FakeExchange`` that logs every ``place_*`` / ``order`` call and can fail the next placement of a leg:
-    ``"lost"`` (nothing lands) or ``"landed"`` (the order lands and the answer is lost, as on a timeout). ``rejects``
-    (leg → Binance message) rejects every placement of a leg until it is removed (nothing lands)."""
+    """``FakeExchange`` that logs every ``place_*`` / ``order`` / ``cancel`` call and can fail the next placement of a
+    leg. Timeouts raise ``OutcomeUnknown``: ``"lost"`` (nothing lands), ``"landed"`` (the order lands, the answer is
+    lost) or ``"queued"`` (Binance's 503 "execution status unknown": lookups do not see it until ``land(cid)``, and a
+    send of the same id meanwhile lands it and is taken as a second order, since Binance refuses an id only while its
+    order is open). ``"rejected"`` is a definite refusal (``ExchangeError``, nothing lands). ``rejects`` (leg →
+    Binance message) rejects every placement of a leg until it is removed."""
 
     def __init__(self, fx: FakeExchange):
-        self.fx, self.calls, self.failures, self.rejects = fx, [], {}, {}
+        self.fx, self.calls, self.failures, self.rejects, self.queued = fx, [], {}, {}, {}
 
     def __getattr__(self, name):
         return getattr(self.fx, name)
@@ -58,17 +62,34 @@ class Flaky:
     def sent(self, cid: str) -> int:
         return self.calls.count(("place", cid))
 
+    def land(self, cid: str) -> None:
+        self.queued.pop(cid)()
+
     def _place(self, cid, call):
         self.calls.append(("place", cid))
         leg = cid.rsplit("-", 1)[-1]
         if leg in self.rejects:
             raise ExchangeError(f"place {cid}: {self.rejects[leg]}")
+        if cid in self.queued:                                # the queued original lands as the retry goes out ...
+            self.land(cid)
+            self.fx.orders[f"{cid}#original"] = self.fx.orders.pop(cid)   # ... and the retry is a new order
         how = self.failures.pop(leg, None)
+        if how == "queued":
+            self.queued[cid] = call
+            raise OutcomeUnknown(f"place {cid}: ExchangeNotAvailable: 503 Unknown error, please check your request "
+                                 f"or try again later.")
+        if how == "rejected":
+            raise ExchangeError(f"place {cid}: InsufficientFunds: -2019 Margin is insufficient.")
         if how == "landed":
             call()
         if how:
-            raise ExchangeError(f"place {cid}: RequestTimeout: read timed out")
+            raise OutcomeUnknown(f"place {cid}: RequestTimeout: read timed out")
         return call()
+
+    def cancel(self, symbol, client_id):
+        self.calls.append(("cancel", client_id))
+        self.queued.pop(client_id, None)                      # a cancel by id reaches a queued order too
+        return self.fx.cancel(symbol, client_id)
 
     def place_limit(self, symbol, side, qty, price, client_id, reduce_only=False):
         return self._place(client_id, lambda: self.fx.place_limit(symbol, side, qty, price, client_id, reduce_only))
@@ -81,7 +102,7 @@ class Flaky:
 
     def order(self, symbol, client_id):
         self.calls.append(("order", client_id))
-        return self.fx.order(symbol, client_id)
+        return None if client_id in self.queued else self.fx.order(symbol, client_id)
 
 
 class Env:
@@ -526,9 +547,9 @@ def test_an_entry_that_landed_despite_an_error_is_not_sent_again_after_its_fill(
     assert status(env, cid(a, "sl")) == "open"
 
 
-def test_an_entry_that_did_not_land_is_placed_on_the_next_wake(env):
+def test_an_entry_that_was_refused_is_placed_on_the_next_wake(env):
     a = armed()
-    env.x.fail_next("e", "lost")
+    env.x.fail_next("e", "rejected")                          # a definite refusal: nothing on the exchange
     env.ex.on_events([a])
     assert cid(a, "e") not in env.fx.orders and env.trade(a)["status"] == "resting"
     env.ex.reconcile()
@@ -694,8 +715,8 @@ def test_the_sweep_alerts_an_untracked_position_with_no_u2a_stop_on_every_wake(m
 
 def test_an_entry_resent_by_reconcile_that_fills_on_placement_is_protected_at_once(env):
     a = armed()
-    env.x.fail_next("e", "lost")
-    env.ex.on_events([a])                                     # the entry did not land
+    env.x.fail_next("e", "rejected")
+    env.ex.on_events([a])                                     # the entry was refused
     env.fx.set_mark(SYM, 99.5)                                # below the long limit: it fills when it is sent again
     env.ex.reconcile()
     assert env.x.sent(cid(a, "e")) == 2 and env.fx.position(SYM) == (50.0, 100.0)
@@ -1232,3 +1253,193 @@ def test_an_entry_recorded_but_never_sent_is_dropped_by_its_cancelled(env):
     env.ex.reconcile()
     assert cid(a, "e") not in env.fx.orders and ("place", cid(a, "e")) not in env.x.calls
     assert env.trade(a)["status"] == "cancelled"
+
+
+# --- review fixes, round 2 (2026-11-13) ------------------------------------------------------------------------------
+
+# an entry is sent again only after a definite refusal: one of unknown outcome (or sent fine) is only looked up
+
+def test_an_entry_of_unknown_outcome_is_not_sent_again_and_is_protected_once_it_shows(env):
+    a = armed()
+    env.fx.set_mark(SYM, 99.5)                                # the long limit at 100 fills as soon as it lands
+    env.x.fail_next("e", "queued")                            # 503 "execution status unknown"; lookups: -2013
+    env.ex.on_events([a])
+    for _ in range(3):                                        # the same wake's reconcile, then 30 s polls
+        env.ex.reconcile()
+        env.clock.t += 30 * SEC
+    assert env.x.sent(cid(a, "e")) == 1 and env.fx.position(SYM) == (0.0, 0.0)   # never 2 x the risk
+    assert env.trade(a)["status"] == "resting"
+    assert [m for m in alerts(env, "unknown") if cid(a, "e") in m]
+    env.x.land(cid(a, "e"))                                   # it shows, and fills
+    env.ex.reconcile()
+    assert env.fx.position(SYM) == (50.0, 100.0) and env.x.sent(cid(a, "e")) == 1
+    assert terms(env, cid(a, "sl")) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+
+
+def test_an_entry_of_unknown_outcome_holds_its_slot_and_is_cancelled_by_id_at_the_backstop(env):
+    a = armed()
+    env.x.fail_next("e", "queued")
+    env.ex.on_events([a])
+    env.ex.reconcile()
+    b = armed(t=a["t"] + 15 * MIN, limit=99.0, sl=98.0, tp1=100.5, tp2=101.0)
+    c, d = armed(SYM2), armed(SYM3)
+    env.ex.on_events([b, c, d])                               # it may be working: it keeps its symbol and its slot
+    assert env.trade(b)["note"] == "SYMBOL_BUSY" and env.trade(d)["note"] == "MAX_CONCURRENT"
+    env.clock.t = a["t"] + 25 * HOUR                          # the backstop: cancelled by id, never sent again
+    env.ex.reconcile()
+    assert ("cancel", cid(a, "e")) in env.x.calls and env.x.sent(cid(a, "e")) == 1
+    assert env.trade(a)["status"] == "cancelled" and cid(a, "e") not in env.x.queued
+
+
+def test_an_entry_sent_without_error_is_not_sent_again_when_its_lookup_comes_back_empty(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", lambda s, c: None if c == cid(a, "e") else real(s, c))
+    for _ in range(3):
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()
+    assert env.x.sent(cid(a, "e")) == 1 and env.trade(a)["status"] == "resting"
+
+
+def test_a_target_of_unknown_outcome_waits_a_grace_period_before_it_is_sent_again(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.fail_next("t2", "lost")                             # a timeout: maybe placed, the lookups do not show it
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()
+    env.clock.t += UNKNOWN_GRACE_MS - 1
+    env.ex.reconcile()
+    assert env.x.sent(cid(a, "t2")) == 1 and cid(a, "t2") not in env.fx.orders
+    env.clock.t += 1
+    env.ex.reconcile()                                        # still not seen after the grace: sent again
+    assert env.x.sent(cid(a, "t2")) == 2 and status(env, cid(a, "t2")) == "open"
+
+
+# exact target sums; bounded lookups when a trade closes
+
+def test_a_fill_whose_target_split_sums_below_it_in_floats_is_not_rebuilt(env):
+    a = armed(limit=100_000.0, sl=97_620.0, tp1=103_000.0, tp2=104_000.0)   # 50 USDT risk / 2 380: 0.021
+    env.fx.set_mark(SYM, 100_500.0)
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 0.021, 100_000.0)                # TP1 0.01 + TP2 0.011 = 0.020999... in floats
+    env.ex.reconcile()
+    placed = [c for c in env.x.calls if c[0] == "place"]
+    for _ in range(20):
+        env.clock.t += 30 * SEC
+        env.ex.reconcile()
+    assert [c for c in env.x.calls if c[0] == "place"] == placed
+    assert len(env.store.orders(tid(a), ("t1", "t2"))) == 2
+
+
+def test_the_closing_reconcile_looks_each_order_up_at_most_twice(env):
+    a = filled(env)                                           # SL, TP1, TP2
+    env.fx.set_mark(SYM, 98.9)                                # the stop fires
+    start = len(env.x.calls)
+    env.ex.reconcile()
+    assert env.trade(a)["status"] == "closed"
+    looked = Counter(c for k, c in env.x.calls[start:] if k == "order")
+    assert max(looked.values()) <= 2 and looked[cid(a, "sl")] == 1     # a done order is read once
+
+
+# a position whose stop does not stand for UNPROTECTED_CLOSE_S is closed at market
+
+REFUSED = 'binance {"code":-2019,"msg":"Margin is insufficient."}'
+
+
+def test_a_position_whose_stop_keeps_failing_is_closed_at_market(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.rejects["sl"] = REFUSED                             # refused on every try
+    env.fx.set_mark(SYM, 100.0)                               # filled
+    start = env.clock.t
+    env.ex.reconcile()
+    assert env.trade(a)["naked_at"] == start
+    env.clock.t = start + UNPROTECTED_CLOSE_S * SEC - 1
+    env.ex.reconcile()
+    assert cid(a, "mh") not in env.fx.orders and env.fx.position(SYM) == (50.0, 100.0)
+    env.clock.t += 1
+    env.ex.reconcile()
+    assert terms(env, cid(a, "mh")) == ("sell", "MARKET", 50.0, None, True, "closed")
+    assert env.fx.position(SYM) == (0.0, 0.0) and env.trade(a)["status"] == "closed"
+    assert [m for m in alerts(env, "closing at market") if SYM in m and "UNPROTECTED" in m]
+
+
+def test_a_stop_that_stands_again_resets_the_unprotected_clock(env):
+    a = armed()
+    env.ex.on_events([a])
+    env.x.rejects["sl"] = REFUSED
+    env.fx.set_mark(SYM, 100.0)
+    env.ex.reconcile()
+    del env.x.rejects["sl"]
+    env.clock.t += 200 * SEC
+    env.ex.reconcile()
+    assert env.trade(a)["naked_at"] is None and status(env, cid(a, "sl")) == "open"
+
+
+def test_an_older_stop_that_still_covers_the_position_holds_off_the_market_close(env):
+    a = filled(env)
+    env.x.rejects["be"] = REFUSED                             # the BE stop never goes ...
+    env.fx.set_mark(SYM, 101.5)                               # ... after TP1; the old stop (50 @ 99) covers the 25 left
+    for _ in range(25):
+        env.ex.reconcile()
+        env.clock.t += 30 * SEC
+    assert cid(a, "mh") not in env.fx.orders and env.trade(a)["status"] == "tp1"
+    assert status(env, cid(a, "sl")) == "open"
+
+
+# the stop never waits on the targets
+
+def test_a_target_lookup_error_never_holds_up_the_stop_resize(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()
+    monkeypatch.setattr(env.fx, "order", failing(env.fx.order, cid(a, "t1"), ExchangeError("order: RequestTimeout")))
+    env.fx.fill(cid(a, "e"), 30.0, 100.0)
+    env.ex.reconcile()
+    assert terms(env, cid(a, "sl", 1)) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+    assert status(env, cid(a, "sl")) == "canceled"
+    assert not [m for m in env.out.sent if f"trade {tid(a)}" in m]
+
+
+def test_a_stop_step_that_raises_is_alerted_unprotected(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.set_mark(SYM, 100.0)
+
+    def broken(*args):
+        raise RuntimeError("stop: a bug")
+    monkeypatch.setattr(env.fx, "place_stop_market", broken)
+    env.ex.reconcile()
+    assert [m for m in alerts(env, "UNPROTECTED") if SYM in m and "RuntimeError" in m]
+    assert cid(a, "t1") not in env.fx.orders
+
+
+def test_an_older_stop_seen_again_resets_the_unprotected_clock(env, monkeypatch):
+    a = filled(env)
+    env.x.rejects["be"] = REFUSED
+    env.fx.set_mark(SYM, 101.5)                               # TP1; the BE stop is refused
+    real = env.fx.order
+    monkeypatch.setattr(env.fx, "order", failing(real, cid(a, "sl"), ExchangeError("order: NetworkError")))
+    env.ex.reconcile()                                        # the old stop cannot be confirmed: the clock runs
+    assert env.trade(a)["naked_at"] == env.clock.t
+    monkeypatch.setattr(env.fx, "order", real)
+    env.clock.t += 30 * SEC
+    env.ex.reconcile()                                        # it is seen again and covers the 25 left
+    assert env.trade(a)["naked_at"] is None and status(env, cid(a, "sl")) == "open"
+
+
+def test_a_target_step_that_raises_is_alerted_and_the_stop_stands(env, monkeypatch):
+    a = armed()
+    env.ex.on_events([a])
+    env.fx.fill(cid(a, "e"), 20.0, 100.0)
+    env.ex.reconcile()
+    env.fx.fill(cid(a, "e"), 30.0, 100.0)
+
+    def rules(symbol):
+        raise RuntimeError("rules: a bug")
+    monkeypatch.setattr(env.fx, "rules", rules)
+    env.ex.reconcile()                                        # the targets cannot be rebuilt; the bigger stop stands
+    assert terms(env, cid(a, "sl", 1)) == ("sell", "STOP_MARKET", 50.0, 99.0, True, "open")
+    assert [m for m in alerts(env, "targets failed") if "RuntimeError" in m]
