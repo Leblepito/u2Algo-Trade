@@ -34,7 +34,7 @@ def _run(search_net, n, val_net, val_n=20):
     return {"recipe": "x", "hash": "abc", "entry_tf": "15m", "costs": "fills", "fill_rule": "through",
             "uses_kronos": False,
             "splits": {"search": {"n": n, "net_avg_r": search_net}, "validation": {"n": val_n, "net_avg_r": val_net}},
-            "search_trades": [{"net_r": search_net} for _ in range(n)]}
+            "search_trades": [{"net_r": search_net, "open_t": 1_699_833_600_000 + k * 86_400_000} for k in range(n)]}
 
 
 def test_diff_prints_changed_fields():

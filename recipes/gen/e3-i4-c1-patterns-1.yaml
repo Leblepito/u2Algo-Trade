@@ -1,0 +1,66 @@
+# c1-patterns improve challenger, 3m (H-e3-i4-3m-1), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897).
+# Hypothesis: demand immediate follow-through after the sweep. pin_sweep displacement window (u2algo/parts/trigger.py
+# _pin_setups -> u2algo/legacy/ict_pin_fvg_eval.py fvg_displacement, n_bars = trigger.disp_bars): after the sweep
+# candle s on sweep_tf (15m) the FVG's middle candle k-1 must lie in s+1..s+disp_bars, so the FVG-completing candle k
+# in s+2..s+disp_bars+1; price beyond the pin tip first -> DISP_TAKEN, no FVG -> NO_15M_FVG. disp_bars 2 -> 1: the
+# middle candle must be s+1 (the candle right after the sweep candle), the FVG complete at s+2; the outcome is known
+# only once candle s+2 has closed (no look-ahead). Only removes setups whose displacement came one 15m candle late.
+# New base e3-i3-comparator-3 gets no challenger: its trigger is htf_wick and _consistency (u2algo/recipe.py
+# _TRIGGER_USES) requires disp_bars null for htf_wick (precedent: e1-i8-c2-fvg-ob-1).
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json` and its
+#   search_trades): search n 205, losers 99, avg_net_r -0.03547250319251671; never_worked losers 51, loss_share
+#   0.5151515151515151, all 51 SL (by_why SL avg_net_r -1.0976612985234273); over those 51: median bars_held 8, 38 with
+#   bars_held <= 20 (fail fast = weak reclaim, not a target problem). funnel PINS 132910, NO_15M_FVG 8501,
+#   DISP_TAKEN 1152, ARMED 566, FILLED 334.
+# Ledger: disp_bars on 3m pin_sweep was 6, 4 or 2, never 1. The narrowing 4 -> 2 (e1-i4-c2-fvg-ob-1 481751f933ec ->
+#   e1-i5-c1-patterns-2 65f345641ff0, one field) moved 3m search net avg R -0.22279366056208447 (n 399) ->
+#   -0.1536146406181946 (n 284). c1 levers already tried on this base: wick_mult (7e0ab77db1d1), sweep_tf
+#   (fb3e2aebe9d5), wick_min (63e9ad40e8de), body_max (6b25f991cf9c); none promoted.
+# References: mpa_youtube_analysis.md section 3, V-Type Recovery confirmation 'Immediate follow-through momentum';
+#   efloud_trade_agents_team.md:276 'Sweep + Reclaim = High prob reversal entry'.
+# Risk: the champion's search n 205 / validation n 67; narrowing only removes setups (4 -> 2 cut 3m n 399 -> 284).
+# Falsified if never_worked loss_share does not drop below 0.5151515151515151 or search net avg R does not exceed
+#   0.01452749680748329 (= -0.03547250319251671 + 0.05, printed), or the gate fails.
+# Change (one field): trigger.disp_bars 2 -> 1. Everything else = e1-i6-s3-regime-2. Hash 5de3da49f56a (`u2algo
+#   validate`), not in research/ledger/iterations.jsonl.
+name: e3-i4-c1-patterns-1
+meta:
+  hypothesis: H-e3-i4-3m-1
+  base: e1-i6-s3-regime-2
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 1           # CHANGED 2 -> 1: FVG middle candle = the 15m candle right after the sweep candle
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

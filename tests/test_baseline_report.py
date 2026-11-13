@@ -8,7 +8,7 @@ def _run(recipe, tf, s_n, s_net, v_n=20, v_net=0.0):
     return {"recipe": recipe, "hash": f"h_{recipe}", "entry_tf": tf, "costs": "fills", "fill_rule": "through",
             "uses_kronos": False,
             "splits": {"search": {"n": s_n, "net_avg_r": s_net}, "validation": {"n": v_n, "net_avg_r": v_net}},
-            "search_trades": [{"net_r": x} for x in nets]}
+            "search_trades": [{"net_r": x, "open_t": 1_699_833_600_000 + k * 86_400_000} for k, x in enumerate(nets)]}
 
 
 def _runs(tf_specs):

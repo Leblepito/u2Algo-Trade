@@ -5,7 +5,15 @@ Per entry bar i, as legacy: (1) advance resting limits — fill → expiry → M
 in the fill branch a set ``filters.session_utc`` cancels a limit reached on bar i when bar i's open hour (UTC,
 (t // 1 h) % 24, as ``Trade.hour_utc``) lies outside [start_h, end_h): funnel OFF_SESSION, not fired (no FILLED count
 or event, and not SKIPPED while a position is open); an untouched limit rests on, so expiry / MISSED / BIAS_FLIP are
-unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); (2) register the setups
+unchanged (``u2algo.parts.filters.off_session``; a clock fact known before bar i opens); with ``entry.retest`` a limit
+not yet confirmed (``u2algo.parts.entry.RetestCand``, armed with the zone's top / bot) replaces the fill step
+(``u2algo.parts.entry.retest_step``): bar i reaching the near edge (long top / short bot; ``reached``, the fill test)
+touches it, a close beyond the far edge (long close < bot, short close > top) cancels it — funnel ZONE_BROKEN, a CANCELLED event
+— else a touch closing strictly beyond the near edge in the trade direction confirms it (no fill and no event on bar i;
+from bar i + 1 it takes the fill branch above at the same limit and expiry); expiry / MISSED / BIAS_FLIP then run as
+before, but a touched, still unconfirmed limit ends under NO_REJECTION instead (``u2algo.parts.entry.retest_end_key``);
+so ARMED = FILLED + OFF_SESSION + EXPIRED + MISSED + BIAS_FLIP + ZONE_BROKEN + NO_REJECTION + the limits still resting
+after the last bar; (2) register the setups
 known at i (SEEN, bias gate, replace same-direction pending); (3) advance pending setups through the structure stage
 and arm limits; (4) the open position (one at a time) steps, or the first filled limit opens one
 (the fill bar checks the stop only; same-bar stop first; the ``lifecycle.be_at_r`` break-even lives in
@@ -17,7 +25,15 @@ not a veto either (no funnel key, no event kind): its exits are ``CLOSED``, why 
 ``lifecycle.tp1_at_r`` acts on the fill only (``u2algo.parts.tp.fill_targets``): the position's TP1 is the limit ±
 tp1_at_r · |limit − stop| and its TP2 the picked TP1 (the picked TP2 is dropped); arming (RR_LT_MIN / NO_TARGET) and
 the resting limit (MISSED, EXPIRED, BIAS_FLIP) keep the picked pair. Not a veto: no funnel key, no event kind of its
-own. Only data closed by bar i's close is used.
+own. ``lifecycle.runner_trail_swing`` (n) lives in ``positions.step`` (the exit rules: after TP1 no TP2 / max-hold exit,
+a stop exit why ``TRAIL``) and here: the per-bar levels of the last confirmed entry-TF swing low / high
+(``u2algo.parts.trail.swing_levels`` over the chart's high / low, bar j confirmed at the close of bar j + n) are
+computed once per replay, and after the step of a still-open position that has hit TP1 (from the TP1 bar on)
+``u2algo.parts.trail.trail`` may tighten its stop to bar i's level (swing low for a long, high for a short) for the
+stop check of bar i + 1; the ``TP1`` event's ``sl`` is the stop after that bar's trail. Not a veto: no funnel key, no
+event kind of its own (its exits are ``CLOSED``, why ``TRAIL``); a runner holds the symbol (fills meanwhile are
+SKIPPED) and, still open at the last bar, has its ``FILLED`` and ``TP1`` but no ``CLOSED``. Only data closed by bar
+i's close is used.
 
 Setup-stage funnel keys (``trigger.build_setups``, counted before the bar loop, the funnel the run starts from): pin
 PINS / NO_SWEEP / NO_VOL_SPIKE (``trigger.sweep_vol_mult``: the pin's earliest same-direction sweep candle, row j of
@@ -38,22 +54,56 @@ trigger.tf bars incomplete on their grid or of zero height / NaN — always the 
 and NO_DEVIATION (a prior-day range, but no bar of the day with a wick beyond its high / low and a close back inside);
 each of its setups is SEEN on the entry bar opening at its trigger bar's close (none: dropped, never SEEN) and carries
 the prior-day range, which ``Targets.pick`` receives at arming (``rng``) for the tp pool tags RANGE_EQ / RANGE_EXT
-(``u2algo.parts.tp.range_levels``; every other setup passes nan, which no pick selects).
+(``u2algo.parts.tp.range_levels``; every other setup passes nan, which no pick selects). ``trigger.kind``
+``squeeze_breakout`` counts ``trigger.tf`` bars whose close lies within the entry data (t[0] <= close < t[-1] + entry
+TF), in this order: NO_SQUEEZE (the box W(k) = the box_bars trigger.tf rows before bar k is not usable: k < box_bars,
+a ratio RMA ATR(14) / median of that ATR on the 500 rows before (``u2algo.parts.filters.regime_ratio``) in W(k) NaN or
+>= squeeze_ratio, a NaN high / low in W(k), max high <= min low, or a row of W(k) that is itself a close outside its
+own squeezed box — volume not read for that, so only the first close outside a box counts and a break failing the
+volume test uses the box up too), NO_BREAK (close[k] inside [min low, max high] of W(k), or NaN) and VOL_LT_MULT
+(volume[k] below vol_mult x the mean volume of the 20 trigger.tf rows before k, or fewer than 20 such rows, a NaN in
+them or on bar k, or a mean <= 0); a passing bar is SEEN on the entry bar opening at its close (none: dropped, never
+SEEN), its level the opposite box edge (sl anchor ``level``) and its box (``Setup.box_hi`` / ``box_lo``) carried for
+the entry zone (``u2algo.parts.trigger``), which zone ``box_edge`` reads. ``trigger.kind`` ``open_level_reclaim``
+counts ``trigger.tf`` bars whose close lies within the entry data (t[0] <= close < t[-1] + entry TF), one key each, in
+this order: NO_OPEN_LEVEL (no tag of ``trigger.levels`` defined for the bar: WO / PWO / MO = the open of the trigger.tf
+bar opening exactly at its UTC week start / 7 d before / its UTC month start, missing from the frame or NaN),
+NO_DEVIATION (no defined level strictly inside (low, high), or a NaN open / high / low / close), NO_RECLAIM (a level
+inside (low, high) but none strictly inside a wick: the body crossed every one) and WICK_LT_MIN (``trigger.wick_mult``
+set: a level inside a wick, but every such side's wick below wick_mult x |close - open|); a passing bar (short when
+both sides pass) is SEEN on the entry bar opening at its close (none: dropped, never SEEN) with ext = its low / high
+and level = the reclaimed open nearest its body (``u2algo.parts.trigger``), which zone ``level_reclaim`` reads. No
+once-per-level state: REPLACED / DUP_OR_CAP / max_pending act on its setups as on every kind's.
 
 Arming order (funnel keys): DUP_OR_CAP (structure ``none`` only, first, as Pine f_mpaEmit) → ATR_NA (ATR buffer) →
-NO_ZONE / NO_OB / NO_FVG / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG was picked but its
-middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG picked;
-``u2algo.parts.entry``) → SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
-below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
+NO_ZONE / NO_OB / NO_FVG / NO_BOX / NO_LEVEL / FVG_BODY_LT_MIN (``entry.fvg_body_min``, zone ``pre_choch_fvg``: an FVG
+was picked but its middle candle has no range or |close − open| below fvg_body_min · (high − low); NO_FVG = no FVG
+picked; NO_BOX = zone ``box_edge`` on a setup carrying no box (nan), never a squeeze_breakout setup: the zone is the
+setup's box, its limit the broken edge (touch) or the box mid (ce), armed on the registration bar i with close[i], so a
+long limit at box_hi arms only when close[i] > box_hi, else NO_PULLBACK and the setup is gone; NO_LEVEL = zone
+``level_reclaim`` on a setup whose level is nan, never an open_level_reclaim setup: the zone is the reclaimed level to
+the wick extreme (long top level / bottom ext, short top ext / bottom level), its limit the level (touch) or their
+midpoint (ce), armed on the registration bar i with close[i], so a long limit arms only when close[i] > the limit, else
+NO_PULLBACK and the setup is gone; ``u2algo.parts.entry``) →
+SL_INVALID → RISK_LT_MIN (``filters.min_risk_pct``: |limit − stop| · 100 / limit strictly
+below it, both fixed on bar i; ``u2algo.parts.filters.min_risk``) → RISK_GT_MAX (``filters.max_risk_pct``: the same
+risk strictly above it; ``u2algo.parts.filters.max_risk``) → NO_PULLBACK → CAP (structure ``choch`` only, as Pine
 f_sweepArm) → RR_LT_MIN / NO_TARGET → TP2_PRESENT (``tp.single_target``: the pick returned a TP2, i.e. a pool level
 strictly past TP1 in the trade direction, from the limit, stop and close of bar i and the pool as of bar i; armed
 setups thus have tp2 = nan and exit 100 % at TP1 / SL / BE / SESSION_END / MAX_HOLD; ``u2algo.parts.tp.tp2_present``) →
 RR_GT_MAX
 (``tp.max_rr``: the picked TP1 lies strictly beyond max_rr R of the limit, |tp1 − limit| > max_rr · |limit − stop|,
-all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → VOL_REGIME (``filters.atr_regime``: on the ``tf`` frame the
-RMA true-range ATR(len) of the last tf bar k closed by bar i's close (open + tf <= t[i] + entry TF) over the median of
-that ATR on tf bars k - median_len .. k - 1 lies outside [lo, hi]; fail-closed — also VOL_REGIME — when no tf bar has
-closed, k < median_len, a NaN in the ATR of bar k or of the window, or a median <= 0; for structure ``choch`` bar i is
+all fixed on bar i; ``u2algo.parts.tp.rr_gt_max``) → NOT_DISCOUNT (``entry.leg_discount``: the limit's retracement of
+the last impulse leg — long (leg_high − limit), short (limit − leg_low), over leg_high − leg_low — lies outside
+[lo, hi]; fail-closed — also NOT_DISCOUNT — for a NaN leg end, leg_high <= leg_low or a missing swing. Structure
+``choch``: the leg runs from Setup.ext to the max high / min low of the entry bars from the first one opening at/after
+Setup.anchor_t through the CHoCH bar i; zone ``break_window_ob_bb``: from the trigger.tf swing low / high state
+(legacy leg_changes) at the break bar k (opening at Setup.window[0]) to the max high / min low of the trigger.tf bars
+k .. the last one closed by bar i's close (``_Run.legs``); with atr_regime and Kronos off it counts exactly the setups
+the gate removes that would otherwise arm; ``u2algo.parts.entry.not_discount``) → VOL_REGIME (``filters.atr_regime``:
+on the ``tf`` frame the RMA true-range ATR(len) of the last tf bar k closed by bar i's close (open + tf <= t[i] + entry
+TF) over the median of that ATR on tf bars k - median_len .. k - 1 lies outside [lo, hi]; fail-closed — also
+VOL_REGIME — when no tf bar has closed, k < median_len, a NaN in the ATR of bar k or of the window, or a median <= 0; for structure ``choch`` bar i is
 the CHoCH bar; ``u2algo.parts.filters.vol_regime``) → KRONOS_EARLY /
 KRONOS_NA / KRONOS_VETO (``filters.kronos``, last so the model only sees setups that would otherwise arm;
 ``u2algo.parts.kronos_filter``) → ARMED. Legacy pin checks NO_PULLBACK
@@ -67,7 +117,11 @@ open across the run's symbols at its open time; its trade is dropped, a refused 
 included, and FILLED / SKIPPED keep the replay's counts; ``u2algo.parts.portfolio.cap_same_dir``, applied once over all
 symbols' results in ``u2algo.__main__._run_symbols``). Slot-effect approximation: the replay is not re-run, so the
 refused fill's symbol stays busy in its own replay for the refused position's life (limits it SKIPPED, or fills it could
-have taken, in that time are not simulated).
+have taken, in that time are not simulated). WEAK_RS (``filters.rel_strength``, the same kind of post-pass, applied
+before the cap so a dropped fill takes no slot): a fill dropped because its symbol is not among the top_k (long) /
+bottom_k (short) of the run's symbols ranked by the return close[L] / close[L - lookback_h h] - 1 of their 1h closes,
+L = the last 1h bar closed at or before the fill's open (ret desc, name asc), or because its own symbol has no such
+return (fail closed); same counting and slot-effect approximation (``u2algo.parts.portfolio.rel_strength``).
 
 ``SymbolResult.events`` logs the lifecycle for the paper runner (``u2algo.runner.paper``), in engine order, each at the
 open time ``t`` of the entry bar on whose close it is known: ``ARMED`` (a limit rests from the next bar: ``limit``,
@@ -96,9 +150,10 @@ from u2algo.engine.positions import FILL_RULES, HOUR_MS, Position, Trade, excurs
 from u2algo.kronos.predictor import Forecaster, default_forecaster
 from u2algo.legacy.ict_sweep_eval import Brk, Cand
 from u2algo.parts import entry, sl, structure, trigger
-from u2algo.parts.filters import bias_1d, min_risk, off_session, regime_ratio, vol_regime
+from u2algo.parts.filters import bias_1d, max_risk, min_risk, off_session, regime_ratio, vol_regime
 from u2algo.parts.kronos_filter import KronosFilter
 from u2algo.parts.tp import Targets, fill_targets, rr_gt_max, tp2_present
+from u2algo.parts.trail import swing_levels, trail
 from u2algo.parts.trigger import Setup
 from u2algo.recipe import Recipe, SessionUtc
 from u2algo.timeframes import TF_MS
@@ -158,6 +213,7 @@ class _Run:
 
     session: Optional[SessionUtc] = None        # filters.session_utc (None = off); set per run in __init__
     regime: Optional[tuple] = None              # filters.atr_regime: (cfg, ratio per tf bar, tf bar close times)
+    legs: Optional[entry.HtfLegs] = None        # entry.leg_discount with zone break_window_ob_bb: the trigger.tf leg
 
     def __init__(self, recipe: Recipe, cfg: RunConfig, data: dict[str, pd.DataFrame], symbol: str = "",
                  forecaster: Optional[Forecaster] = None):
@@ -172,6 +228,9 @@ class _Run:
             tf_df = data[a.tf]
             self.regime = (a, regime_ratio(tf_df, a.len, a.median_len),
                            tf_df.index.to_numpy(dtype=np.int64) + TF_MS[a.tf])
+        tr = recipe.trigger
+        if recipe.entry.leg_discount is not None and recipe.entry.zone == "break_window_ob_bb":
+            self.legs = entry.htf_legs(data[tr.tf], tr.swing_len, TF_MS[tr.tf])
         k = recipe.filters.kronos
         self.kronos = None if k is None else KronosFilter(
             k, data[k.tf], symbol, default_forecaster() if forecaster is None else forecaster)
@@ -191,7 +250,11 @@ class _Run:
             cd.waited += 1
             if cd.created >= i:
                 continue
-            if reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
+            held = isinstance(cd, entry.RetestCand) and not cd.confirmed     # entry.retest: no fill before a rejection
+            if held and entry.retest_step(cd, hi, lo, self.ch.c[i], self.rule):
+                cd.active = False
+                self.ended(cd, i, entry.ZONE_BROKEN)
+            elif not held and reached(cd.dir == -1, hi, lo, cd.limit, self.rule):
                 cd.active = False
                 off = off_session(self.session, int(self.ch.t[i]))
                 if off:
@@ -202,18 +265,20 @@ class _Run:
                     f["FILLED"] += 1
             elif cd.waited > self.expiry:
                 cd.active = False
-                f["EXPIRED"] += 1
-                self.cancelled(cd, i, "EXPIRED")
+                self.ended(cd, i, entry.retest_end_key(cd, "EXPIRED"))
             elif reached(cd.dir == 1, hi, lo, cd.tp1, self.rule):
                 cd.active = False
-                f["MISSED"] += 1
-                self.cancelled(cd, i, "MISSED")
+                self.ended(cd, i, entry.retest_end_key(cd, "MISSED"))
             elif self.bias is not None and self.bias[i] != cd.dir:
                 cd.active = False
-                f["BIAS_FLIP"] += 1
-                self.cancelled(cd, i, "BIAS_FLIP")
+                self.ended(cd, i, entry.retest_end_key(cd, "BIAS_FLIP"))
         self.cands = [cd for cd in self.cands if cd.active]
         return fired
+
+    def ended(self, cd: Cand, i: int, key: str) -> None:
+        """Count a resting limit that left the book on bar i without a fill under funnel ``key`` and log it."""
+        self.funnel[key] += 1
+        self.cancelled(cd, i, key)
 
     def cancelled(self, cd: Cand, i: int, reason: str) -> None:
         """Log that a resting limit left the book on bar i without a fill (``reason``: its funnel key; ``armed_t``:
@@ -284,6 +349,10 @@ class _Run:
         if tight:
             f[tight] += 1
             return
+        wide = max_risk(r.filters.max_risk_pct, z.px, stop)
+        if wide:
+            f[wide] += 1
+            return
         if (z.px >= cl) if d == 1 else (z.px <= cl):
             f["NO_PULLBACK"] += 1
             return
@@ -302,6 +371,12 @@ class _Run:
         if far:
             f[far] += 1
             return
+        g = r.entry.leg_discount
+        shallow = None if g is None else entry.not_discount(
+            g, d, z.px, *entry.impulse_leg(r.entry, self.ch, i, s, self.legs, int(self.ch.t[i]) + self.entry_ms))
+        if shallow:
+            f[shallow] += 1
+            return
         wild = vol_regime(*self.regime, int(self.ch.t[i]) + self.entry_ms) if self.regime is not None else None
         if wild:
             f[wild] += 1
@@ -311,7 +386,8 @@ class _Run:
             f[veto] += 1
             return
         f["ARMED"] += 1
-        self.cands.append(Cand(d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone))
+        cand = (d, s.key, z.px, stop, tp1, tp2, i, r.entry.zone)
+        self.cands.append(entry.RetestCand(*cand, top=z.top, bot=z.bot) if r.entry.retest else Cand(*cand))
         self.events.append({"kind": "ARMED", "t": int(self.ch.t[i]), "dir": int(d), "limit": float(z.px),
                             "sl": float(stop), "tp1": float(tp1), "tp2": _px(tp2), "src": r.entry.zone})
 
@@ -323,6 +399,8 @@ class _Run:
         trades: list[Trade] = []
         pos: Optional[Position] = None
         src, open_i = "", 0
+        n = lc.runner_trail_swing
+        swings = None if n is None else swing_levels(ch.h, ch.l, n)     # (swing-low, swing-high) level per bar
 
         def done(p: Position, i: int) -> None:
             bias = 0 if self.bias is None else int(self.bias[open_i])
@@ -342,6 +420,8 @@ class _Run:
                 excursion(pos, hi, lo, False)
                 tp1_was = pos.tp1_hit
                 closed = step(pos, hi, lo, cl, ti, False, lc, self.rule)
+                if swings is not None and pos.tp1_hit and not closed:
+                    trail(pos, swings[0 if pos.dir == 1 else 1][i], cl)
                 if pos.tp1_hit and not tp1_was:
                     self.events.append({"kind": "TP1", "t": ti, "dir": int(pos.dir), "open_t": pos.open_t,
                                         "tp1": float(pos.tp1), "sl": float(pos.sl_now)})

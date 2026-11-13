@@ -1,0 +1,19 @@
+e3-i2-e2-trade-mgmt-1 3m: auditor - promote False
+e3-i2-e2-trade-mgmt-1 5m: auditor - promote False
+e3-i2-e2-trade-mgmt-1 15m: auditor - promote False
+e3-i2-e2-trade-mgmt-2 3m: auditor - promote False
+e3-i2-e2-trade-mgmt-2 5m: auditor - promote False
+e3-i2-e2-trade-mgmt-2 15m: auditor - promote False
+e3-i2-e3-guardian-1 3m: auditor - promote False
+e3-i2-e3-guardian-1 5m: auditor - promote False
+e3-i2-e3-guardian-1 15m: auditor - promote False
+e3-i2-c2-fvg-ob-1 3m: auditor - promote False
+e3-i2-c2-fvg-ob-1 5m: auditor - promote False
+e3-i2-c2-fvg-ob-1 15m: auditor - promote False
+e3-i2-c2-fvg-ob-2 3m: auditor - promote False
+e3-i2-c2-fvg-ob-2 5m: auditor - promote False
+e3-i2-c2-fvg-ob-2 15m: auditor - promote False
+report docs/reports/research/e3-i2.md; champions after e3-i2:
+3m          e1-i6-s3-regime-2             de3f5dd33897   research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json        kept
+5m          e1-i2-e1-sizing-2             39b39faeef6a   research/runs/e1-i2-e1-sizing-2__39b39faeef6a__5m.json        kept
+15m         e2-i8-e3-guardian-2           11d3c1a03c8b   research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json     kept

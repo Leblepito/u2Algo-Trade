@@ -1,0 +1,69 @@
+# s3-regime improve challenger (H-e3-i6-5m-1), OLD base = e3-i5-e3-guardian-2 (5m champion, hash 52e4f0d2842a).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent S3 (session regime as a skip filter);
+# docs/reference/mpa_youtube_analysis.md §9 'NY Session (13:00-21:00 UTC)'; efloud_reference_videos_analysis.md §4.1
+# (~13:00-21:00 UTC). The 21:00 boundary is the reference's NY-session end (a calendar hour applied to every date), not a
+# value fitted to the search split.
+# Change (one field, existing part u2algo.parts.filters.off_session, funnel OFF_SESSION):
+#   filters.session_utc null -> {start_h: 0, end_h: 21}: a resting limit reached on an entry bar whose open hour (UTC)
+#   is 21, 22 or 23 is cancelled instead of filled; arming / expiry / MISSED / BIAS_FLIP unchanged. It reads only the
+#   bar's open time, a clock fact known before the bar opens. Everything else = e3-i5-e3-guardian-2.
+# Evidence (`python -m u2algo losses research/runs/e3-i5-e3-guardian-2__52e4f0d2842a__5m.json`): all n 96, losers 66,
+#   avg_net_r 0.3162917786042479; by_hour_utc 16-24 n 32, losers 26, loss_share 0.3939393939393939, avg_net_r
+#   -0.3298535359347841, net_total_r -10.555313149913092 (the only negative hour group; 00-08 1.485682258055719,
+#   08-16 0.02178116022747235).
+# Split of 16-24 (stdin script over the run's search_trades; loser = gross r <= 0.05 as in `losses`):
+#   21-24 n 14, losers 11 (11 / 66 = 0.16666666666666666), net_total -7.595012506830527, avg_net -0.5425008933450377;
+#   16-21 n 18, losers 15, net_total -2.960300643082564, avg_net -0.1644611468379202 (hour 19 +7.262816528437136).
+#   21-24 by dir: long n 5 net -3.6090311353873026, short n 9 net -3.985981371443225.
+#   21-24 by year: 2023 n 6 net -4.134937859079215, 2024 n 4 net +0.036049293714774056, 2025 n 4 net
+#   -3.4961239414660867. By hour: 21 n 7 net -4.236811939472533, 22 n 4 net +0.020854392012507494, 23 n 3 net
+#   -3.3790549593705013.
+# Approximate subset preview (drop search trades with hour_utc >= 21; slot effects of a cancelled limit ignored):
+#   kept n 82, losers 55, net avg R 0.4629149177175405 vs required champion 0.3162917786042479 + 0.05;
+#   paired weekly-block bootstrap lb (u2algo.research.bootstrap.paired_block_diff_lower_bound, gate BOOT_N 2000,
+#   seed 7, q 0.05) vs the champion 0.041665422352637246.
+# Ledger: {0, 17} (e1-i7-s3-regime-1, 476373d801e0) and {0, 20} (e2-i10-s3-regime-1, 4b8c03bad458) were tested on the
+#   older base e1-i2-e1-sizing-2; {0, 21} never; not the e3-i4-comparator-2 combination.
+# Weaknesses: the dropped block is small (n 14); 2024 is flat (+0.036); hour 22 is ~0.
+# Falsifier: search net avg R < 0.3663, paired lb <= 0, or search n < 30.
+name: e3-i6-s3-regime-1
+meta:
+  hypothesis: H-e3-i6-5m-1
+  base: e3-i5-e3-guardian-2
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5      # from the base: skip at arming when |entry - sl| * 100 / entry < 0.5
+  max_risk_pct: 1.0      # from the base: skip at arming when |entry - sl| * 100 / entry > 1.0
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from the base (H-e3-i5-5m-1)
+  session_utc: {start_h: 0, end_h: 21}   # H-e3-i6-5m-1: no fills on entry bars opening 21:00-23:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6

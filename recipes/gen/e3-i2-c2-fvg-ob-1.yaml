@@ -1,0 +1,65 @@
+# c2-fvg-ob challenger (H-e3-i2-3m-2), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897): the pre_choch_fvg
+# limit must sit in the discount (long) / premium (short) half of the last impulse leg, retracement in [0.5, 0.79].
+# Controller family (a) of e3-i2: structure-aligned pullback into the discount / premium half of the leg.
+# WAITS FOR A PART (validated: false until built): entry.leg_discount {lo, hi} (absent / null = off, out of the hash),
+#   funnel NOT_DISCOUNT.
+# Leg on this base (pin_sweep trigger, structure choch, zone pre_choch_fvg): long leg_low = Setup.ext (the pin low),
+#   leg_high = max high of the closed entry-TF bars from the first bar opening at/after Setup.anchor_t (the sweep
+#   candle open, where the CHoCH / FVG search starts) through the arming bar i (the CHoCH bar); retracement =
+#   (leg_high - limit) / (leg_high - leg_low). Short mirrored: leg_high = Setup.ext (pin high), leg_low = min low of
+#   the same bars, retracement = (limit - leg_low) / (leg_high - leg_low). Arms only when lo <= retracement <= hi.
+# Why (search split, `.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json`):
+#   n 205, losers 99, avg_net_r -0.03547250319251671; never_worked (mfe_r < 0.3) losers 51, loss_share
+#   0.5151515151515151; over search_trades of those 51: median bars_held 8, 38 with bars_held <= 20. The fills are run
+#   over at once. pre_choch_fvg takes the latest FVG before the CHoCH break, i.e. the one nearest the break end of the
+#   leg (shallow retracement); no schema field conditions on where the zone sits inside the impulse leg.
+# Earlier zone changes on this base did not beat it (search net avg R): entry.price ce (e2-i4-c2-fvg-ob-1)
+#   -0.04053397558016953, zone choch_ob (e2-i7-c2-fvg-ob-1) -0.17997505862104732, sweep_vol_mult 2.0
+#   (e2-i2-c2-fvg-ob-1) -0.1584771659209885. A leg-position gate has not been tried.
+# References: efloud_reference_videos_analysis.md 'Equilibrium (EQ) = 50% of range' (lo 0.5) and 'Fibonacci: 0.382,
+#   0.5, 0.618, 0.786 of major swings'; hi 0.79 = the controller's OTE bound (that file has no separate OTE section).
+# Risk: the gate only removes setups, so search n (205) falls by an unknown amount (trade facts do not record leg
+#   position); the gate needs search n >= 30.
+# Change (one field): entry.leg_discount null -> {lo: 0.5, hi: 0.79}. Everything else = e1-i6-s3-regime-2.
+name: e3-i2-c2-fvg-ob-1
+meta:
+  hypothesis: H-e3-i2-3m-2
+  base: e1-i6-s3-regime-2
+  agent: c2-fvg-ob
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+  leg_discount: {lo: 0.5, hi: 0.79}   # H-e3-i2-3m-2: limit retracement of the last impulse leg in [0.5, 0.79]
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

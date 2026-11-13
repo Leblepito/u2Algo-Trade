@@ -1,0 +1,62 @@
+# e3-i7 improve, 3m (H-e3-i7-3m-2). Base (old = new) = 3m champion e1-i6-s3-regime-2
+# (research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json), search n 205, net avg R -0.03547250319251671.
+# NEW SETUP FAMILY (controller direction e3-i7 (3): a different family for 3m, not another filter on pin_sweep /
+# pre_choch_fvg): trend continuation. A closed 1h displacement candle breaks the last unbroken 1h swing (swing_len 5,
+# BOS or CHoCH alike), and the entry is the pullback to the unmitigated same-direction 3m OB (or still-respected breaker)
+# created inside that break candle's window, limit at its touch edge. No reversal CHoCH arm on the entry TF.
+# One schema-coupled swap (each field forced by the family change, recipe._consistency):
+#   trigger.kind pin_sweep -> bos_displacement (tf 1h, swing_len 5 kept); the pin-only keys body_max 0.40,
+#     wick_mult 1.5, wick_min 0.40, sweep_tf 15m, disp_bars 2 -> null (bos_displacement uses none of them);
+#   structure.kind choch -> none, window_h 4 -> null (break_window_ob_bb needs structure none);
+#   entry.zone pre_choch_fvg -> break_window_ob_bb (price touch kept); fvg_body_min 0.6 -> null (pre_choch_fvg only).
+# Kept from the champion package: sl ext + 0.20 % (ext = the break candle's low / high), tp nearest_strict 15m
+# [HTF_LIQ, LIQ, EQ] min_rr 1.8, filters min_risk_pct 0.5 + session_utc {0, 17}, lifecycle (tp1_at_r 1.0 etc.).
+# Evidence (`python -m u2algo losses` on the champion run, search split): all n 205, losers 99; never_worked losers 51,
+# loss_share 0.5151515151515151; reached_1r_then_lost 1. From search_trades: src pre_choch_fvg 205 of 205; never_worked
+# net_r sum -56.114515188560176, median bars_held 8 -> the CHoCH-armed fade is wrong at entry.
+# Ledger line 271 (e2-i5-s1-structure-1, base wick_4h, same trigger + zone, sl min_ext_zone 0.5 ATR, tp
+# first_meeting_rr [OB, BB, FVG] entry min_rr 1.5, bias_1d 25) on 3m: search n 159, net avg R -0.08599100184736538.
+# References: mpa_youtube_analysis.md §11 (5 stars 'HTF Structure Break (BOS/CHoCH) + ITF OB/FVG Retest + LTF
+#   Trigger'), §7 TC; mpa_youtube_analysis.md:58 'Breakout Candle | Large body candle (>1.5x ATR) closing beyond key
+#   level'; efloud_reference_videos_analysis.md:138 'Break & Retest ... Trend continuation, BOS/CHoCH zones'.
+# Kill: search net avg R <= 0.01452749680748329 or search n < 30. Expected hash 6632a5990d22.
+name: e3-i7-s1-structure-1
+meta:
+  hypothesis: H-e3-i7-3m-2
+  base: e1-i6-s3-regime-2
+  agent: s1-structure
+trigger:
+  kind: bos_displacement   # H-e3-i7-3m-2 (was pin_sweep): closed 1h break candle, body > 1.5 x SMA(high - low, 14)
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: null           # pin-only key (was 0.40)
+  wick_mult: null          # pin-only key (was 1.5)
+  wick_min: null           # pin-only key (was 0.40)
+  sweep_tf: null           # pin-only key (was 15m)
+  disp_bars: null          # pin-only key (was 2)
+structure:
+  kind: none               # H-e3-i7-3m-2 (was choch): no reversal CHoCH arm
+  window_h: null           # (was 4)
+entry:
+  zone: break_window_ob_bb # H-e3-i7-3m-2 (was pre_choch_fvg): 3m OB / BB inside the 1h break candle's window
+  price: touch
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

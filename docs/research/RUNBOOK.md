@@ -144,6 +144,17 @@ the champion table (`new` / `kept`). Exit 2 writes nothing: read the message, fi
 For the two verdict refusals named in step 4, that fix is the fresh judge run described there; the controller never
 edits `VERDICTS.json` itself.
 
+**Bootstrap pairing (controller decision, 2026-11-12, from e3-i4 on).** For a plain pair the gate's bootstrap is paired
+by UTC week: each resample draws weeks of `open_t` with replacement, and both runs are scored on the same weeks, so
+shared trades cancel. Before this, the two trade sets were resampled independently. A challenger is mostly its
+champion's trades, so that scheme counted each shared trade twice as noise, and challengers that beat the champion on
+both splits still failed. A Kronos pair keeps the independent scheme, because its sidecar has no timestamps. Every
+other criterion is unchanged, and so is the holdout test (§2.6).
+
+Earlier ledger verdicts stand. e3-i4 was judged entirely under the new scheme: its first judge run was stopped before
+any verdict was written. Design, questions and alternatives:
+`docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md`.
+
 ### 7. Commit
 
 1. Version each new champion run (`new` in the printed table). `research/runs/` and `research/runs-kronos/` are

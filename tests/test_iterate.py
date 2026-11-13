@@ -19,6 +19,7 @@ from u2algo.timeframes import TF_MS
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests" / "data"
 RUNS = Path("research/runs")
+T0, DAY = 1_699_833_600_000, 86_400_000                  # fixture search trades: one a day from a Monday
 RUNS_KRONOS = Path("research/runs-kronos")
 HOLDOUT_START = SPLITS["holdout"][0]                    # 2026-05-01 00:00 UTC
 KRONOS = {"tf": "1h", "lookback": 64, "pred_len": 4, "min_move_pct": 0.5, "sample_count": 1, "seed": 7}
@@ -59,7 +60,7 @@ def _fake_run(root, recipe_path, tf, search_net, n, val_net, val_n=20, sidecar=T
                                  "net_avg_r": search_net, "net_total_r": search_net * n},
                       "validation": {"n": val_n, "wins": 1, "win_rate": 0.1, "total_r": 0.0, "avg_r": val_net,
                                      "net_avg_r": val_net, "net_total_r": val_net * val_n}},
-           "search_trades": [] if kronos else [{"net_r": x} for x in nets],
+           "search_trades": [] if kronos else [{"net_r": x, "open_t": T0 + k * DAY} for k, x in enumerate(nets)],
            "per_symbol": {}, "funnel": {}}
     rel = (RUNS_KRONOS if kronos else RUNS) / f"{rec.name}__{h}__{tf}.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)

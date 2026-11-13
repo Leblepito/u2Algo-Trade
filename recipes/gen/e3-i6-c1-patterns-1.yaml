@@ -1,0 +1,69 @@
+# c1-patterns improve challenger, 3m (H-e3-i6-3m-1), old base = 3m champion e1-i6-s3-regime-2 (de3f5dd33897).
+# Hypothesis: entry fill confirmation. The resting pre_choch_fvg limit does not fill on the zone's first touch. A closed
+#   entry-TF bar must first trade into the zone (reach its near edge: long top / short bot, same `reached` test and
+#   fill_rule as a fill) and close back beyond that near edge in the trade direction (long close > top, short
+#   close < bot): the rejection close. Only from the next bar on can the limit fill, at the same price, within the same
+#   expiry_h (counted from arming, as today). A closed bar beyond the far edge (long close < bot, short close > top)
+#   before the rejection cancels the setup (ZONE_BROKEN). A touched setup that never prints a rejection and ends by
+#   expiry / TP1 / bias flip counts NO_REJECTION. A confirmation is known only once its bar has closed.
+# WAITS FOR A PART (validated: false until built): entry.retest (boolean; absent / null / false = off and out of the
+#   hash, only true enters it), funnel keys NO_REJECTION / ZONE_BROKEN. Same part and key as H-e3-i6-5m-2.
+# Evidence (`.venv/Scripts/python -m u2algo losses research/runs/e1-i6-s3-regime-2__de3f5dd33897__3m.json` and its
+#   search_trades): search n 205, losers 99, avg_net_r -0.03547250319251671; never_worked (mfe_r < 0.3) losers 51,
+#   loss_share 0.5151515151515151; never_worked SL losers with bars_held <= 20: 38 (0.3838383838383838 of losers);
+#   trades with bars_held <= 5: 22, of them losers 21; bars_held 0: 2, both SL -1.0. reached_1r_then_lost 1.
+#   funnel ARMED 566, FILLED 334, OFF_SESSION 134, MISSED 82, EXPIRED 16. The first touch of the small 3m FVG runs
+#   straight through the zone toward the 1h pin extreme; such a bar never closes back beyond the near edge.
+# Ledger (3m, this base): subset cuts wick_mult, sweep_tf, wick_min, body_max, disp_bars (e3-i4-c1-patterns-1
+#   5de3da49f56a, search net avg R -0.009008370772033264) and entry.leg_discount (e3-i2-c2-fvg-ob-1) did not promote.
+#   A fill-stage confirmation has not been tried.
+# References: efloud_reference_videos_analysis.md:138 'Break & Retest: ... 3. Retest candle rejects (wick/close)
+#   4. Next candle continues'; :119 'Reclaim (wick below -> close back above)'; c1-patterns.md: break & retest needs a
+#   part.
+# Risk: the confirmation only removes or delays fills, so search n (205) falls by an unknown amount; the gate needs
+#   search n >= 30. Fills that come later may meet a filled slot (SKIPPED) or TP1 first (MISSED).
+# Kill: search net avg R <= 0.01452749680748329 (= -0.03547250319251671 + 0.05, docs/reports/research/e3-i4.md:89)
+#   or search n < 30.
+# Change (one field): entry.retest null -> true. Everything else = e1-i6-s3-regime-2.
+name: e3-i6-c1-patterns-1
+meta:
+  hypothesis: H-e3-i6-3m-1
+  base: e1-i6-s3-regime-2
+  agent: c1-patterns
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 2
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  fvg_body_min: 0.6
+  retest: true           # H-e3-i6-3m-1: fill only after a closed rejection bar (NO_REJECTION / ZONE_BROKEN)
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+filters:
+  min_risk_pct: 0.5
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  tp1_at_r: 1.0

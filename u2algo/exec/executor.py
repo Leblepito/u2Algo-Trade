@@ -57,7 +57,8 @@ step with the exchange, which is the source of truth for fills. State: ``ExecSto
   is done would be placed twice).
 - Alerts go to ``notifier.send`` (``[u2Algo testnet <recipe>] ...``); a failing notifier is only logged. The returned
   actions include the alerts, so the caller logs them and need not send them again.
-- A recipe with lifecycle exits these orders do not follow (``be_at_r``, ``close_at_utc_h``) is refused.
+- A recipe with lifecycle exits these orders do not follow (``be_at_r``, ``close_at_utc_h``, ``runner_trail_swing``) or
+  with ``entry.retest`` (its fill waits for a rejection close) is refused.
 """
 from __future__ import annotations
 
@@ -84,7 +85,7 @@ FLAT_CONFIRM_MS = 30_000            # a flat read the trade's exits do not expla
 UNKNOWN_GRACE_MS = 60_000           # a target whose send outcome is unknown is not sent again before this
 UNPROTECTED_CLOSE_S = 300           # a position with no standing stop this long is closed at market
 ACTIVE = ("resting", "open", "tp1")
-UNSUPPORTED = ("be_at_r", "close_at_utc_h")
+UNSUPPORTED = ("be_at_r", "close_at_utc_h", "runner_trail_swing")
 NO_ORDER = {"status": "canceled", "filled": 0.0, "avg": 0.0}
 WORKING = {"status": "open", "filled": 0.0, "avg": 0.0}       # just sent, or an entry that may be on the exchange
 SIDE = {1: "LONG", -1: "SHORT"}
@@ -122,6 +123,9 @@ class Executor:
         if bad:
             raise ValueError(f"recipe {recipe.name!r} sets lifecycle {', '.join(bad)}: an exit the executor's orders "
                              f"do not follow; refusing to trade it")
+        if recipe.entry.retest:
+            raise ValueError(f"recipe {recipe.name!r} sets entry.retest: its fill waits for a rejection close, which a "
+                             "resting exchange limit does not; refusing to trade it")
         self.x, self.store, self.recipe, self.notifier, self.now_ms = exchange, store, recipe, notifier, now_ms
         self.symbols = tuple(symbols)
         self.tag = TAG.format(recipe.name)

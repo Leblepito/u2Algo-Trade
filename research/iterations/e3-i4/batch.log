@@ -1,0 +1,16 @@
+e3-i4-e3-guardian-1 15970d875d52 3m: search n 29 win 34% net avg R -0.1719 | validation n 8 net avg R -0.4270 | 101 s -> research/runs/e3-i4-e3-guardian-1__15970d875d52__3m.json
+e3-i4-e3-guardian-1 15970d875d52 5m: search n 26 win 42% net avg R +0.0851 | validation n 8 net avg R +0.0793 | 52 s -> research/runs/e3-i4-e3-guardian-1__15970d875d52__5m.json
+e3-i4-e3-guardian-1 15970d875d52 15m: search n 88 win 53% net avg R +0.2819 | validation n 23 net avg R -0.1651 | 31 s -> research/runs/e3-i4-e3-guardian-1__15970d875d52__15m.json
+e3-i4-e3-guardian-2 25b921c8ad31 3m: search n 27 win 33% net avg R -0.1992 | validation n 7 net avg R -0.3389 | 92 s -> research/runs/e3-i4-e3-guardian-2__25b921c8ad31__3m.json
+e3-i4-e3-guardian-2 25b921c8ad31 5m: search n 24 win 42% net avg R -0.0599 | validation n 8 net avg R +0.0346 | 53 s -> research/runs/e3-i4-e3-guardian-2__25b921c8ad31__5m.json
+e3-i4-e3-guardian-2 25b921c8ad31 15m: search n 74 win 54% net avg R +0.3006 | validation n 20 net avg R -0.0515 | 30 s -> research/runs/e3-i4-e3-guardian-2__25b921c8ad31__15m.json
+e3-i4-c1-patterns-1 5de3da49f56a 3m: search n 105 win 53% net avg R -0.0090 | validation n 35 net avg R -0.0237 | 79 s -> research/runs/e3-i4-c1-patterns-1__5de3da49f56a__3m.json
+e3-i4-c1-patterns-1 5de3da49f56a 5m: search n 72 win 57% net avg R -0.0056 | validation n 28 net avg R -0.0787 | 43 s -> research/runs/e3-i4-c1-patterns-1__5de3da49f56a__5m.json
+e3-i4-c1-patterns-1 5de3da49f56a 15m: search n 20 win 50% net avg R -0.0074 | validation n 4 net avg R +0.0691 | 16 s -> research/runs/e3-i4-c1-patterns-1__5de3da49f56a__15m.json
+e3-i4-e1-sizing-1 34ee57dc56eb 3m: search n 243 win 21% net avg R -0.2259 | validation n 86 net avg R -0.1212 | 76 s -> research/runs/e3-i4-e1-sizing-1__34ee57dc56eb__3m.json
+e3-i4-e1-sizing-1 34ee57dc56eb 5m: search n 144 win 28% net avg R +0.0888 | validation n 69 net avg R +0.1486 | 43 s -> research/runs/e3-i4-e1-sizing-1__34ee57dc56eb__5m.json
+e3-i4-e1-sizing-1 34ee57dc56eb 15m: search n 18 win 44% net avg R +0.2041 | validation n 6 net avg R +0.8247 | 16 s -> research/runs/e3-i4-e1-sizing-1__34ee57dc56eb__15m.json
+e3-i3-comparator-3 79ee0aaec9e7 3m: search n 38 win 37% net avg R -0.0543 | validation n 13 net avg R -0.4941 | 80 s -> research/runs/e3-i3-comparator-3__79ee0aaec9e7__3m.json
+e3-i3-comparator-3 79ee0aaec9e7 5m: search n 32 win 44% net avg R -0.0087 | validation n 15 net avg R +0.0118 | 43 s -> research/runs/e3-i3-comparator-3__79ee0aaec9e7__5m.json
+e3-i3-comparator-3 79ee0aaec9e7 15m: search n 115 win 50% net avg R +0.2648 | validation n 35 net avg R +0.0067 | 18 s -> research/runs/e3-i3-comparator-3__79ee0aaec9e7__15m.json
+batch: 15 run(s) written, 0 failed -> research/runs/batch-e3-i4-e3-guardian-1-15.json

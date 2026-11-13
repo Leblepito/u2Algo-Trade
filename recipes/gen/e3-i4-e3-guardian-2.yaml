@@ -1,0 +1,65 @@
+# e3-guardian improve challenger (H-e3-i4-15m-1), NEW base = e3-i3-comparator-3 (15m champion + lifecycle.
+# runner_trail_swing 5 + tp.max_rr 2.0). Same single field and value as e3-i4-e3-guardian-1 (old base), no refit.
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E3 "ETH/BTC <-> Alt/BTC (leadership)" / 'Performance
+# Attribution', LONG side only (the 10 coins' own 1h closes; no DXY / BTC.D, not approximated).
+# Evidence and rationale: see e3-i4-e3-guardian-1 (champion longs loss_share 0.7076923076923077, avg_net_r
+# 0.09138528529100519 vs shorts 0.3670140574708714; ledger line 393 symmetric {168, 5, 5}: its short side removed
+# 22 champion shorts with net R 4.914729669962088 and admitted 2 losers, net R -2.064039523338371).
+# Change (one field, existing post-pass u2algo/parts/portfolio.rel_strength, funnel WEAK_RS):
+#   filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10}. Everything else = e3-i3-comparator-3.
+# Rule: a long is kept only when its symbol ranks among the 5 strongest of the 10 by the 168h return ending at the last
+# 1h bar closed at or before the fill; bottom_k 10 keeps every short with a 168h return (fail closed otherwise; over
+# the 21889 search-split hours every symbol has one, 0 missing). Applied before max_open_same_dir 1.
+# No preview: no run JSON of e3-i3-comparator-3 exists (its pre-cap trades are unknown). Drop-side diagnostic only
+# (stdin script: rank at each long's open_t on the post-cap search longs of each run, lookback 168 h, rank >= 5 =
+# dropped; admissions through freed cap slots not simulated):
+#   champion e2-i8-e3-guardian-2: longs 88; rank<5 n 41 net R 10.924729797846876; rank>=5 n 47 losers 27 net R
+#     -2.882824692238418.
+#   e3-i3-e2-trade-mgmt-1 (runner_trail_swing 5 alone): longs 86; rank<5 n 41 net R 14.205024210192866; rank>=5 n 45
+#     losers 27 net R 3.1556449057722613 (the runner trail turns the weak-RS longs net positive).
+#   e3-i3-s2-levels-1 (tp.max_rr 2.0 alone): longs 78; rank<5 n 34 net R 9.949884731763088; rank>=5 n 44 losers 25
+#     net R -0.8933909712350152.
+# So on this base the filter removes the same loser count but, with the runner trail, may cut net-positive longs.
+# Falsifiable: search net avg R not above this base's own run, or bootstrap vs the 15m champion fails.
+name: e3-i4-e3-guardian-2
+meta:
+  hypothesis: H-e3-i4-15m-1
+  base: e3-i3-comparator-3
+  agent: e3-guardian
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+  max_rr: 2.0            # from e3-i3-s2-levels-1 (H-e3-i3-15m-2): TP1 strictly beyond 2.0R of the limit -> not armed
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # H-e3-i4-15m-1: longs only in the 5 strongest; every short kept
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1
+  runner_trail_swing: 5  # from e3-i3-e2-trade-mgmt-1 (H-e3-i3-15m-3): after TP1 the rest trails the last confirmed 15m swing

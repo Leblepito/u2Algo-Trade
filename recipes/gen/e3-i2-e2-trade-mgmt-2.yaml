@@ -1,0 +1,57 @@
+# e3-i2 e2-trade-mgmt improve challenger, 15m, base = new (latest merged e2-i10-comparator-1; logic hash 55bd71f21a02,
+# the same as e2-i10-c1-patterns-2, whose 15m run is research/runs/e2-i10-c1-patterns-2__55bd71f21a02__15m.json).
+# Hypothesis H-e3-i2-15m-3 (controller family (b), TP1 leg of E2's 50/25/25: efloud_trade_agents_team.md:386
+# "TP1 (50% at 1R / First Target)"): lifecycle.tp1_at_r null -> 1.0 (existing field, u2algo/parts/tp.fill_targets,
+# applied on the fill). The 50 % TP1 leg rests at limit +/- 1.0 x risk, then move_sl_to_be puts the stop at entry; the
+# picked TP1 becomes TP2, the picked TP2 is dropped. Arming, RR_LT_MIN, tp.max_rr and the MISSED cancel keep the picked
+# TP1, so the filled set is the base's. Only change vs the base: lifecycle.tp1_at_r null -> 1.0 (1.0 < tp.min_rr 1.5).
+# Evidence on the base's logic (`u2algo losses research/runs/e2-i10-c1-patterns-2__55bd71f21a02__15m.json`): search
+#   n 81, net_avg_r 0.08834075919003896; reached_1r_then_lost 11 losers, loss_share 0.25; search_trades (stdin
+#   script): those 11 = SL 9 / MAX_HOLD 2, net R sum -9.63427577777934; min picked TP1 R:R of all 81 trades
+#   1.5027879776961817 (> 1.0). Cost side: MAX_HOLD trades with mfe_r >= 1.0 and no TP1 leg n 11, net R sum
+#   6.403963838782571.
+# Champion evidence (H-e3-i2-15m-3, `u2algo losses research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json`):
+#   reached_1r_then_lost 9 losers, loss_share 0.13846153846153847.
+# Falsified if search net avg R <= 0.18185885173172464 (15m champion).
+name: e3-i2-e2-trade-mgmt-2
+meta:
+  hypothesis: H-e3-i2-15m-3
+  base: e2-i10-comparator-1
+  agent: e2-trade-mgmt
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h
+  swing_len: 5
+  wait_bars: 6
+  body_max: 0.33         # from e2-i10-c1-patterns-1 (H-e2-i10-3m-1)
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: null
+  disp_bars: null
+structure:
+  kind: none
+  window_h: null
+entry:
+  zone: break_window_ob_bb
+  price: ce                  # from e2-i9-comparator-2 (base)
+sl:
+  anchor: min_ext_zone
+  buffer_pct: 2.0            # from e2-i9-comparator-2 (base)
+  buffer_atr: null
+tp:
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]
+  source_tf: entry
+  min_rr: 1.5
+  max_rr: 3.5                # from e2-i9-comparator-2 (base)
+filters:
+  bias_1d: {len: 25}
+  session_utc: {start_h: 0, end_h: 17}
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1       # from e2-i9-comparator-2 (base)
+  tp1_at_r: 1.0              # H-e3-i2-15m-3: null -> 1.0 (TP1 leg 50 % at entry +/- 1.0R, then BE; picked TP1 -> TP2)

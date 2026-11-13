@@ -1,0 +1,70 @@
+# e3-guardian improve challenger (H-e3-i4-15m-1), OLD base = 15m champion e2-i8-e3-guardian-2 (11d3c1a03c8b).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent E3 "ETH/BTC <-> Alt/BTC (leadership)" / 'Performance
+# Attribution', applied to the LONG side only (the 10 coins' own 1h closes; no DXY / BTC.D, not approximated).
+# Evidence (`python -m u2algo losses research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json`): search n 131,
+# losers 65, avg_net_r 0.18185885173172464, net_total_r 23.823509576855926; by_dir long n 88 losers 46 loss_share
+# 0.7076923076923077 avg_net_r 0.09138528529100519; short n 43 losers 19 avg_net_r 0.3670140574708714.
+# Prior test of the field on this base (ledger line 393, e3-i1-e3-guardian-2, f684e314e159): symmetric {168, 5, 5},
+# search n 68 net_avg_r 0.26218672797958353, not promoted ('validation net avg R -0.2614 <= champion -0.0332',
+# 'bootstrap 5% quantile ... -0.2227 <= 0').
+# Split of that run vs the champion by direction (stdin script, search_trades keyed symbol/dir/open_t):
+#   long : removed n 48 losers 27 net R -1.3221969896712946; admitted n 5 losers 3 net R -0.338239870615082;
+#          shared n 40 net R 9.364102095279751; removed losers never_worked 10; by symbol ADA 5 BCH 2 BNB 1 ETH 4
+#          LINK 4 SOL 4 TRX 3 XRP 4.
+#   short: removed n 22 losers 11 net R 4.914729669962088 (winners removed); admitted n 2 losers 2 net R
+#          -2.064039523338371. -> the symmetric filter's short side caused its losses; keep every short.
+# Change (one field, existing post-pass u2algo/parts/portfolio.rel_strength, funnel WEAK_RS):
+#   filters.rel_strength null -> {lookback_h: 168, top_k: 5, bottom_k: 10}. Everything else = e2-i8-e3-guardian-2.
+# Rule: per fill, the 10 symbols ranked by close[L] / close[L - 168 h] - 1 (L = last 1h bar closed at or before the
+# fill; ret desc, name asc); a long is kept only when its symbol ranks in the first 5; bottom_k 10 keeps every short
+# whose symbol has a 168h return (fail closed otherwise). Applied before max_open_same_dir 1 (a WEAK_RS long takes no
+# slot). Slot-effect approximation as in cap_same_dir: the per-symbol replay is not re-run.
+# Fail-closed check (stdin script, u2algo.data.klines 1h cache, fetch=False, portfolio._ret): over the 21889 search-
+# split hours every one of the 10 symbols has a 168h return (0 missing each); all 55 pre-cap shorts of
+# e2-i2-e1-sizing-1 (15m) and all 43 champion shorts have one -> on the search split no short is dropped, and the cap
+# counts per direction, so the shorts stay the champion's 43 and the longs are e3-i1-e3-guardian-2's 45.
+# Preview (u2algo.research.losses.facts on champion shorts + e3-i1-e3-guardian-2 longs): n 88, winners 47, losers 41,
+#   avg_net_r 0.2819030306353652, net_total_r 24.807466695912137 (champion 0.18185885173172464 / 23.823509576855926);
+#   long n 45 avg_net_r 0.20057471610365932; never_worked losers 14 (champion 23); same_day_multi_symbol_losers 0.
+# Falsifiable: search net avg R <= 0.18185885173172464 or net total R <= 23.823509576855926, or the bootstrap vs the
+# champion fails. Kill: if validation longs again lose with the filter, long-side leadership is noise on 15m too.
+name: e3-i4-e3-guardian-1
+meta:
+  hypothesis: H-e3-i4-15m-1
+  base: e2-i8-e3-guardian-2
+  agent: e3-guardian
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # H-e3-i4-15m-1: longs only in the 5 strongest; every short kept
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1

@@ -5,8 +5,9 @@ Wakes at start, then at each entry-TF close + 15 s (UTC-aligned); each wake is o
 (default: the 10 research coins) on live closed klines (``u2algo.data.klines.load``: cached past months read, the
 current month fetched), with the state in ``state/paper.sqlite`` under the working directory and Telegram notifications
 when ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID`` are set (log-only otherwise; see ``.env.example``). ``--once``: one
-wake, then exit. Ctrl+C stops the loop. A recipe that sets the cross-symbol ``lifecycle.max_open_same_dir`` is refused
-(exit 2): the per-symbol replay cannot apply it (``u2algo.parts.portfolio.per_symbol_only``).
+wake, then exit. Ctrl+C stops the loop. A recipe that sets the cross-symbol ``lifecycle.max_open_same_dir`` or
+``filters.rel_strength`` is refused (exit 2): the per-symbol replay cannot apply it
+(``u2algo.parts.portfolio.per_symbol_only``).
 
 ``--exec off`` (the default): no exchange keys, no orders. ``--exec testnet`` (plan D, Task 5) also trades the events
 on the Binance USD-M testnet (``u2algo.exec``; ``pip install .[exec]``). Mainnet is not a choice

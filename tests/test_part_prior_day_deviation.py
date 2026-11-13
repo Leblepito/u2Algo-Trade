@@ -472,7 +472,8 @@ def _request_raw(name):
 
 
 def test_enum_values_are_appended_last():
-    assert TRIGGER_KINDS == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", KIND)
+    # squeeze_breakout (tests/test_part_squeeze_breakout.py) is appended after it; the first six keep their order
+    assert TRIGGER_KINDS[:6] == ("htf_wick", "htf_sweep", "pin_sweep", "asian_range_sweep", "bos_displacement", KIND)
     assert TP_POOL == ("OB", "BB", "FVG", "HTF_LIQ", "LIQ", "EQ", "RANGE_EQ", "RANGE_EXT")
 
 

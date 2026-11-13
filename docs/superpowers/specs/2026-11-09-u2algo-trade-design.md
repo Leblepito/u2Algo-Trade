@@ -94,7 +94,8 @@ A challenger replaces its TF champion only if all hold (net = `fills` costs):
 - search ≥ 30 trades and validation ≥ 15 trades;
 - search net avg R ≥ champion's + 0.05 R;
 - validation net avg R > champion's validation net avg R;
-- bootstrap (2 000 resamples of trades, seed fixed) 90 % lower bound of (challenger − champion) search net avg R > 0;
+- bootstrap (2 000 resamples of trades, seed fixed) 90 % lower bound of (challenger − champion) search net avg R > 0
+  (paired by UTC week for non-Kronos pairs since 2026-11-12: `docs/superpowers/specs/2026-11-12-paired-bootstrap-gate-design.md`);
 - `overfit-auditor` verdict ≠ BLOCK.
 When no champion exists for a TF, the first recipe with search ≥ 30 trades becomes champion.
 

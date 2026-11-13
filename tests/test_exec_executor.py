@@ -846,11 +846,21 @@ def test_an_armed_past_the_expiry_backstop_is_stale(env):
     assert status(env, cid(b, "e")) == "open"
 
 
-@pytest.mark.parametrize("kw", [{"be_at_r": 1.0}, {"close_at_utc_h": 20}])
+@pytest.mark.parametrize("kw", [{"be_at_r": 1.0}, {"close_at_utc_h": 20}, {"runner_trail_swing": 5}])
 def test_lifecycle_exits_the_executor_cannot_follow_are_refused(tmp_path, kw):
     store = ExecStore(tmp_path / "exec.sqlite")
     with pytest.raises(ValueError, match=next(iter(kw))):
         Executor(FakeExchange(), store, with_lifecycle(**kw), Outbox(), Clock(T0))
+    store.close()
+
+
+def test_an_entry_held_for_a_retest_is_refused(tmp_path):
+    """``entry.retest`` holds the fill until a rejection close; a resting exchange limit would fill on the first
+    touch, so the executor refuses the recipe."""
+    store = ExecStore(tmp_path / "exec.sqlite")
+    recipe = dataclasses.replace(RECIPE, entry=dataclasses.replace(RECIPE.entry, retest=True))
+    with pytest.raises(ValueError, match="retest"):
+        Executor(FakeExchange(), store, recipe, Outbox(), Clock(T0))
     store.close()
 
 

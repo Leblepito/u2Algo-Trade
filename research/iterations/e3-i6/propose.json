@@ -1,0 +1,57 @@
+{
+ "recipes": [
+  "recipes/gen/e3-i6-s3-regime-1.yaml",
+  "recipes/gen/e3-i6-s3-regime-2.yaml",
+  "recipes/gen/e3-i6-e2-trade-mgmt-1.yaml",
+  "recipes/gen/e3-i6-e2-trade-mgmt-2.yaml",
+  "recipes/gen/e3-i6-c1-patterns-1.yaml",
+  "recipes/gen/e3-i6-c1-patterns-2.yaml",
+  "recipes/gen/e3-i5-comparator-3.yaml"
+ ],
+ "parts": [
+  "retest"
+ ],
+ "hypotheses": [
+  {
+   "id": "H-e3-i6-3m-1",
+   "change": "New part (entry fill confirmation, default off): the resting pre_choch_fvg limit does not fill on the zone's first touch. A closed entry-TF bar must first trade into the zone and close back beyond the zone's near edge in the trade direction (rejection close); only then can the limit fill, at the same price, on a later bar within expiry_h. A closed bar beyond the zone's far edge before that cancels the setup. New funnel keys NO_REJECTION / ZONE_BROKEN. Set it on the base; nothing else changes. (Same part as H-e3-i6-5m-2's entry.retest; one part, one recipe key.)",
+   "loss_share": 0.5151515151515151,
+   "rationale": "L3: 51 of 99 losers never worked (mfe_r < 0.3, loss_share 0.5151515151515151). 38 of them (0.3838383838383838) hit the stop within 20 entry bars. 22 trades ended within 5 bars and 21 of them lost; 2 stopped on the fill bar itself (bars_held 0). So the first touch of the small 3m FVG ran straight through the zone toward the 1h pin extreme. Every subset cut on this base failed the gate: wick_mult 2.0 (line 136, search +0.0266), sweep_tf 1h (line 160, n 54), wick_min 0.66 (line 238, +0.0760), body_max 0.33 (line 361, -0.0202), disp_bars 1 (line 427, -0.0090), leg_discount (line 403, -0.0974). This change acts on the fill instead: a run-through touch never prints a rejection close, so it never fills. Kill: search net avg R <= 0.01452749680748329 (champion + margin, as printed in e3-i4.md) or search n < 30.",
+   "needs_part": true,
+   "domain_agent": "c1-patterns",
+   "tf": "3m",
+   "bases": {
+    "old": "recipes/gen/e1-i6-s3-regime-2.yaml",
+    "new": "recipes/gen/e3-i5-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i6-5m-1",
+   "change": "filters.session_utc null -> {start_h: 0, end_h: 21}: a resting limit reached on an entry bar that opens 21:00-24:00 UTC (after the NY session close) is cancelled instead of filled (funnel OFF_SESSION). One field; nothing else changes.",
+   "loss_share": 0.3939393939393939,
+   "rationale": "L4 (losses by_hour_utc.16-24): n 32, losers 26, avg_net_r -0.3298535359347841, net_total_r -10.555313149913092. Inside it, the part after the NY close carries most of the damage. 21-24: n 14, losers 11 (loss_share 0.16666666666666666 = the rule's direct reach), net_total -7.595, avg_net -0.5425. 16-21: n 18, losers 15, net -2.9603, avg -0.1645. The 21-24 block is negative on all three 5m bases: e1-i2-e1-sizing-2 n 38, avg_net -0.5945; e3-i4-e1-sizing-1 n 21, avg -0.6275; champion n 14, avg -0.5425. It is negative in both directions (short n 9, net -3.986; long n 5, net -3.609) and in 2023 (-4.1349) and 2025 (-3.4961); 2024 is +0.036. The 21:00 boundary is the reference's NY-session end (mpa_youtube_analysis.md §9 'NY Session (13:00-21:00 UTC)'; efloud_reference_videos_analysis.md §4.1 distribution ~13:00-21:00 UTC), not a value fitted to the search split. Ledger, on the old base e1-i2-e1-sizing-2: {0,17} (e1-i7-s3-regime-1) failed validation (+0.0845 <= +0.1250) and bootstrap (-0.2246); {0,20} (e2-i10-s3-regime-1) failed only the bootstrap (-0.1678). {0,21} was never tested, and this is a single field, not the e3-i4-comparator-2 combination ({0,17} + fvg_body_min + tp1_at_r + disp_bars). Approximate subset preview (drop fills with hour_utc >= 21; a cancelled limit can free a pending slot): n 82, net avg 0.4629149177175405 vs required 0.3662917786042479 (champion 0.3162917786042479 + 0.05); gate paired weekly-block bootstrap lb +0.041665422352637246. filters.session_utc already exists (u2algo/recipe.py; used by e1-i7-s3-regime-1 and e2-i10-s3-regime-1), so no part is needed. Falsified if search net avg R < 0.3663, the paired lb <= 0, or search n < 30.",
+   "needs_part": false,
+   "domain_agent": "s3-regime",
+   "tf": "5m",
+   "bases": {
+    "old": "recipes/gen/e3-i5-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i5-comparator-3.yaml"
+   }
+  },
+  {
+   "id": "H-e3-i6-15m-1",
+   "change": "lifecycle.be_at_r: null -> 0.5. The stop moves to entry from the bar after a closed post-fill bar trades 0.5R in favour, before TP1. One field; nothing else changes.",
+   "loss_share": 0.5076923076923077,
+   "rationale": "Targets L3, the largest category: 33 of 65 losers (0.5076923076923077) moved 0.3-1.0R in favour and then lost (27 SL). 19 of them reached >= 0.5R. All losers with mfe >= 0.5 come to 28 (0.4307692307692308), net sum -25.033073453571415 R, so the most this can gain is +0.19109216376772073 R per search trade, before any winner is clipped. This is an exit mechanism, not a subset cut on search. Ledger, same base: e2-i10-e2-trade-mgmt-1 (be_at_r 0.3) had search +0.11044802777084774 n 142 and validation +0.004803723083028346 n 43. That validation result beat the champion's -0.03317557993795715, but the run was not promoted (search margin, bootstrap). New evidence is that run's exit breakdown: BE n 84 avg_net -0.014585885368790958, SL 24, MAX_HOLD 14, TP2 17, against the champion's SL 53, MAX_HOLD 43, TP2 26. So the 0.3R trigger also caught the slow winners' first pullback. A 0.5R trigger leaves trades that never travel half the stop distance alone. Risk: 23 of the 26 one-leg MAX_HOLD winners also reached >= 0.5R, and 27 of 66 winners had mae_r <= -0.5 (median winner MAE -0.3708; ordering unknown). Falsifier: search net avg R <= 0.2319 or validation <= champion.",
+   "needs_part": false,
+   "domain_agent": "e2-trade-mgmt",
+   "tf": "15m",
+   "bases": {
+    "old": "recipes/gen/e2-i8-e3-guardian-2.yaml",
+    "new": "recipes/gen/e3-i5-comparator-3.yaml"
+   }
+  }
+ ],
+ "dropped": [],
+ "families": null
+}

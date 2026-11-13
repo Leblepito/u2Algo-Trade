@@ -1,0 +1,60 @@
+# s3-regime improve challenger (H-e3-i6-5m-1), NEW base = e3-i5-comparator-3 (latest merge: the 5m champion
+# e3-i5-e3-guardian-2 + entry.leg_discount {0.0, 0.382} + tp.max_rr 2.0 + lifecycle.runner_trail_swing 5).
+# Domain: docs/reference/efloud_trade_agents_team.md Agent S3 (session regime as a skip filter);
+# docs/reference/mpa_youtube_analysis.md §9 'NY Session (13:00-21:00 UTC)'; efloud_reference_videos_analysis.md §4.1
+# (~13:00-21:00 UTC). The 21:00 boundary is the reference's NY-session end, not a value fitted to the search split.
+# Change (one field, existing part u2algo.parts.filters.off_session, funnel OFF_SESSION):
+#   filters.session_utc null -> {start_h: 0, end_h: 21}: a resting limit reached on an entry bar whose open hour (UTC)
+#   is 21, 22 or 23 is cancelled instead of filled. Everything else = e3-i5-comparator-3.
+# Evidence: the base has no run yet (no research/runs/e3-i5-comparator-3__* file), so the evidence is the champion's
+#   (`python -m u2algo losses research/runs/e3-i5-e3-guardian-2__52e4f0d2842a__5m.json`): by_hour_utc 16-24 n 32,
+#   losers 26, avg_net_r -0.3298535359347841; inside it 21-24 n 14, losers 11, net_total -7.595012506830527, avg_net
+#   -0.5425008933450377 (stdin script over search_trades); negative in both directions (long -3.6090311353873026,
+#   short -3.985981371443225). Details and subset preview in e3-i6-s3-regime-1.yaml.
+# Risk: the base = e3-i4-comparator-3 + entry.leg_discount (its own header); e3-i4-comparator-3 had 5m search n 8
+#   (ledger, gate "search n 8 < 30"), so this challenger will likely fall under the n floors (search n >= 30).
+# Falsifier: search net avg R < 0.3663, paired lb <= 0, or search n < 30.
+name: e3-i6-s3-regime-2
+meta:
+  hypothesis: H-e3-i6-5m-1
+  base: e3-i5-comparator-3
+  agent: s3-regime
+trigger:
+  kind: pin_sweep
+  tf: 1h
+  swing_len: 5
+  wait_bars: null
+  body_max: 0.40
+  wick_mult: 1.5
+  wick_min: 0.40
+  sweep_tf: 15m
+  disp_bars: 4
+structure:
+  kind: choch
+  window_h: 4
+entry:
+  zone: pre_choch_fvg
+  price: touch
+  leg_discount: {lo: 0.0, hi: 0.382}   # from the base
+sl:
+  anchor: ext
+  buffer_pct: 0.20
+  buffer_atr: null
+tp:
+  pick: nearest_strict
+  pool: [HTF_LIQ, LIQ, EQ]
+  source_tf: 15m
+  min_rr: 1.8
+  max_rr: 2.0            # from the base
+filters:
+  min_risk_pct: 0.5      # from the base
+  max_risk_pct: 1.0      # from the base
+  rel_strength: {lookback_h: 168, top_k: 5, bottom_k: 10}   # from the base
+  session_utc: {start_h: 0, end_h: 21}   # H-e3-i6-5m-1: no fills on entry bars opening 21:00-23:59 UTC (OFF_SESSION)
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  runner_trail_swing: 5  # from the base

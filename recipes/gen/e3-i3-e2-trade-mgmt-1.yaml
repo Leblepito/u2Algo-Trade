@@ -1,0 +1,61 @@
+# e3-i3 e2-trade-mgmt improve challenger, 15m, base = old (15m champion e2-i8-e3-guardian-2, 11d3c1a03c8b).
+# Hypothesis H-e3-i3-15m-3 (controller direction e3-i3; efloud_trade_agents_team.md Agent E2 'Runner = Compound
+# Alpha', 50/25/25, 'Trail: Behind ITF swing structure'; controller: entry-TF swing): new lifecycle part
+# `lifecycle.runner_trail_swing` (part request runner_trail_swing; waits for it: unknown key until built).
+# Only change vs the base: lifecycle.runner_trail_swing null -> 5.
+# Rule: before TP1 nothing changes (stop, max_hold_h 36, same-bar stop first). On the TP1 fill tp1_close_pct 50 closes
+# at TP1 and the stop moves to entry (move_sl_to_be) as today; the other 50 % has no TP2 exit and no max_hold_h exit.
+# At the close of the TP1 bar and of every later bar the stop moves to the last confirmed entry-TF swing low (long) /
+# high (short) - a bar whose low / high is strictly beyond the 5 bars on each side, confirmed when its 5 right-side bars
+# have closed - only when that level is tighter than the current stop and strictly on the profit side of the bar's
+# close; it applies from the next bar's stop check. The stop never widens; a runner stop exit is a taker leg, why TRAIL.
+# Also on picks without a TP2 (today: 100 % at TP1).
+# Evidence (`u2algo losses research/runs/e2-i8-e3-guardian-2__11d3c1a03c8b__15m.json`): search n 131, losers 65,
+#   avg_net_r 0.18185885173172464, net_total_r 23.823509576855926; by_why TP2 n 26 net_total_r 45.671911096965054,
+#   TP1 n 7 11.034239109182769, BE n 2 1.561241523934223; median_bars_held winners 132.0 / losers 48; funnel
+#   CONCENTRATED 73. search_trades (stdin script): TP1 fills 40, net_sum 65.604244803483: TP2 26 (median bars 67.5),
+#   TP1 7 (all without TP2, median bars 79), MAX_HOLD 5 (7.336853073400959, median bars 144 = the 36 h cap), BE 2.
+# No loser category is cut (0 of the 65 losers had a TP1 leg); the trail acts only on those 40 TP1 fills.
+# Risks: runners keep the max_open_same_dir 1 slot longer (more CONCENTRATED refusals); a 15m trail can exit below the
+#   26 fixed TP2 fills.
+# Falsified if search net avg R <= 0.18185885173172464 or bootstrap lb vs the champion <= 0.
+name: e3-i3-e2-trade-mgmt-1
+meta:
+  hypothesis: H-e3-i3-15m-3
+  base: e2-i8-e3-guardian-2
+  agent: e2-trade-mgmt
+trigger:                 # kind: htf_wick | htf_sweep | pin_sweep
+  kind: htf_wick
+  tf: 4h                 # htf_wick/htf_sweep: event TF; pin_sweep: pin TF (1h)
+  swing_len: 5
+  wait_bars: 6           # htf_wick only
+  body_max: 0.40         # htf_wick, pin_sweep
+  wick_mult: 1.5         # htf_wick, pin_sweep
+  wick_min: 0.40         # htf_wick, pin_sweep
+  sweep_tf: null         # pin_sweep: TF of the sweep inside the pin ("15m"; null → entry TF)
+  disp_bars: null        # pin_sweep: FVG-displacement window (4)
+structure:               # kind: none | choch   (choch is searched on the entry TF)
+  kind: none
+  window_h: null         # choch: hours after activation to find the CHoCH
+entry:                   # zone: break_window_ob_bb (wick) | choch_ob (sweep) | pre_choch_fvg (pin)
+  zone: break_window_ob_bb
+  price: touch           # touch | ce
+sl:                      # anchor: min_ext_zone | ext | level
+  anchor: min_ext_zone
+  buffer_pct: 2.0
+  buffer_atr: null
+tp:                      # pick: first_meeting_rr (legacy pick_targets, ≥) | nearest_strict (pin tp_ob_bb, >)
+  pick: first_meeting_rr
+  pool: [OB, BB, FVG]    # subset of OB, BB, FVG, HTF_LIQ, LIQ, EQ
+  source_tf: entry       # entry | <interval> (pin: 15m)
+  min_rr: 1.5
+filters:
+  bias_1d: {len: 25}     # optional; absent = no bias filter
+lifecycle:
+  expiry_h: 24
+  max_hold_h: 36
+  tp1_close_pct: 50
+  move_sl_to_be: true
+  max_pending: 6
+  max_open_same_dir: 1
+  runner_trail_swing: 5  # H-e3-i3-15m-3: null -> 5 (after TP1 the rest trails the last confirmed 15m swing; no TP2 / max hold)

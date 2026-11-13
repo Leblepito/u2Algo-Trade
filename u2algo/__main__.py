@@ -2,7 +2,8 @@
 
 - ``backtest --recipe PATH --tf {3m,5m,15m} [--symbols CSV] [--costs fills|flat] [--fill-rule through|touch]
   [--out PATH] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--open-holdout --reason TEXT]``: one worker subprocess per
-  symbol (``python -m u2algo.engine.worker``, at most 4 at a time), capped across symbols by a set
+  symbol (``python -m u2algo.engine.worker``, at most 4 at a time), ranked across symbols by a set
+  ``filters.rel_strength`` (``u2algo.parts.portfolio.rel_strength``), then capped across symbols by a set
   ``lifecycle.max_open_same_dir`` (``u2algo.parts.portfolio.cap_same_dir``), pooled into the run JSON (default
   ``research/runs/<recipe>__<hash>__<tf>.json``; ``research/runs-kronos/...`` for a recipe with ``filters.kronos``).
   Validation trades are never written; holdout metrics only with ``--open-holdout``, which also appends the opening
@@ -141,9 +142,11 @@ def _run_symbols(recipe_path, tf: str, symbols: list, fill_rule: str, start: int
                  ) -> tuple[Optional[dict], list]:
     """The backtest's worker stage: one ``u2algo.engine.worker`` subprocess per symbol (at most 4 at a time; feature
     cache ``U2ALGO_FEATURES``, default ``data/features``) → ({symbol: SymbolResult}, []), or (None, failed symbols) after
-    printing each failed worker's stderr tail. The recipe's ``lifecycle.max_open_same_dir`` (None = off) caps the
-    workers' outputs across the symbols here (``portfolio.cap_same_dir``), before ``run_result``, the Kronos gate
-    sidecar and a holdout opening read them."""
+    printing each failed worker's stderr tail. The recipe's ``filters.rel_strength`` (None = off) then ranks the
+    workers' outputs across the symbols on their 1h closes (``klines.load`` from ``start`` - (lookback_h + 1) h to
+    ``end``; ``portfolio.rel_strength``), and its ``lifecycle.max_open_same_dir`` (None = off) caps them
+    (``portfolio.cap_same_dir``), in that order, before ``run_result``, the Kronos gate sidecar and a holdout opening
+    read them."""
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault(features.ENV, str(features.DEFAULT_ROOT))
     with tempfile.TemporaryDirectory(prefix="u2algo-run-") as tmp:
@@ -156,7 +159,13 @@ def _run_symbols(recipe_path, tf: str, symbols: list, fill_rule: str, start: int
         if failed:
             return None, failed
         results = {s: worker.read_output(outs[s]) for s in symbols}
-    return portfolio.cap_same_dir(results, load_recipe(Path(recipe_path)).lifecycle.max_open_same_dir), []
+    recipe = load_recipe(Path(recipe_path))
+    rs = recipe.filters.rel_strength
+    if rs is not None:                               # rank first, then cap: a WEAK_RS-dropped fill takes no slot
+        lo = start - (rs.lookback_h + 1) * TF_MS["1h"]
+        closes = {s: klines.load(s, "1h", lo, end, cache_root=klines.DEFAULT_CACHE)["close"] for s in symbols}
+        results = portfolio.rel_strength(results, rs, closes)
+    return portfolio.cap_same_dir(results, recipe.lifecycle.max_open_same_dir), []
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:

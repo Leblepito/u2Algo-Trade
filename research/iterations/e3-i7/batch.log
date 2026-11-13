@@ -1,0 +1,13 @@
+e3-i7-c3-po3-1 ae9bd3ae4723 3m: search n 649 win 49% net avg R -0.0984 | validation n 204 net avg R -0.0646 | 75 s -> research/runs/e3-i7-c3-po3-1__ae9bd3ae4723__3m.json
+e3-i7-c3-po3-1 ae9bd3ae4723 5m: search n 406 win 50% net avg R -0.1136 | validation n 151 net avg R +0.0246 | 43 s -> research/runs/e3-i7-c3-po3-1__ae9bd3ae4723__5m.json
+e3-i7-c3-po3-1 ae9bd3ae4723 15m: search n 100 win 51% net avg R -0.0024 | validation n 41 net avg R +0.1520 | 14 s -> research/runs/e3-i7-c3-po3-1__ae9bd3ae4723__15m.json
+e3-i7-s1-structure-1 6632a5990d22 3m: search n 563 win 49% net avg R -0.1227 | validation n 240 net avg R -0.0025 | 92 s -> research/runs/e3-i7-s1-structure-1__6632a5990d22__3m.json
+e3-i7-s1-structure-1 6632a5990d22 5m: search n 532 win 49% net avg R -0.1498 | validation n 214 net avg R -0.0165 | 52 s -> research/runs/e3-i7-s1-structure-1__6632a5990d22__5m.json
+e3-i7-s1-structure-1 6632a5990d22 15m: search n 440 win 46% net avg R -0.2016 | validation n 199 net avg R +0.0847 | 19 s -> research/runs/e3-i7-s1-structure-1__6632a5990d22__15m.json
+e3-i7-s2-levels-1 11b6d93b56fc 3m: search n 7 win 57% net avg R +0.2196 | validation n 1 net avg R -1.0439 | 79 s -> research/runs/e3-i7-s2-levels-1__11b6d93b56fc__3m.json
+e3-i7-s2-levels-1 11b6d93b56fc 5m: search n 9 win 67% net avg R +0.6301 | validation n 1 net avg R -1.0400 | 40 s -> research/runs/e3-i7-s2-levels-1__11b6d93b56fc__5m.json
+e3-i7-s2-levels-1 11b6d93b56fc 15m: search n 14 win 64% net avg R +0.7630 | validation n 3 net avg R +0.0461 | 15 s -> research/runs/e3-i7-s2-levels-1__11b6d93b56fc__15m.json
+e3-i6-comparator-3 3f14e2a7ff44 3m: search n 161 win 11% net avg R -0.1164 | validation n 55 net avg R +0.0367 | 78 s -> research/runs/e3-i6-comparator-3__3f14e2a7ff44__3m.json
+e3-i6-comparator-3 3f14e2a7ff44 5m: search n 83 win 12% net avg R -0.0103 | validation n 42 net avg R +0.1385 | 49 s -> research/runs/e3-i6-comparator-3__3f14e2a7ff44__5m.json
+e3-i6-comparator-3 3f14e2a7ff44 15m: search n 11 win 18% net avg R -0.0505 | validation n 4 net avg R +0.4915 | 25 s -> research/runs/e3-i6-comparator-3__3f14e2a7ff44__15m.json
+batch: 12 run(s) written, 0 failed -> research/runs/batch-e3-i7-c3-po3-1-12.json

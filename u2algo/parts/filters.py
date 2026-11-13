@@ -1,6 +1,8 @@
 """Filter parts. ``bias_1d``: the 1d swing-pivot close-cross trend (Pine f_swingTrend, legacy ``swing_trend``).
 ``min_risk``: ``filters.min_risk_pct`` — a setup whose stop is closer to its limit than ``min_risk_pct`` % of the
 limit does not arm (``RISK_LT_MIN``); limit and stop are both fixed on the closed arming bar (``u2algo.engine.core``).
+``max_risk``: ``filters.max_risk_pct``, its mirror — a setup whose stop is farther from its limit than
+``max_risk_pct`` % of the limit does not arm (``RISK_GT_MAX``); the same ``risk_pct``, checked right after ``min_risk``.
 ``off_session``: ``filters.session_utc`` — a resting limit reached on an entry bar whose open hour (UTC) lies outside
 [start_h, end_h) is cancelled instead of filled (``OFF_SESSION``); it reads only the bar's open time, a clock fact known
 before the bar opens.
@@ -22,6 +24,7 @@ from u2algo.smc.luxalgo import _rma_atr
 from u2algo.timeframes import TF_MS
 
 RISK_LT_MIN = "RISK_LT_MIN"
+RISK_GT_MAX = "RISK_GT_MAX"
 OFF_SESSION = "OFF_SESSION"
 VOL_REGIME = "VOL_REGIME"
 
@@ -46,6 +49,11 @@ def risk_pct(px: float, stop: float) -> float:
 def min_risk(min_pct: Optional[float], px: float, stop: float) -> Optional[str]:
     """``RISK_LT_MIN`` when ``min_pct`` is set and ``risk_pct(px, stop)`` is strictly below it, else None (arms)."""
     return RISK_LT_MIN if min_pct is not None and risk_pct(px, stop) < min_pct else None
+
+
+def max_risk(max_pct: Optional[float], px: float, stop: float) -> Optional[str]:
+    """``RISK_GT_MAX`` when ``max_pct`` is set and ``risk_pct(px, stop)`` is strictly above it, else None (arms)."""
+    return RISK_GT_MAX if max_pct is not None and risk_pct(px, stop) > max_pct else None
 
 
 def off_session(win: Optional[SessionUtc], t: int) -> Optional[str]:
