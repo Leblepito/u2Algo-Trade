@@ -7,6 +7,11 @@ bar, and a 3m / 5m / 15m bar never spans two UTC days. The exits of a day's last
 00:00:15 UTC the next day, so report a finished day after that. On the runner's first day the summary also counts
 the trades of that day which its baseline wake replayed as history.
 
+``python -m u2algo.runner report --forward --since YYYY-MM-DDTHH:MM`` — every closed paper trade whose fill bar
+opened at or after ``--since`` (UTC; the time the arm started), summed like ``--daily``, with the forward-test bar
+(design 2026-11-13: >= 30 closed trades with net avg R > 0, then above the control arm). ``--since`` excludes the
+trades the baseline wake replayed as history: their fills lie before the runner started.
+
 ``python -m u2algo.runner report --drift [--days 7] --recipe PATH --tf TF [--symbols CSV]`` — the paper positions of
 the last ``days`` days against a backtest replay of the same days, per symbol:
 
@@ -32,6 +37,7 @@ import argparse
 import logging
 import math
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -78,6 +84,38 @@ def daily(store: Store, day_ms: int) -> dict:
                      if e["kind"] == "CLOSED" and day_ms <= e["t"] < day_ms + DAY_MS),
                     key=lambda t: (t.close_t, t.symbol))
     return {"day": day_ms, "trades": trades, **summarize(trades, COSTS)}
+
+
+FORWARD_MIN_TRADES = 30
+
+
+def forward(store: Store, since_ms: int) -> dict:
+    """The closed paper trades whose fill bar opened at or after ``since_ms``: ``{"since", "trades" (by exit bar then
+    symbol)}`` plus ``summarize(trades, "fills")``."""
+    trades = sorted((Trade.from_dict(e) for e in store.events()
+                     if e["kind"] == "CLOSED" and e["open_t"] >= since_ms),
+                    key=lambda t: (t.close_t, t.symbol))
+    return {"since": since_ms, "trades": trades, **summarize(trades, COSTS)}
+
+
+def forward_verdict(n: int, net_avg_r: float) -> str:
+    if n < FORWARD_MIN_TRADES:
+        return f"WAIT (n {n}/{FORWARD_MIN_TRADES})"
+    if net_avg_r > 0:
+        return f"net avg R > 0 at n >= {FORWARD_MIN_TRADES}: compare with the control arm"
+    return f"FAIL: net avg R <= 0 at n >= {FORWARD_MIN_TRADES}"
+
+
+def forward_text(rep: dict) -> str:
+    head = f"paper forward since {_utc(rep['since'])} UTC"
+    if not rep["n"]:
+        return f"{head}: no closed paper trades; {forward_verdict(0, 0.0)}"
+    lines = [f"{head}: n {rep['n']}, wins {rep['wins']} ({100 * rep['win_rate']:.0f}%), avg R {_r(rep['avg_r'])}, "
+             f"net avg R {_r(rep['net_avg_r'])} ({COSTS}); {forward_verdict(rep['n'], rep['net_avg_r'])}"]
+    for t in rep["trades"]:
+        lines.append(f"  {t.symbol} {_side(t.dir)} fill bar {_utc(t.open_t)}, exit bar {_utc(t.close_t)} UTC: "
+                     f"{_r(t.r)} R ({t.why}), net {_r(t.r - cost_r(t, COSTS))} R")
+    return "\n".join(lines)
 
 
 def daily_text(rep: dict) -> str:
@@ -219,11 +257,22 @@ def _days(s: str) -> int:
     return n
 
 
+def _since_ms(s: str) -> int:
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return int(datetime.strptime(s, fmt).replace(tzinfo=timezone.utc).timestamp() * 1000)
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError(f"expected YYYY-MM-DDTHH:MM or YYYY-MM-DD (UTC), got {s!r}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m u2algo.runner report", description=__doc__.split("\n\n")[0])
     kind = ap.add_mutually_exclusive_group(required=True)
     kind.add_argument("--daily", action="store_true", help="closed paper trades of a UTC day")
     kind.add_argument("--drift", action="store_true", help="paper positions vs a backtest replay of the same days")
+    kind.add_argument("--forward", action="store_true", help="closed paper trades filled since --since, vs the bar")
+    ap.add_argument("--since", type=_since_ms, metavar="YYYY-MM-DDTHH:MM", help="--forward: the arm's start (UTC)")
     ap.add_argument("--date", type=_date_ms, metavar="YYYY-MM-DD", help="--daily: the UTC day (default: today)")
     ap.add_argument("--days", type=_days, default=DRIFT_DAYS, help=f"--drift: window length (default {DRIFT_DAYS})")
     ap.add_argument("--recipe", help="--drift: the recipe the runner ran")
@@ -237,6 +286,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
     recipe = None
+    if args.forward and args.since is None:
+        ap.error("--forward needs --since (the arm's start, UTC)")
     if args.drift:
         if not (args.recipe and args.tf):
             ap.error("--drift needs --recipe and --tf (the champion the runner ran)")
@@ -252,6 +303,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.daily:
             day = args.date if args.date is not None else now_ms() // DAY_MS * DAY_MS
             print(daily_text(daily(store, day)))
+            return 0
+        if args.forward:
+            print(forward_text(forward(store, args.since)))
             return 0
         rows = drift(recipe, args.tf, args.symbols, args.days, store, klines.load)
     finally:

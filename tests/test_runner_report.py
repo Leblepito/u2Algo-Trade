@@ -291,3 +291,36 @@ def test_cli_report_without_paper_state_fails_and_creates_nothing(tmp_path, monk
 
 def test_the_runner_and_the_reports_share_the_state_path():
     assert cli.STATE == report.STATE == Path("state/paper.sqlite")
+
+
+# --- forward summary ---------------------------------------------------------------------------------------------
+
+def test_forward_counts_only_trades_filled_after_since_and_states_the_bar(tmp_path):
+    start = _date_ms("2026-06-12") + 14 * HOUR                     # the runner started at 14:00 UTC
+    history = _closed("SOLUSDT", 1, start - 12 * HOUR, start - 11 * HOUR, 100.0, 99.0, -1.0, "SL", [(1.0, "taker")])
+    fwd_win = _closed("SOLUSDT", 1, start + HOUR, start + 3 * HOUR, 100.0, 99.0, 2.0, "TP1", [(1.0, "maker")])
+    fwd_loss = _closed("XRPUSDT", -1, start + 2 * HOUR, start + 4 * HOUR, 50.0, 51.0, -1.0, "SL", [(1.0, "taker")])
+    store = state.Store(tmp_path / "paper.sqlite")
+    store.record("SOLUSDT", [history, fwd_win], start + 3 * HOUR)
+    store.record("XRPUSDT", [fwd_loss], start + 4 * HOUR)
+    rep = report.forward(store, start)
+    store.close()
+    assert [t.symbol for t in rep["trades"]] == ["SOLUSDT", "XRPUSDT"]
+    assert (rep["n"], rep["wins"], rep["since"]) == (2, 1, start)
+    assert rep["net_avg_r"] == pytest.approx((2.0 - 0.04 - 1.0 - 0.045) / 2)
+    text = report.forward_text(rep)
+    assert "2026-06-12 14:00" in text and "n 2" in text
+    assert f"WAIT (n 2/{report.FORWARD_MIN_TRADES})" in text
+
+
+def test_forward_verdict_after_the_minimum():
+    assert report.forward_verdict(30, 0.01) == "net avg R > 0 at n >= 30: compare with the control arm"
+    assert report.forward_verdict(30, 0.0) == "FAIL: net avg R <= 0 at n >= 30"
+    assert report.forward_verdict(29, 1.0) == "WAIT (n 29/30)"
+
+
+def test_forward_cli_needs_since_and_runs(in_repo, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["report", "--forward"])
+    assert cli.main(["report", "--forward", "--since", "2026-06-08T00:00"]) == 0
+    assert "paper forward since 2026-06-08 00:00 UTC" in capsys.readouterr().out

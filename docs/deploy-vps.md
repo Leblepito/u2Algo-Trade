@@ -193,5 +193,17 @@ for s in fwd-5m-all fwd-5m-kronos; do
 done
 ```
 
+`--daily` also counts, on an arm's first day, the trades its baseline wake replayed as history. For the success bar
+use `report --forward --since <arm start, UTC>`. It counts only trades filled after the start:
+- `fwd-5m-all` and `fwd-5m-kronos`: `2026-11-13T13:45`;
+- `fwd-15m-levels` and `fwd-5m-regime`: `2026-11-13T15:05`.
+
+```sh
+for s in fwd-5m-all fwd-5m-kronos; do
+  docker compose -f deploy/docker-compose.forward.yml exec -w /state/$s $s \
+    python -m u2algo.runner report --forward --since 2026-11-13T13:45
+done
+```
+
 Memory: check `docker stats`. If `kronos` goes above about 900 MB, switch the model to Kronos-mini and record the switch
 in the design.
