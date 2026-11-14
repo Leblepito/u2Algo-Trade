@@ -97,6 +97,7 @@ import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
+from u2algo.nan_eq import nan_safe_eq, nan_safe_hash
 from u2algo.legacy.ict_pin_fvg_eval import NEVER, fvg_displacement, pin_bars
 from u2algo.legacy.ict_sweep_eval import htf_sweeps, htf_wicks, leg_changes
 from u2algo.parts.filters import regime_ratio
@@ -148,6 +149,10 @@ class Setup:
     # squeeze_breakout: the broken box's high / low (nan for every other kind); out of the repr as range_hi / range_lo
     box_hi: float = field(default=math.nan, repr=False)
     box_lo: float = field(default=math.nan, repr=False)
+
+    # NaN marks an absent field: NaN-safe so equal setups stay equal on Python 3.13+ (u2algo.nan_eq)
+    __eq__ = nan_safe_eq
+    __hash__ = nan_safe_hash
 
 
 def _bar_at(t: np.ndarray, at: int) -> Optional[int]:

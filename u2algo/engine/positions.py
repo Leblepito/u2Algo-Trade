@@ -8,6 +8,7 @@ import math
 from dataclasses import asdict, dataclass, field, fields
 from typing import Optional
 
+from u2algo.nan_eq import nan_safe_eq
 from u2algo.recipe import Lifecycle
 
 FILL_RULES = ("touch", "through")
@@ -153,6 +154,9 @@ class Trade:
     bars_held: int                   # entry-TF bars from the fill bar to the closing bar (0 = closed on the fill bar)
     bias_1d: int                     # 1d bias at the fill bar: 1 / -1, 0 = undefined or no bias filter in the recipe
     hour_utc: int                    # UTC hour of open_t
+
+    # tp2 NaN = single target: NaN-safe so equal trades stay equal on Python 3.13+ (u2algo.nan_eq)
+    __eq__ = nan_safe_eq
 
     def to_dict(self) -> dict:
         """JSON-ready dict: ``tp2`` NaN → None, legs as [weight, kind] lists."""
