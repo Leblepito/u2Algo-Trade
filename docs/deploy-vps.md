@@ -163,7 +163,9 @@ Design: `docs/superpowers/specs/2026-11-13-forward-kronos-ab-design.md` (operato
 `deploy/docker-compose.forward.yml` runs three services:
 - `kronos`: Kronos-small on the CPU.
 - `fwd-5m-all`: `pin_fvg_touch`, 5m, 30 coins, paper only. This is the control arm.
-- `fwd-5m-kronos`: the same setup plus the Kronos confirmation, paper and testnet orders. This is the treatment arm.
+- `fwd-5m-kronos`: the same setup plus the Kronos confirmation, paper only. This is the treatment arm. (It also
+  sent testnet orders until 2026-12-06; the operator then gave the Binance Demo account to efloud-bot's demo bot.
+  The A/B metric was always the paper closes, so the comparison is unchanged.)
 
 It replaces `paper-5m`, `paper-15m` and `exec-15m`. Stop those first; their volumes are kept.
 
