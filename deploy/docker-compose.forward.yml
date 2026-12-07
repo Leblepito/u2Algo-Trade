@@ -48,7 +48,7 @@ services:
       U2ALGO_KRONOS_URL: http://kronos:8000
     working_dir: /state/fwd-5m-kronos
     command: ["python", "-m", "u2algo.runner", "--recipe", "/app/recipes/fwd/pin_fvg_touch_kronos.yaml", "--tf", "5m",
-              "--symbols", *symbols, "--exec", "testnet"]
+              "--symbols", *symbols]    # paper only since 2026-12-06: the Demo account went to efloud-bot's demo bot
     volumes:
       - fwd-kronos:/state/fwd-5m-kronos
       - cache:/data
